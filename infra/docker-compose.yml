@@ -1,0 +1,30 @@
+# Dev:   docker compose up backend          (use LiveKit Cloud free tier via .env)
+# Self-host everything on a VM:  docker compose --profile selfhost up -d
+services:
+  backend:
+    build: ../backend
+    env_file: ../.env
+    ports: ["8080:8080"]
+    volumes: ["backend-data:/data"]
+    restart: unless-stopped
+
+  livekit:
+    profiles: ["selfhost"]
+    image: livekit/livekit-server:latest
+    command: --config /etc/livekit.yaml
+    network_mode: host          # WebRTC needs UDP port range; host networking is simplest
+    volumes: ["./livekit.yaml:/etc/livekit.yaml:ro"]
+    restart: unless-stopped
+
+  caddy:                         # TLS for backend (wss://) and LiveKit
+    profiles: ["selfhost"]
+    image: caddy:2
+    network_mode: host
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    restart: unless-stopped
+
+volumes:
+  backend-data:
+  caddy-data:

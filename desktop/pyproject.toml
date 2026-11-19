@@ -1,0 +1,45 @@
+[project]
+name = "deskpilot-agent"
+version = "0.1.0"
+description = "DeskPilot desktop agent: runs tasks from your phone and streams your screen"
+requires-python = ">=3.11"
+dependencies = [
+  # Pin exact versions + use hash-locked installs before shipping (see docs/SECURITY.md)
+  "litellm>=1.60",
+  "websockets>=13",
+  "httpx>=0.27",
+  "pyyaml>=6",
+  "keyring>=25",
+  "pydantic>=2.7",
+  "livekit>=0.17",        # LiveKit realtime SDK (screen publishing)
+  "mss>=9",               # cross-platform screen capture
+  "numpy>=1.26",
+  "pyautogui>=0.9.54",    # GUI control (take-over / vision mode, phase 4)
+  "rich>=13",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
+
+[project.scripts]
+deskpilot = "deskpilot_agent.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["deskpilot_agent"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "RUF"]
+# Tool.parameters is declared ClassVar on the base class; subclasses only assign it.
+ignore = ["RUF012"]

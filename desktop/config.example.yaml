@@ -1,0 +1,19 @@
+# Copied to ~/.deskpilot/config.yaml by `deskpilot setup`. API keys are NOT stored here (Keychain).
+server_url: https://deskpilot.example.com
+providers:              # tried in this order; falls back on errors / rate limits
+  - name: gemini
+    model: gemini/gemini-2.5-flash
+    supports_vision: true
+  - name: groq
+    model: groq/llama-3.3-70b-versatile
+  - name: ollama
+    model: ollama_chat/qwen3:8b
+    api_base: http://localhost:11434
+    needs_key: false
+private_mode: false     # true => only providers with needs_key: false
+allowed_roots: ["~"]
+blocked_paths: ["~/.ssh", "~/.deskpilot", "~/Library/Keychains"]
+approval_timeout_s: 120
+max_agent_steps: 15
+stream_fps: 10
+stream_max_width: 1280

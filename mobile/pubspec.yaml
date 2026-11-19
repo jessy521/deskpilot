@@ -1,0 +1,26 @@
+name: deskpilot
+description: Chat with your laptop and watch it work.
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  provider: ^6.1.2
+  http: ^1.2.2
+  web_socket_channel: ^3.0.1
+  flutter_secure_storage: ^9.2.2
+  livekit_client: ^2.3.0
+  uuid: ^4.4.2
+  # phase 3: local_auth (biometric lock), mobile_scanner (QR pairing)
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

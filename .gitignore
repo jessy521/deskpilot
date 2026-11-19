@@ -1,0 +1,24 @@
+.env
+*.db
+*.db-*
+bin/
+# python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+# flutter
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins*
+.DS_Store
+.ruff_cache/
+# editors
+.idea/
+*.iml
+.vscode/
+# never commit keys
+*.pem
+*.key
+.env.*
+!.env.example

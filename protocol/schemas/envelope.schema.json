@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "deskpilot/envelope.schema.json",
+  "title": "Envelope",
+  "type": "object",
+  "required": ["v", "type", "id", "ts", "payload"],
+  "properties": {
+    "v": { "const": 1 },
+    "type": {
+      "enum": [
+        "device.status", "chat.user", "chat.agent.delta", "chat.agent.done",
+        "agent.status", "agent.cancel", "tool.call", "tool.result",
+        "approval.request", "approval.response", "stream.start", "stream.stop",
+        "ping", "pong", "error"
+      ]
+    },
+    "id": { "type": "string" },
+    "ts": { "type": "integer" },
+    "session_id": { "type": "string" },
+    "payload": { "type": "object" }
+  },
+  "additionalProperties": false
+}

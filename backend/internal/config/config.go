@@ -1,0 +1,46 @@
+package config
+
+import (
+	"log"
+	"os"
+	"time"
+)
+
+type Config struct {
+	Addr           string
+	DBPath         string
+	AdminPassword  string
+	JWTSecret      []byte
+	UserTokenTTL   time.Duration
+	PairCodeTTL    time.Duration
+	LiveKitURL     string
+	LiveKitAPIKey  string
+	LiveKitSecret  string
+	AllowedOrigins string
+}
+
+func Load() Config {
+	c := Config{
+		Addr:           env("DP_ADDR", ":8080"),
+		DBPath:         env("DP_DB_PATH", "deskpilot.db"),
+		AdminPassword:  os.Getenv("DP_ADMIN_PASSWORD"),
+		JWTSecret:      []byte(os.Getenv("DP_JWT_SECRET")),
+		UserTokenTTL:   12 * time.Hour,
+		PairCodeTTL:    5 * time.Minute,
+		LiveKitURL:     os.Getenv("LIVEKIT_URL"),
+		LiveKitAPIKey:  os.Getenv("LIVEKIT_API_KEY"),
+		LiveKitSecret:  os.Getenv("LIVEKIT_API_SECRET"),
+		AllowedOrigins: env("DP_ALLOWED_ORIGINS", "*"),
+	}
+	if c.AdminPassword == "" || len(c.JWTSecret) < 32 {
+		log.Fatal("DP_ADMIN_PASSWORD must be set and DP_JWT_SECRET must be >= 32 chars")
+	}
+	return c
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}

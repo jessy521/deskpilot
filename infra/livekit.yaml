@@ -1,0 +1,16 @@
+# Self-hosted LiveKit. Open on the VM firewall: 7881/tcp, 50000-60000/udp, 3478/udp (TURN).
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  use_external_ip: true
+turn:
+  enabled: true
+  udp_port: 3478
+  # For networks that block UDP, enable TURN/TLS on 443 with a separate domain:
+  # domain: turn.deskpilot.example.com
+  # tls_port: 5349
+keys:
+  # must match LIVEKIT_API_KEY / LIVEKIT_API_SECRET in .env
+  devkey: replace-with-a-long-random-secret-at-least-32-chars

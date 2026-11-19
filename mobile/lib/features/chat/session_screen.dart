@@ -1,0 +1,95 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/api_client.dart';
+import '../../models/models.dart';
+import '../approvals/approval_sheet.dart';
+import '../screen/screen_view.dart';
+import 'chat_view.dart';
+import 'session_controller.dart';
+
+/// Split view: live laptop screen on top, chat below.
+class SessionScreen extends StatelessWidget {
+  final Device device;
+  const SessionScreen({super.key, required this.device});
+
+  @override
+  Widget build(BuildContext context) {
+    final api = context.read<ApiClient>();
+    return ChangeNotifierProvider(
+      create: (_) => SessionController(deviceId: device.id, token: api.token!),
+      child: _SessionBody(device: device),
+    );
+  }
+}
+
+class _SessionBody extends StatefulWidget {
+  final Device device;
+  const _SessionBody({required this.device});
+
+  @override
+  State<_SessionBody> createState() => _SessionBodyState();
+}
+
+class _SessionBodyState extends State<_SessionBody> {
+  bool _showScreen = true;
+  String? _shownApproval;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<SessionController>();
+    final api = context.read<ApiClient>();
+    _maybeShowApproval(s);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.device.name),
+          Text(_statusLine(s), style: Theme.of(context).textTheme.labelSmall),
+        ]),
+        actions: [
+          IconButton(
+            tooltip: _showScreen ? 'Hide screen' : 'Show screen',
+            icon: Icon(_showScreen ? Icons.videocam : Icons.videocam_off),
+            onPressed: () => setState(() => _showScreen = !_showScreen),
+          ),
+          if (s.busy) IconButton(tooltip: 'Stop', icon: const Icon(Icons.stop_circle), onPressed: s.cancel),
+        ],
+      ),
+      body: Column(children: [
+        if (_showScreen)
+          AspectRatio(
+            aspectRatio: 16 / 10,
+            child: ScreenView(
+              fetchToken: () => api.liveKitToken(widget.device.id),
+              onStart: s.startStream,
+              onStop: s.stopStream,
+            ),
+          ),
+        if (s.busy) const LinearProgressIndicator(minHeight: 2),
+        const Expanded(child: ChatView()),
+      ]),
+    );
+  }
+
+  String _statusLine(SessionController s) {
+    if (!s.connected) return 'Connecting…';
+    if (!s.deviceOnline) return 'Laptop offline';
+    return switch (s.agentState) {
+      'thinking' => 'Thinking…',
+      'running_tool' => 'Running ${s.agentDetail ?? 'tool'}…',
+      'waiting_approval' => 'Waiting for your approval',
+      _ => 'Online',
+    };
+  }
+
+  void _maybeShowApproval(SessionController s) {
+    final req = s.pendingApproval;
+    if (req == null || req.callId == _shownApproval) return;
+    _shownApproval = req.callId;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final res = await showApprovalSheet(context, req);
+      s.respondApproval(res?.$1 ?? false, remember: res?.$2 ?? false);
+    });
+  }
+}
