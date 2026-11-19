@@ -73,8 +73,11 @@ class ScreenPublisher:
 
             source = rtc.VideoSource(w, h)
             track = rtc.LocalVideoTrack.create_video_track("screen", source)
-            opts = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE)
-            opts.video_encoding = rtc.VideoEncoding(max_framerate=self.fps, max_bitrate=1_500_000)
+            # protobuf message: nested fields must be set at construction (can't assign later)
+            opts = rtc.TrackPublishOptions(
+                source=rtc.TrackSource.SOURCE_SCREENSHARE,
+                video_encoding=rtc.VideoEncoding(max_framerate=self.fps, max_bitrate=1_500_000),
+            )
             pub = await room.local_participant.publish_track(track, opts)
 
             interval = 1 / self.fps
