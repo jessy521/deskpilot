@@ -45,7 +45,7 @@ class RunShell(Tool):
         for pat in DENYLIST:
             if re.search(pat, command):
                 return ToolResult(False, f"Blocked by policy: matches {pat!r}", "blocked by policy")
-        workdir = Path(cwd).expanduser() if cwd else Path.home()
+        workdir = Path.home() / Path(cwd).expanduser() if cwd else Path.home()  # relative cwd = from home
         proc = await asyncio.create_subprocess_shell(
             command, cwd=str(workdir), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             env={**os.environ, "TERM": "dumb"},

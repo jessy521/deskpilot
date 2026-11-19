@@ -7,7 +7,11 @@ from .base import Tool, ToolResult
 
 class _PathTool(Tool):
     def _resolve(self, path: str) -> Path:
-        p = Path(path).expanduser().resolve()
+        p = Path(path).expanduser()
+        if not p.is_absolute():
+            # Models often say "Desktop/x" meaning ~/Desktop/x, not relative to the agent's cwd
+            p = Path.home() / p
+        p = p.resolve()
         roots = [Path(r).expanduser().resolve() for r in self.settings.allowed_roots]
         blocked = [Path(b).expanduser().resolve() for b in self.settings.blocked_paths]
         if not any(p.is_relative_to(r) for r in roots):

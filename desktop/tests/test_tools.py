@@ -34,3 +34,18 @@ async def test_listdir_outside_root(tmp_path):
     s = Settings(allowed_roots=[str(tmp_path)])
     r = await ListDir(s).run(path="/etc")
     assert not r.ok
+
+
+async def test_listdir_relative_path_is_from_home(tmp_path, monkeypatch):
+    (tmp_path / "Desktop" / "proj").mkdir(parents=True)
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    s = Settings(allowed_roots=[str(tmp_path)], blocked_paths=[])
+    r = await ListDir(s).run(path="Desktop")
+    assert r.ok and "proj" in r.output
+
+
+async def test_relative_path_cannot_escape_root(tmp_path, monkeypatch):
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    s = Settings(allowed_roots=[str(tmp_path)], blocked_paths=[])
+    r = await ListDir(s).run(path="../../etc")
+    assert not r.ok and "outside allowed" in r.output

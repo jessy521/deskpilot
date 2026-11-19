@@ -19,10 +19,16 @@ class _DevicesScreenState extends State<DevicesScreen> {
   @override
   void initState() {
     super.initState();
-    _reload();
+    _future = context.read<ApiClient>().devices();
   }
 
-  void _reload() => setState(() => _future = context.read<ApiClient>().devices());
+  // Block body: an arrow would return the Future from setState's callback, which Flutter rejects.
+  void _reload() {
+    final f = context.read<ApiClient>().devices();
+    setState(() {
+      _future = f;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
