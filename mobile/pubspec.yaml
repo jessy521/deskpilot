@@ -17,6 +17,7 @@ dependencies:
   uuid: ^4.4.2
   cryptography: ^2.9.0
   flutter_markdown_plus: ^1.0.12
+  speech_to_text: ^7.5.0
   # phase 3: local_auth (biometric lock), mobile_scanner (QR pairing)
 
 dev_dependencies:

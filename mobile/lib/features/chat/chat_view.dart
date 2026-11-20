@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:provider/provider.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../models/models.dart';
 import 'session_controller.dart';
@@ -16,9 +20,107 @@ class _ChatViewState extends State<ChatView> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
 
+  // ---- voice input: speech → text in the box; the user reviews, then sends ----
+  final _speech = SpeechToText();
+  bool _speechReady = false;
+  bool _listening = false;
+  bool _onDevice = true; // keep audio on the phone; fall back to Apple's online recognition only if needed
+  String _before = ''; // text already in the box when dictation started
+  int _dictation = 0; // bumped on send: results from an older dictation are ignored
+
   void _send(SessionController s) {
+    // The recognizer delivers its final result a moment after it stops; without this, that late result
+    // would refill the box after we clear it.
+    _dictation++;
+    if (_listening) {
+      _speech.cancel();
+      setState(() => _listening = false);
+    }
     s.sendText(_input.text);
     _input.clear();
+  }
+
+  @override
+  void dispose() {
+    _speech.cancel();
+    super.dispose();
+  }
+
+  void _toast(String msg) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
+
+  Future<void> _toggleMic() async {
+    if (_listening) {
+      await _speech.stop();
+      return;
+    }
+    if (!_speechReady) {
+      _speechReady = await _speech.initialize(onStatus: _onSpeechStatus, onError: _onSpeechError);
+      if (!_speechReady) {
+        _toast('Voice input needs microphone and speech recognition access: Settings → DeskPilot.');
+        return;
+      }
+    }
+    _before = _input.text.trim().isEmpty ? '' : '${_input.text.trim()} ';
+    HapticFeedback.mediumImpact();
+    setState(() => _listening = true);
+    try {
+      await _listen();
+    } on PlatformException catch (e) {
+      // the phone has no on-device model for this language: fall back once, and say so
+      if (_onDevice) {
+        _useOnline();
+        await _listen();
+      } else {
+        setState(() => _listening = false);
+        _toast('Voice input failed (${e.message ?? e.code}).');
+      }
+    }
+  }
+
+  void _useOnline() {
+    _onDevice = false;
+    _toast('On-device speech isn\'t available for your language, so Apple\'s online recognition is used.');
+  }
+
+  Future<void> _listen() {
+    final id = ++_dictation;
+    return _speech.listen(
+      onResult: (r) {
+        if (id == _dictation) _onSpeechResult(r);
+      },
+      listenOptions: SpeechListenOptions(
+        partialResults: true,
+        onDevice: _onDevice,
+        listenMode: ListenMode.dictation,
+        autoPunctuation: true,
+        pauseFor: const Duration(seconds: 3), // stop after 3 s of silence
+        listenFor: const Duration(minutes: 1),
+      ),
+    );
+  }
+
+  void _onSpeechResult(SpeechRecognitionResult r) {
+    final text = _before + r.recognizedWords;
+    _input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+
+  void _onSpeechStatus(String status) {
+    if ((status == 'done' || status == 'notListening') && mounted && _listening) {
+      setState(() => _listening = false);
+    }
+  }
+
+  void _onSpeechError(SpeechRecognitionError e) {
+    if (!mounted) return;
+    setState(() => _listening = false);
+    // the on-device model for this language isn't downloaded: switch to online for the next try
+    if (_onDevice && e.errorMsg == 'error_assets_not_installed') {
+      _useOnline();
+    } else if (e.errorMsg != 'error_no_match' && e.errorMsg != 'error_speech_timeout') {
+      _toast('Voice input stopped (${e.errorMsg}).');
+    }
   }
 
   @override
@@ -55,10 +157,16 @@ class _ChatViewState extends State<ChatView> {
                 maxLines: 4,
                 textInputAction: TextInputAction.send,
                 onSubmitted: (_) => _send(s),
-                decoration: const InputDecoration(
-                  hintText: 'Ask your laptop to do something…',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: InputDecoration(
+                  hintText: _listening ? 'Listening… tap the mic to stop' : 'Ask your laptop to do something…',
+                  border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  suffixIcon: IconButton(
+                    tooltip: _listening ? 'Stop listening' : 'Speak',
+                    icon: Icon(_listening ? Icons.mic : Icons.mic_none,
+                        color: _listening ? Theme.of(context).colorScheme.error : null),
+                    onPressed: s.connected && s.deviceOnline ? _toggleMic : null,
+                  ),
                 ),
               ),
             ),
