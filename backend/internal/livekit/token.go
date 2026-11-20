@@ -31,7 +31,8 @@ func (m Minter) Enabled() bool { return m.APIKey != "" && m.Secret != "" && m.UR
 // RoomFor returns the LiveKit room name for a device.
 func RoomFor(deviceID string) string { return "device-" + deviceID }
 
-// Mint returns a token. Desktops publish; phones subscribe only.
+// Mint returns a token. Desktops publish media; phones only subscribe to media.
+// Both may send data messages: the phone sends take-over input, the desktop replies with state.
 func (m Minter) Mint(identity, room string, publisher bool, ttl time.Duration) (string, error) {
 	now := time.Now()
 	c := claims{
@@ -47,7 +48,7 @@ func (m Minter) Mint(identity, room string, publisher bool, ttl time.Duration) (
 			RoomJoin:       true,
 			CanPublish:     publisher,
 			CanSubscribe:   !publisher,
-			CanPublishData: false,
+			CanPublishData: true,
 		},
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(m.Secret))

@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var connected = false
     private var state = "Starting…" { didSet { refresh() } }
     private var streaming = false { didSet { refresh() } }
+    private var controlled = false { didSet { refresh() } }
 
     private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let streamItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -147,10 +148,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Status comes from the agent's own log lines (see ws_client.py and stream/screen.py).
     private func parse(_ line: String) {
-        if line.contains("screen stream: connected") {
+        if line.contains("remote control: on") {
+            controlled = true
+        } else if line.contains("remote control: off") {
+            controlled = false
+        } else if line.contains("screen stream: connected") {
             streaming = true
         } else if line.contains("screen stream: stopped") {
             streaming = false
+            controlled = false
         } else if line.contains("ws_client: connected to") {
             connected = true
             restartDelay = 2
@@ -168,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         process = nil
         connected = false
         streaming = false
+        controlled = false
         if quitting {
             NSApp.terminate(nil)
             return
@@ -189,14 +196,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refresh() {
         guard let button = statusItem?.button else { return }
-        let symbol = streaming ? "eye.circle.fill" : "macbook.and.iphone"
+        let symbol = controlled ? "hand.tap.fill" : streaming ? "eye.circle.fill" : "macbook.and.iphone"
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "DeskPilot")
         image?.isTemplate = true
         button.image = image
         button.appearsDisabled = !connected
         button.toolTip = "DeskPilot: \(state)"
         stateItem.title = "DeskPilot: \(state)"
-        streamItem.title = "● Your screen is being viewed"
+        streamItem.title = controlled ? "● Your Mac is being controlled from your phone" : "● Your screen is being viewed"
         streamItem.isHidden = !streaming
         pauseItem.title = paused ? "Resume agent" : "Pause agent"
     }

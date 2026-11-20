@@ -27,7 +27,7 @@
 - [x] Deploy backend to a small VM (GCP e2-micro) with Caddy TLS (`infra/vm`, https://deskpilot.duckdns.org)
 
 ## Phase 4: Nice to have
-- Take-over mode (tap/type on the stream → pyautogui on desktop)
+- [x] Take-over mode: full-screen view, tap/drag/scroll/type on the stream → Quartz events on the Mac (over the LiveKit data channel)
 - Vision: the agent "looks" at the screen (Gemini Flash vision) to drive GUI apps
 - Voice input (on-device STT)
 - File transfer phone ⇄ laptop

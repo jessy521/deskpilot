@@ -24,7 +24,8 @@ class Runtime:
         self.approvals = ApprovalBroker(self.channel.send, settings.approval_timeout_s)
         self.agent = Agent(settings, build_router(settings), default_registry(settings),
                            self.channel.send, self.approvals)
-        self.screen = ScreenPublisher(settings.server_url, token, settings.stream_fps, settings.stream_max_width)
+        self.screen = ScreenPublisher(settings.server_url, token, settings.stream_fps, settings.stream_max_width,
+                                     settings.remote_control)
 
     async def on_message(self, env: dict) -> None:
         t, p, sid = env["type"], env["payload"], env.get("session_id")

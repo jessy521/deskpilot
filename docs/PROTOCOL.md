@@ -28,3 +28,22 @@ Rules:
 - The backend routes on `type` only. It may drop unknown types from untrusted sides.
 - When several phones are connected to one device, every phone receives desktop → phone messages.
 - An `approval.request` with no response within 120 s counts as **denied**.
+
+## Take-over input (LiveKit data channel)
+
+While the screen stream is up, the phone sends input on the LiveKit **data channel**
+(topic `input`), not the backend WebSocket, so taps have video-like latency. The desktop
+accepts it only from `phone-*` participants and replies on topic `input_state`.
+Coordinates are normalized (0..1) to the streamed display. See
+`desktop/deskpilot_agent/stream/control.py` for the full list.
+
+| `t` | payload |
+|---|---|
+| `hello` | ask for `input_state` |
+| `ctl` | `{on}`: enter/leave control mode (desktop shows "being controlled") |
+| `click` | `{x, y, b: left\|right, n}`: one press; `n` = click state (2 = second click of a double-click) |
+| `down` / `move` / `up` | `{x, y}`: drag (moves are sent lossy) |
+| `scroll` | `{dx, dy}` in pixels |
+| `text` | `{s}`: unicode text |
+| `key` | `{k, mods: [cmd, shift, alt, ctrl]}` |
+| `input_state` (desktop → phone) | `{on, allowed, trusted, w, h}`: `trusted` = macOS Accessibility granted |

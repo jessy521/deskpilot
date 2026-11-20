@@ -35,7 +35,8 @@ class Settings(BaseModel):
     approval_timeout_s: int = 120
     max_agent_steps: int = 15
     stream_fps: int = 10
-    stream_max_width: int = 1280
+    stream_max_width: int = 1920   # full resolution on most laptops; needed for precise taps
+    remote_control: bool = True    # allow take-over mode (phone clicks/types on this Mac)
 
     # ---- persistence ----
     @classmethod

@@ -14,7 +14,9 @@ dependencies = [
   "livekit>=0.17",        # LiveKit realtime SDK (screen publishing)
   "mss>=9",               # cross-platform screen capture
   "numpy>=1.26",
-  "pyautogui>=0.9.54",    # GUI control (take-over / vision mode, phase 4)
+  # Remote control (take-over mode): Quartz events + Accessibility trust check on macOS
+  "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
   "rich>=13",
 ]
 

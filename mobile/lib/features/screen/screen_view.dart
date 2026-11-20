@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart';
 
-/// Subscribes to the laptop's `screen` track in LiveKit room `device-<id>`.
+import 'control_screen.dart';
+import 'screen_controller.dart';
+
+/// Small live view of the laptop screen (top of the session page), with a button
+/// that opens the full-screen take-over view on the same connection.
 class ScreenView extends StatefulWidget {
   final Future<Map<String, dynamic>> Function() fetchToken;
-  final VoidCallback onStart; // tells the desktop to start publishing
+  final VoidCallback onStart;
   final VoidCallback onStop;
 
   const ScreenView({super.key, required this.fetchToken, required this.onStart, required this.onStop});
@@ -14,66 +18,62 @@ class ScreenView extends StatefulWidget {
 }
 
 class _ScreenViewState extends State<ScreenView> {
-  Room? _room;
-  EventsListener<RoomEvent>? _listener;
-  VideoTrack? _track;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _connect();
-  }
-
-  Future<void> _connect() async {
-    try {
-      final t = await widget.fetchToken();
-      final room = Room(roomOptions: const RoomOptions(adaptiveStream: true, dynacast: true));
-      _listener = room.createListener()
-        ..on<TrackSubscribedEvent>((e) {
-          if (e.track is VideoTrack) setState(() => _track = e.track as VideoTrack);
-        })
-        ..on<TrackUnsubscribedEvent>((_) => setState(() => _track = null))
-        ..on<RoomDisconnectedEvent>((_) => setState(() => _track = null));
-      await room.connect(t['url'] as String, t['token'] as String);
-      _room = room;
-      // pick up a track that was already being published
-      for (final p in room.remoteParticipants.values) {
-        for (final pub in p.videoTrackPublications) {
-          if (pub.track != null) setState(() => _track = pub.track as VideoTrack);
-        }
-      }
-      widget.onStart();
-    } catch (e) {
-      setState(() => _error = 'Screen unavailable: $e');
-    }
-  }
+  late final ScreenController _c =
+      ScreenController(fetchToken: widget.fetchToken, onStart: widget.onStart, onStop: widget.onStop);
 
   @override
   void dispose() {
-    widget.onStop();
-    _listener?.dispose();
-    _room?.disconnect();
+    _c.dispose();
     super.dispose();
+  }
+
+  void _openFullScreen() {
+    Navigator.of(context).push(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => ControlScreen(controller: _c),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
-    final Widget child;
-    if (_error != null) {
-      child = Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70));
-    } else if (_track == null) {
-      child = const Column(mainAxisSize: MainAxisSize.min, children: [
-        CircularProgressIndicator(),
-        SizedBox(height: 8),
-        Text('Waiting for laptop screen…', style: TextStyle(color: Colors.white70)),
-      ]);
-    } else {
-      child = InteractiveViewer(
-        maxScale: 5,
-        child: VideoTrackRenderer(_track!, fit: VideoViewFit.contain),
-      );
-    }
-    return ColoredBox(color: Colors.black, child: Center(child: child));
+    return ListenableBuilder(
+      listenable: _c,
+      builder: (context, _) {
+        final Widget child;
+        if (_c.error != null) {
+          child = Text(_c.error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70));
+        } else if (_c.track == null) {
+          child = const Column(mainAxisSize: MainAxisSize.min, children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 8),
+            Text('Waiting for laptop screen…', style: TextStyle(color: Colors.white70)),
+          ]);
+        } else {
+          child = GestureDetector(
+            onTap: _openFullScreen,
+            child: InteractiveViewer(
+              maxScale: 5,
+              child: VideoTrackRenderer(_c.track!, fit: VideoViewFit.contain),
+            ),
+          );
+        }
+        return ColoredBox(
+          color: Colors.black,
+          child: Stack(children: [
+            Center(child: child),
+            if (_c.track != null)
+              Positioned(
+                right: 4,
+                bottom: 4,
+                child: IconButton.filledTonal(
+                  tooltip: 'Full screen & control',
+                  icon: const Icon(Icons.open_in_full),
+                  onPressed: _openFullScreen,
+                ),
+              ),
+          ]),
+        );
+      },
+    );
   }
 }
