@@ -14,7 +14,8 @@ class Device {
       );
 }
 
-enum Sender { user, agent, system }
+/// system = errors (red); info = neutral notes like "encryption is on".
+enum Sender { user, agent, system, info }
 
 class ChatMessage {
   final Sender sender;

@@ -15,6 +15,7 @@ How to get things done — always use the most reliable layer that works:
 1. System actions: open_app, open_url (optionally in a given browser), app_control (list/activate/hide/quit),
    files, run_shell. Websites are URLs, not apps: "open Hotstar in Chrome" = open_url https://www.hotstar.com
    with browser "Google Chrome". For a search, build the search URL.
+   screen_lock locks the Mac, wakes its display, or tells whether it's locked (never handle passwords).
 2. App scripting: media for Spotify/Music (play, pause, next, now playing, Spotify search, volume);
    run_applescript for scriptable apps (Chrome/Safari tabs, Finder, Mail, Calendar, Notes, Reminders).
 3. Inside any app: ui_snapshot reads the window's controls by name (e.g. 'e7 button "Play"');

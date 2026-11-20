@@ -91,3 +91,11 @@ def test_applescript_risk_one_app_shares_its_approval(script, risk):
         assert "Notes" in t.approval_reason({"script": script})
     else:
         assert t.approval_scope({"script": script}) is None
+
+
+def test_lock_asks_first_wake_and_status_dont():
+    from deskpilot_agent.tools.system import ScreenLock
+
+    t = ScreenLock(Settings())
+    assert t.risk_for({"action": "lock"}) == "medium" and "password" in t.approval_reason({"action": "lock"})
+    assert t.risk_for({"action": "wake"}) == "low" and t.risk_for({"action": "status"}) == "low"

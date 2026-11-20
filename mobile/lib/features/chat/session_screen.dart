@@ -34,6 +34,18 @@ class _SessionBody extends StatefulWidget {
 class _SessionBodyState extends State<_SessionBody> {
   bool _showScreen = true;
   String? _shownApproval;
+  int _shownNotice = 0;
+
+  void _maybeShowNotice(SessionController s) {
+    if (s.noticeSeq == _shownNotice || s.notice == null) return;
+    _shownNotice = s.noticeSeq;
+    final msg = s.notice!;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar() // tapping again replaces the notice instead of stacking
+        ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 3)));
+    });
+  }
   final _screenKey = GlobalKey<ScreenViewState>();
 
   void _takeControl() {
@@ -47,6 +59,7 @@ class _SessionBodyState extends State<_SessionBody> {
     final api = context.read<ApiClient>();
     s.onTakeControl = _takeControl;
     _maybeShowApproval(s);
+    _maybeShowNotice(s);
 
     return Scaffold(
       appBar: AppBar(
@@ -61,6 +74,26 @@ class _SessionBodyState extends State<_SessionBody> {
             onPressed: () => setState(() => _showScreen = !_showScreen),
           ),
           if (s.busy) IconButton(tooltip: 'Stop', icon: const Icon(Icons.stop_circle), onPressed: s.cancel),
+          PopupMenuButton<String>(
+            tooltip: 'Laptop',
+            onOpened: s.refreshLaptopState,
+            onSelected: (v) async {
+              if (v == 'wake') s.wakeLaptop();
+              if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
+            },
+            itemBuilder: (_) => [
+              // Wake only when it does something: locked, or display off
+              if (s.wakeNeeded.value)
+                const PopupMenuItem(
+                    value: 'wake', child: ListTile(leading: Icon(Icons.light_mode), title: Text('Wake screen'))),
+              if (s.laptopLocked == true)
+                const PopupMenuItem(
+                    enabled: false, child: ListTile(leading: Icon(Icons.lock), title: Text('Laptop is locked')))
+              else
+                const PopupMenuItem(
+                    value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
+            ],
+          ),
         ],
       ),
       body: Column(children: [
@@ -73,6 +106,8 @@ class _SessionBodyState extends State<_SessionBody> {
               onStart: s.startStream,
               onStop: s.stopStream,
               keys: s.keys,
+              onWake: s.wakeLaptop,
+              wakeNeeded: s.wakeNeeded,
             ),
           ),
         _SecureBanner(s),
@@ -81,6 +116,21 @@ class _SessionBodyState extends State<_SessionBody> {
       ]),
     );
   }
+
+  Future<bool> _confirmLock(BuildContext context) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Lock your laptop?'),
+          content: const Text('To unlock it remotely you\'ll need to type your Mac password yourself in '
+              'Take control. DeskPilot never stores it.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lock')),
+          ],
+        ),
+      ) ??
+      false;
 
   String _statusLine(SessionController s) {
     if (!s.connected) return 'Connecting…';

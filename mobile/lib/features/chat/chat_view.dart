@@ -87,7 +87,19 @@ class _Bubble extends StatelessWidget {
       Sender.user => scheme.primaryContainer,
       Sender.agent => scheme.surfaceContainerHighest,
       Sender.system => scheme.errorContainer,
+      Sender.info => Colors.transparent,
     };
+    if (m.sender == Sender.info) {
+      // neutral note, centered, no bubble
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Center(
+          child: Text(m.text,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+        ),
+      );
+    }
     final s = context.read<SessionController>();
     final bubble = Container(
       margin: const EdgeInsets.symmetric(vertical: 4),

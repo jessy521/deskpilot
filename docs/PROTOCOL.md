@@ -21,6 +21,8 @@ JSON Schemas live in `protocol/schemas/`. Bump `v` on breaking changes.
 | `approval.request` | desktop → phone | `{call_id, name, args, risk, reason}` |
 | `approval.response` | phone → desktop | `{call_id, approved, remember?: bool}` |
 | `stream.start` / `stream.stop` | phone → desktop | `{}` (start/stop publishing the screen) |
+| `system.lock` / `system.wake` / `system.status` | phone → desktop | `{}` lock the Mac / turn its display on / ask (no AI involved) |
+| `system.status` | desktop → phone | `{action, locked}` result of the above |
 | `ping` / `pong` | both | `{}` |
 | `error` | any | `{code, message}` |
 

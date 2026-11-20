@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let streamItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let pauseItem = NSMenuItem(title: "Pause agent", action: #selector(togglePause), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Start at login", action: #selector(toggleLogin), keyEquivalent: "")
+    private let awakeItem = NSMenuItem(title: "Keep Mac awake", action: #selector(toggleAwake), keyEquivalent: "")
+    private var caffeinate: Process?
 
     // MARK: lifecycle
 
@@ -46,11 +48,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         loginItem.target = self
         menu.addItem(loginItem)
+        awakeItem.target = self
+        awakeItem.toolTip = "Stops the Mac sleeping while DeskPilot runs, so your phone can always reach it. "
+            + "The display can still turn off. Closing the lid on battery still sleeps."
+        menu.addItem(awakeItem)
         menu.addItem(.separator())
         let quit = item("Quit DeskPilot", #selector(quitApp))
         quit.keyEquivalent = "q"
         menu.addItem(quit)
         statusItem.menu = menu
+        UserDefaults.standard.register(defaults: ["keepAwake": true])
+        setKeepAwake(UserDefaults.standard.bool(forKey: "keepAwake"))
         refresh()
         // SIGTERM (pkill, logout, rebuild) → shut the agent down too instead of orphaning it
         signal(SIGTERM, SIG_IGN)
@@ -63,7 +71,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if let p = process, p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        caffeinate?.terminate()
     }
+
+    // MARK: keep awake
+
+    /// `caffeinate -i` blocks idle system sleep (the display may still sleep); `-w` ends it with this app.
+    private func setKeepAwake(_ on: Bool) {
+        caffeinate?.terminate()
+        caffeinate = nil
+        if on {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+            p.arguments = ["-i", "-w", String(ProcessInfo.processInfo.processIdentifier)]
+            try? p.run()
+            caffeinate = p
+        }
+        UserDefaults.standard.set(on, forKey: "keepAwake")
+        awakeItem.state = on ? .on : .off
+    }
+
+    @objc private func toggleAwake() { setKeepAwake(caffeinate == nil) }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off

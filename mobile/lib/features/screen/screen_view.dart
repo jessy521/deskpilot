@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart';
 
@@ -12,8 +13,11 @@ class ScreenView extends StatefulWidget {
   final VoidCallback onStart;
   final VoidCallback onStop;
   final DeviceKeys? keys; // end-to-end keys once set up
+  final VoidCallback? onWake; // turn the laptop's display on (e.g. before typing the password)
+  final ValueListenable<bool>? wakeNeeded;
 
-  const ScreenView({super.key, required this.fetchToken, required this.onStart, required this.onStop, this.keys});
+  const ScreenView(
+      {super.key, required this.fetchToken, required this.onStart, required this.onStop, this.keys, this.onWake, this.wakeNeeded});
 
   @override
   State<ScreenView> createState() => ScreenViewState();
@@ -46,7 +50,8 @@ class ScreenViewState extends State<ScreenView> {
   void openFullScreen({bool takeControl = false}) {
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => ControlScreen(controller: _c, autoControl: takeControl),
+      builder: (_) => ControlScreen(
+          controller: _c, autoControl: takeControl, onWake: widget.onWake, wakeNeeded: widget.wakeNeeded),
     ));
   }
 

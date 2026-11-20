@@ -71,9 +71,10 @@ def default_registry(settings: Settings) -> Registry:
     from .meta import HandOver, SuggestReplies
     from .screenshot import Screenshot
     from .shell import RunShell
+    from .system import ScreenLock
     from .ui import UIKey, UIPress, UISnapshot, UIType
 
     tools = (RunShell, ListDir, ReadFile, WriteFile, FindApp, OpenApp, OpenURL, AppControl, Media,
-             RunAppleScript, OpenInTerminal, UISnapshot, UIPress, UIType, UIKey, Screenshot,
+             RunAppleScript, OpenInTerminal, UISnapshot, UIPress, UIType, UIKey, ScreenLock, Screenshot,
              SuggestReplies, HandOver)
     return Registry([cls(settings) for cls in tools])

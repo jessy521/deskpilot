@@ -52,6 +52,7 @@ class SessionController extends ChangeNotifier {
       onMessage: _onMessage,
       onConnection: (c) {
         connected = c;
+        if (c) refreshLaptopState(); // know whether it's locked before showing Wake/Lock
         notifyListeners();
       },
     );
@@ -69,6 +70,20 @@ class SessionController extends ChangeNotifier {
   }
 
   void cancel() => _send('agent.cancel', {});
+
+  /// Direct laptop commands (no AI round trip). The laptop replies with `system.status`.
+  void lockLaptop() => _send('system.lock', {});
+  void wakeLaptop() => _send('system.wake', {});
+  void refreshLaptopState() => _send('system.status', {});
+  bool? laptopLocked;
+  bool? displayAsleep;
+
+  /// Wake only makes sense when the Mac is locked or its display is off.
+  final ValueNotifier<bool> wakeNeeded = ValueNotifier(false);
+
+  /// Short-lived confirmation for the UI (shown as a snackbar, not added to the chat).
+  String? notice;
+  int noticeSeq = 0;
   void startStream() => _send('stream.start', {});
   void stopStream() => _send('stream.stop', {});
 
@@ -136,7 +151,7 @@ class SessionController extends ChangeNotifier {
         secure = Secure.ready;
         _hs = null;
         setupCode = null;
-        timeline.add(ChatMessage(Sender.system, '🔒 End-to-end encryption is on for this laptop.'));
+        timeline.add(ChatMessage(Sender.info, '🔒 End-to-end encryption is on for this laptop.'));
       case 'e2ee.denied':
         _hs = null;
         setupCode = null;
@@ -239,6 +254,19 @@ class SessionController extends ChangeNotifier {
         }
       case 'approval.request':
         pendingApproval = ApprovalRequest.fromPayload(p);
+      case 'system.status':
+        laptopLocked = p['locked'] as bool?;
+        displayAsleep = p['display_asleep'] as bool?;
+        wakeNeeded.value = laptopLocked == true || displayAsleep == true;
+        final what = switch (p['action']) {
+          'lock' => laptopLocked == true ? '🔒 Laptop locked' : 'Couldn\'t lock the laptop',
+          'wake' => laptopLocked == true ? 'Screen is on — it\'s locked. Unlock in Take control.' : 'Screen is on',
+          _ => null, // a status check: just update the menu, no message
+        };
+        if (what != null) {
+          notice = what;
+          noticeSeq++;
+        }
       case 'error':
         timeline.add(ChatMessage(Sender.system, p['message'] as String? ?? 'Error'));
     }
@@ -247,6 +275,7 @@ class SessionController extends ChangeNotifier {
 
   @override
   void dispose() {
+    wakeNeeded.dispose();
     _send('stream.stop', {});
     _disposed = true;
     _sendChain.whenComplete(_socket.close); // let the (sealed) stop go out first

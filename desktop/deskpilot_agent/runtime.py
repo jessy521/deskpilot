@@ -62,10 +62,26 @@ class Runtime:
                 self.screen.start()
             case "stream.stop":
                 self.screen.stop()
+            case "system.lock" | "system.wake" | "system.status":
+                await self._system(t.split(".")[1], sid)
             case "ping":
                 await send("pong", {}, sid)
             case _:
                 log.debug("ignored %s", t)
+
+    async def _system(self, action: str, sid: str | None) -> None:
+        """Lock/wake buttons on the phone: run directly (the phone already asked the user to confirm)."""
+        from .approvals import audit
+        from .tools import system
+
+        if action == "lock":
+            ok = await asyncio.to_thread(system.lock_screen)
+            audit({"tool": "system.lock", "args": {}, "risk": "medium", "approved": True, "ok": ok, "summary": "phone"})
+        elif action == "wake":
+            await asyncio.to_thread(system.wake_display)
+        locked = await asyncio.to_thread(system.is_locked)
+        asleep = await asyncio.to_thread(system.display_asleep)
+        await self.link.send("system.status", {"action": action, "locked": locked, "display_asleep": asleep}, sid)
 
     async def run(self) -> None:
         log.info("DeskPilot agent running (device %s)", self.settings.device_id)

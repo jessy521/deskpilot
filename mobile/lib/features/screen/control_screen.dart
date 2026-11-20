@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart';
@@ -16,7 +17,10 @@ import 'screen_controller.dart';
 class ControlScreen extends StatefulWidget {
   final ScreenController controller;
   final bool autoControl; // switch control on as soon as the stream is live (agent hand-over)
-  const ControlScreen({super.key, required this.controller, this.autoControl = false});
+  final VoidCallback? onWake;
+  final ValueListenable<bool>? wakeNeeded; // show Wake only while the Mac is locked or its display is off
+  const ControlScreen(
+      {super.key, required this.controller, this.autoControl = false, this.onWake, this.wakeNeeded});
 
   @override
   State<ControlScreen> createState() => _ControlScreenState();
@@ -369,6 +373,13 @@ class _ControlScreenState extends State<ControlScreen> {
             color: _control ? Colors.redAccent : null,
           ),
           if (_control) ...[_gap, _roundButton(Icons.keyboard, 'Keyboard', _toggleKeyboard, active: _showKeys)],
+          if (widget.onWake != null && widget.wakeNeeded != null)
+            ValueListenableBuilder<bool>(
+              valueListenable: widget.wakeNeeded!,
+              builder: (_, needed, __) => needed
+                  ? Column(children: [_gap, _roundButton(Icons.light_mode, 'Wake screen', widget.onWake)])
+                  : const SizedBox.shrink(),
+            ),
           _gap,
           _roundButton(
             _zoomLocked ? Icons.lock : Icons.lock_open,

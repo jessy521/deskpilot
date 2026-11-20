@@ -27,12 +27,14 @@ var phoneAllowed = map[string]bool{
 	"chat.user": true, "agent.cancel": true, "approval.response": true,
 	"stream.start": true, "stream.stop": true, "ping": true,
 	"e2ee.hello": true, "e2ee.msg": true,
+	"system.lock": true, "system.wake": true, "system.status": true,
 }
 var desktopAllowed = map[string]bool{
 	"chat.agent.delta": true, "chat.agent.done": true, "agent.status": true,
 	"tool.call": true, "tool.result": true, "approval.request": true,
 	"pong": true, "error": true, "ping": true,
 	"e2ee.offer": true, "e2ee.key": true, "e2ee.denied": true, "e2ee.msg": true,
+	"system.status": true,
 }
 
 type Role int
