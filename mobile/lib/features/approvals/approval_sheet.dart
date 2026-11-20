@@ -33,6 +33,9 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
     final detail = r.name == 'run_shell'
         ? (r.args['command'] as String? ?? '')
         : const JsonEncoder.withIndent('  ').convert(r.args);
+    // Tools that explain themselves (e.g. "Let DeskPilot control Spotify for this task") get a plain title.
+    final explained = r.reason.isNotEmpty && !r.reason.startsWith('Agent wants to run');
+    final isUi = r.name.startsWith('ui_');
 
     return SafeArea(
       child: Padding(
@@ -41,7 +44,9 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
           Row(children: [
             Icon(high ? Icons.warning_amber : Icons.help_outline, color: high ? scheme.error : scheme.primary),
             const SizedBox(width: 8),
-            Text('Allow ${r.name}?', style: Theme.of(context).textTheme.titleLarge),
+            Expanded(
+              child: Text(explained ? r.reason : 'Allow ${r.name}?', style: Theme.of(context).textTheme.titleLarge),
+            ),
           ]),
           const SizedBox(height: 12),
           Container(
@@ -49,7 +54,13 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
             decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)),
             child: SelectableText(detail, style: const TextStyle(fontFamily: 'monospace')),
           ),
-          if (!high)
+          if (isUi && !high)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('Covers clicks and typing in this app until this request is done. '
+                  'Send, delete or pay buttons will still ask.', style: Theme.of(context).textTheme.bodySmall),
+            ),
+          if (!high && !isUi)
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               value: _remember,

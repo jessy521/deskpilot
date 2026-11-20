@@ -37,6 +37,15 @@ class Tool(ABC):
         """Override to escalate risk based on arguments."""
         return self.risk
 
+    def approval_scope(self, args: dict[str, Any]) -> str | None:
+        """If set, one approval covers every call with the same scope for the rest of the task
+        (e.g. "ui:Spotify"). High-risk calls always ask regardless."""
+        return None
+
+    def approval_reason(self, args: dict[str, Any]) -> str | None:
+        """Plain-language line shown on the phone's approval card."""
+        return None
+
     @abstractmethod
     async def run(self, **kwargs: Any) -> ToolResult: ...
 
@@ -62,7 +71,9 @@ def default_registry(settings: Settings) -> Registry:
     from .meta import HandOver, SuggestReplies
     from .screenshot import Screenshot
     from .shell import RunShell
+    from .ui import UIKey, UIPress, UISnapshot, UIType
 
     tools = (RunShell, ListDir, ReadFile, WriteFile, FindApp, OpenApp, OpenURL, AppControl, Media,
-             RunAppleScript, OpenInTerminal, Screenshot, SuggestReplies, HandOver)
+             RunAppleScript, OpenInTerminal, UISnapshot, UIPress, UIType, UIKey, Screenshot,
+             SuggestReplies, HandOver)
     return Registry([cls(settings) for cls in tools])

@@ -149,3 +149,60 @@ def exact_app(name: str) -> Found | None:
         if f.name.lower() == key or (alias and f.name.lower() == alias.lower()):
             return f
     return None
+
+
+# ---------------- running apps (live) ----------------
+# NSWorkspace.runningApplications only refreshes when the process runs a Cocoa run loop, which the
+# agent never does, so it returned a list frozen at first use (apps opened later looked "not running").
+# lsappinfo asks LaunchServices directly and is always current.
+
+@dataclass(frozen=True)
+class Running:
+    name: str
+    pid: int
+    bundle_id: str = ""
+
+
+_BLOCK = re.compile(r'^\s*\d+\)\s+"(?P<name>[^"]*)"', re.M)
+
+
+def parse_lsappinfo(text: str) -> list[Running]:
+    """Foreground (Dock) apps from `lsappinfo list` output."""
+    out: list[Running] = []
+    starts = [m for m in _BLOCK.finditer(text)]
+    for i, m in enumerate(starts):
+        block = text[m.end(): starts[i + 1].start() if i + 1 < len(starts) else len(text)]
+        pid = re.search(r"\bpid = (\d+)", block)
+        if not pid or 'type="Foreground"' not in block:
+            continue
+        bid = re.search(r'bundleID="([^"]*)"', block)
+        out.append(Running(m.group("name"), int(pid.group(1)), bid.group(1) if bid else ""))
+    return out
+
+
+def running_apps() -> list[Running]:
+    try:
+        text = subprocess.run(["lsappinfo", "list"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_lsappinfo(text)
+
+
+def frontmost_pid() -> int | None:
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=5).stdout.strip()
+        info = subprocess.run(["lsappinfo", "info", "-only", "pid", asn], capture_output=True, text=True,
+                              timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r'"pid"\s*=\s*(\d+)', info)
+    return int(m.group(1)) if m else None
+
+
+def find_running(name: str, apps: list[Running] | None = None) -> Running | None:
+    """Exact name first, then alias, then a running app whose name contains the query."""
+    apps = running_apps() if apps is None else apps
+    want = name.strip().removesuffix(".app").lower()
+    alias = (ALIASES.get(_norm(name)) or "").lower()
+    return next((a for a in apps if a.name.lower() in (want, alias)), None) or \
+        next((a for a in apps if want and want in a.name.lower()), None)

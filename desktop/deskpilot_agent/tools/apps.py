@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import platform
+import re
 import shlex
 import time
 from pathlib import Path
@@ -120,27 +121,26 @@ class AppControl(Tool):
     async def run(self, action: str, name: str | None = None) -> ToolResult:
         if r := _mac_only():
             return r
-        from AppKit import NSApplicationActivationPolicyRegular, NSWorkspace
+        from AppKit import NSRunningApplication
 
-        ws = NSWorkspace.sharedWorkspace()
-        apps = [a for a in ws.runningApplications() if a.activationPolicy() == NSApplicationActivationPolicyRegular]
+        # live list (NSWorkspace.runningApplications goes stale in this process; see discovery.running_apps)
+        apps = await asyncio.to_thread(discovery.running_apps)
         if action == "list":
-            front = ws.frontmostApplication()
-            names = sorted(str(a.localizedName()) for a in apps)
-            return ToolResult(True, f"frontmost: {front.localizedName() if front else '?'}\nrunning: " +
-                              ", ".join(names), f"{len(names)} apps running")
+            front_pid = await asyncio.to_thread(discovery.frontmost_pid)
+            front = next((a.name for a in apps if a.pid == front_pid), "?")
+            names = sorted(a.name for a in apps)
+            return ToolResult(True, f"frontmost: {front}\nrunning: " + ", ".join(names), f"{len(names)} apps running")
         if not name:
             return ToolResult(False, "name is required", "missing name")
-        want = name.lower().removesuffix(".app")
-        target = next((a for a in apps if str(a.localizedName()).lower() == want), None)
+        found = discovery.find_running(name, apps)
+        target = NSRunningApplication.runningApplicationWithProcessIdentifier_(found.pid) if found else None
         if target is None:
-            running = ", ".join(sorted(str(a.localizedName()) for a in apps))
+            running = ", ".join(sorted(a.name for a in apps))
             return ToolResult(False, f"{name!r} is not running. Running apps: {running}", "not running")
         ok = {"activate": lambda: target.activateWithOptions_(0),
               "hide": target.hide,
               "quit": target.terminate}[action]()
-        return ToolResult(bool(ok), f"{action} {target.localizedName()}: {'ok' if ok else 'refused'}",
-                          f"{action} {target.localizedName()}")
+        return ToolResult(bool(ok), f"{action} {found.name}: {'ok' if ok else 'refused'}", f"{action} {found.name}")
 
 
 MEDIA_ACTIONS = ["play", "pause", "playpause", "next", "previous", "now_playing", "play_uri", "search",
@@ -199,12 +199,44 @@ class Media(Tool):
         return ToolResult(code == 0, out or f"{action} ok", f"{app} {action}")
 
 
+# Scripts that can destroy, send, or escape the target app always need their own approval.
+SCRIPT_RISKY = re.compile(
+    r"do shell script|system events|keystroke|key code|\bdelete\b|\bsend\b|empty (the )?trash|\bquit\b|"
+    r"restart|shut ?down|log ?out|\bremove\b|\berase\b|\bmove\b[^\n]*\btrash\b|replacing yes|"
+    r"do javascript|execute javascript|run script|\bpay\b|\bbuy\b|\bpurchase\b", re.I)
+TELL_APP = re.compile(r'tell application (?:id )?"([^"]+)"', re.I)
+
+
+def script_targets(script: str) -> list[str]:
+    return sorted({m.strip() for m in TELL_APP.findall(script)}, key=str.lower)
+
+
 class RunAppleScript(Tool):
     name = "run_applescript"
     description = ("Run an AppleScript to control a scriptable app (Chrome/Safari tabs, Finder, Mail, Calendar, "
-                   "Notes, Reminders, Music…). Prefer dedicated tools when they exist. Returns the result.")
+                   "Notes, Reminders, Music…). Prefer dedicated tools when they exist. Returns the result. "
+                   "Notes: a note's body is HTML — put each line/list item in its own <div>…</div> (or use "
+                   "<ul><li>…</li></ul>); plain \\n does not make new lines. To change an existing note, find it "
+                   "by name/id and set its body instead of making a new note.")
     parameters = {"type": "object", "properties": {"script": {"type": "string"}}, "required": ["script"]}
     risk = "high"
+
+    def risk_for(self, args: dict) -> Risk:
+        script = str(args.get("script", ""))
+        # one app, nothing destructive → shares that app's approval for the task (like ui_* tools)
+        return "medium" if len(script_targets(script)) == 1 and not SCRIPT_RISKY.search(script) else "high"
+
+    def approval_scope(self, args: dict) -> str | None:
+        if self.risk_for(args) == "high":
+            return None
+        return f"app:{script_targets(str(args.get('script', '')))[0].lower()}"
+
+    def approval_reason(self, args: dict) -> str:
+        targets = script_targets(str(args.get("script", "")))
+        if self.risk_for(args) == "medium":
+            return f"Let DeskPilot use {targets[0]} for this task (via AppleScript)"
+        where = f" on {', '.join(targets)}" if targets else ""
+        return f"Run this AppleScript{where}? It may delete, send, quit apps or run commands — check it below."
 
     async def run(self, script: str) -> ToolResult:
         if r := _mac_only():

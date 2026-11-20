@@ -133,7 +133,7 @@ class _ToolChip extends StatelessWidget {
       true => const Icon(Icons.check_circle, size: 16, color: Colors.green),
       false => const Icon(Icons.cancel, size: 16, color: Colors.redAccent),
     };
-    final label = t.name == 'run_shell' ? '\$ ${t.args['command']}' : t.name;
+    final label = toolLabel(t);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(children: [
@@ -141,13 +141,80 @@ class _ToolChip extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            t.summary.isEmpty ? label : '$label · ${t.summary}',
+            // details only matter when something went wrong
+            t.ok == false && t.summary.isNotEmpty ? '$label · ${t.summary}' : label,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+            style: t.name == 'run_shell'
+                ? Theme.of(context).textTheme.bodySmall?.copyWith(fontFamily: 'monospace')
+                : Theme.of(context).textTheme.bodySmall,
           ),
         ),
       ]),
     );
+  }
+}
+
+/// Plain-language line for a tool step ("Read Notes window", "Pressed "Play"", "Notes · script").
+String toolLabel(ToolEvent t) {
+  final a = t.args;
+  String s(String k) => (a[k] ?? '').toString();
+  String host(String url) => Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? url;
+  String quoted(String text) => '“${text.length > 40 ? '${text.substring(0, 39)}…' : text}”';
+  switch (t.name) {
+    case 'run_shell':
+      return '\$ ${s('command')}';
+    case 'open_app':
+      return 'Open ${s('name')}';
+    case 'open_url':
+      return s('browser').isEmpty ? 'Open ${host(s('url'))}' : 'Open ${host(s('url'))} in ${s('browser')}';
+    case 'find_app':
+      return 'Look for ${quoted(s('query'))}';
+    case 'app_control':
+      final action = s('action');
+      return action == 'list' ? 'Check running apps' : '${action[0].toUpperCase()}${action.substring(1)} ${s('name')}';
+    case 'media':
+      final app = s('app').isEmpty ? 'Spotify' : s('app');
+      return switch (s('action')) {
+        'search' => '$app · search ${quoted(s('query'))}',
+        'now_playing' => '$app · check what\'s playing',
+        'set_volume' => 'Volume ${s('volume')}',
+        'play_uri' => '$app · play link',
+        final x => '$app · $x',
+      };
+    case 'run_applescript':
+      final m = RegExp(r'tell application (?:id )?"([^"]+)"').firstMatch(s('script'));
+      return m == null ? 'AppleScript' : '${m.group(1)} · script';
+    case 'open_in_terminal':
+      return 'Terminal: ${s('command')}';
+    case 'ui_snapshot':
+      return s('app').isEmpty ? 'Read the front window' : 'Read ${s('app')} window';
+    case 'ui_press':
+      final m = RegExp(r'press "(.*)"').firstMatch(t.summary);
+      return m == null ? 'Press a button' : 'Pressed ${quoted(m.group(1)!)}';
+    case 'ui_type':
+      return 'Type ${quoted(s('text'))}${a['submit'] == true ? ' ⏎' : ''}';
+    case 'ui_key':
+      final mods = (a['mods'] as List?)
+              ?.map((m) => switch (m) {
+                    'cmd' => '⌘',
+                    'shift' => '⇧',
+                    'alt' => '⌥',
+                    'ctrl' => '⌃',
+                    _ => '',
+                  })
+              .join() ??
+          '';
+      return 'Press $mods${s('key')}';
+    case 'list_dir':
+      return 'List ${s('path')}';
+    case 'read_file':
+      return 'Read ${s('path')}';
+    case 'write_file':
+      return 'Write ${s('path')}';
+    case 'screenshot':
+      return 'Screenshot';
+    default:
+      return t.name;
   }
 }

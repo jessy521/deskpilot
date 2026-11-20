@@ -48,6 +48,7 @@ class Agent:
     async def _run(self, text: str, sid: str | None) -> None:
         self.history.append({"role": "user", "content": text})
         self._extras: dict = {}  # reply buttons / hand-over requested by meta tools this turn
+        self._grants: set[str] = set()  # approval scopes the user granted for this task, e.g. "ui:Spotify"
         final_text, model = "", ""
         try:
             for _ in range(self.settings.max_agent_steps):
@@ -116,9 +117,12 @@ class Agent:
             await self.send("tool.call", {"call_id": call_id, "name": name, "args": args, "risk": risk}, sid)
 
         approved = True
-        if risk != "low":
-            approved = await self.approvals.request(call_id, name, args, risk,
-                                                    reason=f"Agent wants to run {name}", session_id=sid)
+        scope = tool.approval_scope(args)
+        if risk != "low" and not (scope and risk != "high" and scope in self._grants):
+            reason = tool.approval_reason(args) or f"Agent wants to run {name}"
+            approved = await self.approvals.request(call_id, name, args, risk, reason=reason, session_id=sid)
+            if approved and scope and risk != "high":
+                self._grants.add(scope)  # e.g. allow ui_*/AppleScript in Spotify for the rest of this task
         if not approved:
             audit({"tool": name, "args": args, "risk": risk, "approved": False})
             await self.send("tool.result", {"call_id": call_id, "ok": False, "summary": "denied"}, sid)
@@ -135,8 +139,11 @@ class Agent:
             result = ToolResult(False, f"{type(e).__name__}: {e}", "error")
         self._extras.update(result.meta)
         if not hidden:
-            audit({"tool": name, "args": args, "risk": risk, "approved": True, "ok": result.ok,
-                   "summary": result.summary})
+            entry = {"tool": name, "args": args, "risk": risk, "approved": True, "ok": result.ok,
+                     "summary": result.summary}
+            if not result.ok:  # keep the reason so failures can be diagnosed from the log
+                entry["detail"] = result.output[:300]
+            audit(entry)
             await self.send("tool.result", {"call_id": call_id, "ok": result.ok, "summary": result.summary}, sid)
         self._tool_reply(call_id, result.for_llm())
 
