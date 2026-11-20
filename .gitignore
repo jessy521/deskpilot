@@ -22,3 +22,4 @@ mobile/.flutter-plugins*
 *.key
 .env.*
 !.env.example
+build/

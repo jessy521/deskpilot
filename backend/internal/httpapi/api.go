@@ -17,6 +17,7 @@ import (
 	"github.com/jessy/deskpilot/backend/internal/hub"
 	"github.com/jessy/deskpilot/backend/internal/livekit"
 	"github.com/jessy/deskpilot/backend/internal/pairing"
+	"github.com/jessy/deskpilot/backend/internal/ratelimit"
 	"github.com/jessy/deskpilot/backend/internal/store"
 )
 
@@ -27,11 +28,14 @@ type API struct {
 	hub     *hub.Hub
 	pairing *pairing.Service
 	lk      livekit.Minter
+	// global guard: the backend is public, so cap wrong-password attempts (owner waits at most 10 min)
+	loginFails *ratelimit.Failures
 }
 
 func New(cfg config.Config, a *auth.Auth, s *store.Store, h *hub.Hub, p *pairing.Service) *API {
 	return &API{cfg: cfg, auth: a, store: s, hub: h, pairing: p,
-		lk: livekit.Minter{URL: cfg.LiveKitURL, APIKey: cfg.LiveKitAPIKey, Secret: cfg.LiveKitSecret}}
+		lk:         livekit.Minter{URL: cfg.LiveKitURL, APIKey: cfg.LiveKitAPIKey, Secret: cfg.LiveKitSecret},
+		loginFails: &ratelimit.Failures{Max: 20, Window: 10 * time.Minute}}
 }
 
 func (api *API) Routes() http.Handler {
@@ -65,7 +69,12 @@ func (api *API) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	if api.loginFails.Blocked() {
+		writeErr(w, http.StatusTooManyRequests, "too many failed logins, try again in a few minutes")
+		return
+	}
 	if !api.auth.CheckPassword(req.Password) {
+		api.loginFails.Fail()
 		time.Sleep(500 * time.Millisecond) // slow brute force
 		writeErr(w, http.StatusUnauthorized, "invalid credentials")
 		return

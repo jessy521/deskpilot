@@ -1,0 +1,22 @@
+[Unit]
+Description=DeskPilot backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=deskpilot
+Group=deskpilot
+EnvironmentFile=/etc/deskpilot/env
+ExecStart=/opt/deskpilot/deskpilot-backend
+WorkingDirectory=/var/lib/deskpilot
+Restart=always
+RestartSec=3
+# hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/deskpilot
+
+[Install]
+WantedBy=multi-user.target
