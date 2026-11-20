@@ -38,6 +38,7 @@ class Runtime:
         self.agent = Agent(settings, build_router(settings), default_registry(settings), send, self.approvals)
         self.screen = ScreenPublisher(settings.server_url, token, settings.stream_fps, settings.stream_max_width,
                                      settings.remote_control, keys=lambda: self.link.keys)
+        self._bg: set[asyncio.Task] = set()
         self.link.on_keys_changed = self.screen.restart  # first phone approved: re-stream encrypted
         log.info("e2ee: %s", "on — only encrypted phone messages are accepted" if self.link.enabled
                  else "off — set it up from the phone")
@@ -59,6 +60,7 @@ class Runtime:
             case "approval.response":
                 self.approvals.resolve(p, self.agent.tool_name_for(p.get("call_id", "")))
             case "stream.start":
+                self._bg_task(self._wake_if_dark())  # don't delay the stream; waking takes ~2 s
                 self.screen.start()
             case "stream.stop":
                 self.screen.stop()
@@ -68,6 +70,23 @@ class Runtime:
                 await send("pong", {}, sid)
             case _:
                 log.debug("ignored %s", t)
+
+    def _bg_task(self, coro) -> None:
+        t = asyncio.create_task(coro)
+        self._bg.add(t)
+        t.add_done_callback(self._bg.discard)
+
+    async def _wake_if_dark(self) -> None:
+        """Someone opened the live view: if the display is off or the Mac is locked, turn the display on so
+        they see the lock screen instead of black. Waking never unlocks anything."""
+        from .tools import system
+
+        try:
+            if await asyncio.to_thread(system.display_asleep) or await asyncio.to_thread(system.is_locked):
+                log.info("screen stream: display was off or locked; waking it for the viewer")
+                await asyncio.to_thread(system.wake_display)
+        except Exception:
+            log.exception("auto-wake failed")
 
     async def _system(self, action: str, sid: str | None) -> None:
         """Lock/wake buttons on the phone: run directly (the phone already asked the user to confirm)."""

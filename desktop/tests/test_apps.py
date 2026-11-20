@@ -99,3 +99,16 @@ def test_lock_asks_first_wake_and_status_dont():
     t = ScreenLock(Settings())
     assert t.risk_for({"action": "lock"}) == "medium" and "password" in t.approval_reason({"action": "lock"})
     assert t.risk_for({"action": "wake"}) == "low" and t.risk_for({"action": "status"}) == "low"
+
+
+@pytest.mark.parametrize("asleep,locked,wakes", [(True, False, True), (False, True, True), (False, False, False)])
+async def test_opening_the_live_view_wakes_a_dark_or_locked_mac(monkeypatch, asleep, locked, wakes):
+    from deskpilot_agent.runtime import Runtime
+    from deskpilot_agent.tools import system
+
+    woke = []
+    monkeypatch.setattr(system, "display_asleep", lambda: asleep)
+    monkeypatch.setattr(system, "is_locked", lambda: locked)
+    monkeypatch.setattr(system, "wake_display", lambda: woke.append(True))
+    await Runtime._wake_if_dark(None)  # uses no instance state
+    assert bool(woke) is wakes
