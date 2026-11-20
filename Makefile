@@ -1,4 +1,4 @@
-.PHONY: backend-run backend-build backend-test desktop-install desktop-test desktop-run mobile-run up
+.PHONY: backend-run backend-build backend-test desktop-install desktop-test desktop-run desktop-app mobile-run up
 
 -include .env
 export
@@ -20,6 +20,10 @@ desktop-test:
 
 desktop-run:
 	cd desktop && .venv/bin/deskpilot run
+
+# Menu bar app (runs the agent; macOS permissions are granted to DeskPilot). Installs to ~/Applications.
+desktop-app:
+	desktop/macos/build.sh
 
 mobile-run:
 	cd mobile && flutter run --dart-define=API_BASE=http://$$(ipconfig getifaddr en0):8080

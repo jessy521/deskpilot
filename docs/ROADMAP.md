@@ -20,11 +20,11 @@
 - **Exit:** watch the agent work live from outside the home network
 
 ## Phase 3: Hardening (weeks 5–6)
-- [ ] macOS menubar app (rumps) + launchd autostart
+- [x] macOS menu bar app (`desktop/macos`, Swift wrapper so permissions belong to DeskPilot) + start at login
 - [ ] Reconnect/backoff everywhere; offline queue
 - [ ] E2E encryption of control payloads
 - [ ] Biometric lock in app; device revoke
-- [ ] Deploy backend to a small VM (GCP e2-micro) with Caddy TLS
+- [x] Deploy backend to a small VM (GCP e2-micro) with Caddy TLS (`infra/vm`, https://deskpilot.duckdns.org)
 
 ## Phase 4: Nice to have
 - Take-over mode (tap/type on the stream → pyautogui on desktop)
