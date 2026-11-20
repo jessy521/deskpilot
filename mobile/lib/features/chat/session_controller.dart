@@ -22,6 +22,9 @@ class SessionController extends ChangeNotifier {
   String? agentDetail;
   ApprovalRequest? pendingApproval;
 
+  /// Set by the session screen: opens the live screen in take-over mode.
+  VoidCallback? onTakeControl;
+
   SessionController({required this.deviceId, required this.token}) {
     _socket = ControlSocket(
       token: token,
@@ -78,7 +81,15 @@ class SessionController extends ChangeNotifier {
         _streaming!.text += p['text'] as String? ?? '';
       case 'chat.agent.done':
         final text = p['text'] as String? ?? '';
-        if (_streaming == null && text.isNotEmpty) timeline.add(ChatMessage(Sender.agent, text));
+        var msg = _streaming;
+        if (msg == null && (text.isNotEmpty || p['options'] != null || p['handover'] != null)) {
+          msg = ChatMessage(Sender.agent, text);
+          timeline.add(msg);
+        }
+        if (msg != null) {
+          msg.options = ((p['options'] as List?) ?? const []).map((e) => '$e').toList();
+          msg.handover = p['handover'] as String?;
+        }
         _streaming = null;
       case 'agent.status':
         agentState = p['state'] as String? ?? 'idle';

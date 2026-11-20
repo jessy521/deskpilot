@@ -15,7 +15,8 @@ import 'screen_controller.dart';
 /// Control off: view only; one-finger drag pans a zoomed view.
 class ControlScreen extends StatefulWidget {
   final ScreenController controller;
-  const ControlScreen({super.key, required this.controller});
+  final bool autoControl; // switch control on as soon as the stream is live (agent hand-over)
+  const ControlScreen({super.key, required this.controller, this.autoControl = false});
 
   @override
   State<ControlScreen> createState() => _ControlScreenState();
@@ -52,16 +53,15 @@ class _ControlScreenState extends State<ControlScreen> {
   final _focus = FocusNode();
   final Set<String> _mods = {};
   bool _showKeys = false;
-  bool _zoomLocked =
-      true; // pinch does nothing until unlocked, so scrolling can't zoom by accident
+  bool _zoomLocked = true; // pinch does nothing until unlocked, so scrolling can't zoom by accident
 
   @override
   void initState() {
     super.initState();
-    SystemChrome.setPreferredOrientations(
-        [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     c.addListener(_changed);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _changed());
   }
 
   @override
@@ -76,7 +76,15 @@ class _ControlScreenState extends State<ControlScreen> {
     super.dispose();
   }
 
-  void _changed() => setState(() {});
+  bool _autoPending = true;
+
+  void _changed() {
+    if (widget.autoControl && _autoPending && c.track != null && c.controlAllowed && !c.controlOn) {
+      _autoPending = false;
+      c.setControl(true);
+    }
+    setState(() {});
+  }
 
   bool get _control => c.controlOn;
 
@@ -147,8 +155,7 @@ class _ControlScreenState extends State<ControlScreen> {
         c.send({'t': 'move', ..._norm(e.localPosition)}, reliable: false);
       }
     } else if (_scale > 1) {
-      setState(() =>
-          _offset = _clampOffset(_offset + (e.localPosition - prev), _scale));
+      setState(() => _offset = _clampOffset(_offset + (e.localPosition - prev), _scale));
     }
   }
 
@@ -167,10 +174,8 @@ class _ControlScreenState extends State<ControlScreen> {
     switch (_mode) {
       case _TwoFinger.zoom:
       case _TwoFinger.pan:
-        final s =
-            _mode == _TwoFinger.zoom ? (_s0 * ratio).clamp(1.0, 5.0) : _s0;
-        final content = (_c0 - _boxOrigin - _o0) /
-            _s0; // box point under the fingers at start
+        final s = _mode == _TwoFinger.zoom ? (_s0 * ratio).clamp(1.0, 5.0) : _s0;
+        final content = (_c0 - _boxOrigin - _o0) / _s0; // box point under the fingers at start
         setState(() {
           _scale = s;
           _offset = _clampOffset(cen - _boxOrigin - content * s, s);
@@ -179,11 +184,7 @@ class _ControlScreenState extends State<ControlScreen> {
         final d = cen - _lastCentroid;
         final k = c.screenW / math.max(_box.width, 1); // phone px → laptop px
         if (d.distance >= 2) {
-          c.send({
-            't': 'scroll',
-            'dx': (d.dx * k).round(),
-            'dy': (d.dy * k).round()
-          });
+          c.send({'t': 'scroll', 'dx': (d.dx * k).round(), 'dy': (d.dy * k).round()});
           _lastCentroid = cen;
         }
         return;
@@ -212,8 +213,7 @@ class _ControlScreenState extends State<ControlScreen> {
   void _tap(Offset pos) {
     if (!_control) return;
     final now = DateTime.now();
-    final isDouble = now.difference(_lastTap).inMilliseconds < 350 &&
-        (pos - _lastTapPos).distance < 30;
+    final isDouble = now.difference(_lastTap).inMilliseconds < 350 && (pos - _lastTapPos).distance < 30;
     HapticFeedback.selectionClick();
     // A real double-click is two clicks, the second carrying click-count 2.
     c.send({'t': 'click', ..._norm(pos), 'b': 'left', 'n': isDouble ? 2 : 1});
@@ -241,8 +241,7 @@ class _ControlScreenState extends State<ControlScreen> {
       final typed = v.replaceAll('​', '');
       if (typed.isNotEmpty) _sendTyped(typed);
     }
-    _text.value = const TextEditingValue(
-        text: _sentinel, selection: TextSelection.collapsed(offset: 2));
+    _text.value = const TextEditingValue(text: _sentinel, selection: TextSelection.collapsed(offset: 2));
   }
 
   void _sendTyped(String s) {
@@ -295,8 +294,7 @@ class _ControlScreenState extends State<ControlScreen> {
               final aw = cons.maxWidth, ah = cons.maxHeight;
               final bw = math.min(aw, ah * c.aspect);
               _box = Size(bw, bw / c.aspect);
-              _boxOrigin =
-                  Offset((aw - _box.width) / 2, (ah - _box.height) / 2);
+              _boxOrigin = Offset((aw - _box.width) / 2, (ah - _box.height) / 2);
               return ClipRect(
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
@@ -316,8 +314,7 @@ class _ControlScreenState extends State<ControlScreen> {
                           ..scaleByDouble(_scale, _scale, 1, 1),
                         child: track == null
                             ? const Center(child: CircularProgressIndicator())
-                            : VideoTrackRenderer(track,
-                                fit: VideoViewFit.contain),
+                            : VideoTrackRenderer(track, fit: VideoViewFit.contain),
                       ),
                     ),
                   ]),
@@ -345,12 +342,7 @@ class _ControlScreenState extends State<ControlScreen> {
             ),
           ),
         ),
-        if (_showKeys)
-          Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(top: false, child: _keysRow())),
+        if (_showKeys) Positioned(left: 0, right: 0, bottom: 0, child: SafeArea(top: false, child: _keysRow())),
       ]),
     );
   }
@@ -376,17 +368,11 @@ class _ControlScreenState extends State<ControlScreen> {
             c.controlAllowed ? () => c.setControl(!_control) : null,
             color: _control ? Colors.redAccent : null,
           ),
-          if (_control) ...[
-            _gap,
-            _roundButton(Icons.keyboard, 'Keyboard', _toggleKeyboard,
-                active: _showKeys)
-          ],
+          if (_control) ...[_gap, _roundButton(Icons.keyboard, 'Keyboard', _toggleKeyboard, active: _showKeys)],
           _gap,
           _roundButton(
             _zoomLocked ? Icons.lock : Icons.lock_open,
-            _zoomLocked
-                ? 'Zoom locked — tap to allow pinch zoom'
-                : 'Zoom unlocked — tap to lock',
+            _zoomLocked ? 'Zoom locked — tap to allow pinch zoom' : 'Zoom unlocked — tap to lock',
             () => setState(() => _zoomLocked = !_zoomLocked),
             active: !_zoomLocked,
           ),
@@ -402,8 +388,7 @@ class _ControlScreenState extends State<ControlScreen> {
           ],
           if (warn != null) ...[
             _gap,
-            _roundButton(Icons.warning_amber_rounded, 'Needs attention',
-                () => _explain(warn),
+            _roundButton(Icons.warning_amber_rounded, 'Needs attention', () => _explain(warn),
                 color: Colors.amber.shade800),
           ],
         ]),
@@ -416,16 +401,13 @@ class _ControlScreenState extends State<ControlScreen> {
   void _explain(String msg) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-          SnackBar(content: Text(msg), duration: const Duration(seconds: 8)));
+      ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 8)));
   }
 
-  Widget _roundButton(IconData icon, String tip, VoidCallback? onTap,
-          {Color? color, bool active = false}) =>
+  Widget _roundButton(IconData icon, String tip, VoidCallback? onTap, {Color? color, bool active = false}) =>
       IconButton.filled(
         style: IconButton.styleFrom(
-          backgroundColor:
-              color ?? (active ? Colors.blueAccent : Colors.white24),
+          backgroundColor: color ?? (active ? Colors.blueAccent : Colors.white24),
           foregroundColor: Colors.white,
         ),
         tooltip: tip,
@@ -434,13 +416,11 @@ class _ControlScreenState extends State<ControlScreen> {
       );
 
   Widget _keysRow() {
-    Widget key(String label, String k) =>
-        _KeyChip(label: label, onTap: () => _key(k));
+    Widget key(String label, String k) => _KeyChip(label: label, onTap: () => _key(k));
     Widget mod(String label, String m) => _KeyChip(
           label: label,
           selected: _mods.contains(m),
-          onTap: () => setState(
-              () => _mods.contains(m) ? _mods.remove(m) : _mods.add(m)),
+          onTap: () => setState(() => _mods.contains(m) ? _mods.remove(m) : _mods.add(m)),
         );
     return Container(
       color: Colors.black87,
@@ -473,8 +453,7 @@ class _KeyChip extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
   final bool selected;
-  const _KeyChip(
-      {required this.label, required this.onTap, this.selected = false});
+  const _KeyChip({required this.label, required this.onTap, this.selected = false});
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -487,8 +466,7 @@ class _KeyChip extends StatelessWidget {
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Text(label,
-                  style: const TextStyle(color: Colors.white, fontSize: 15)),
+              child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 15)),
             ),
           ),
         ),

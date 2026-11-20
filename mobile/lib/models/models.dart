@@ -20,6 +20,8 @@ class ChatMessage {
   final Sender sender;
   String text;
   final DateTime at;
+  List<String> options = const []; // tap-able replies offered by the agent
+  String? handover; // agent asks the user to take control (reason)
 
   ChatMessage(this.sender, this.text) : at = DateTime.now();
 }

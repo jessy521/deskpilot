@@ -1,42 +1,240 @@
-"""App/URL launching. macOS uses `open`; add Windows/Linux branches here."""
+"""Apps, URLs, media and scripting on macOS (layers 1-2: system actions and app scripting).
+
+Opening things is low risk; quitting apps, raw AppleScript and Terminal commands ask first.
+"""
 from __future__ import annotations
 
 import asyncio
 import platform
-from urllib.parse import urlparse
+import shlex
+import time
+from pathlib import Path
+from urllib.parse import quote, urlparse
 
-from .base import Tool, ToolResult
+from ..config import HOME
+from . import discovery
+from .base import Risk, Tool, ToolResult
+
+IS_MAC = platform.system() == "Darwin"
 
 
-async def _run(*args: str) -> tuple[int, str]:
+async def _run(*args: str, timeout: float = 30) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
                                                 stderr=asyncio.subprocess.STDOUT)
-    out, _ = await proc.communicate()
-    return proc.returncode or 0, out.decode(errors="replace")
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except TimeoutError:
+        proc.kill()
+        return 124, "timed out"
+    return proc.returncode or 0, out.decode(errors="replace").strip()
+
+
+async def osascript(script: str, timeout: float = 30) -> tuple[int, str]:
+    return await _run("osascript", "-e", script, timeout=timeout)
+
+
+async def _suggestions(query: str) -> str:
+    matches = await asyncio.to_thread(discovery.find, query)
+    if not matches:
+        return f"Nothing installed looks like {query!r}. It may be a website, or not installed."
+    lines = [f"- {f.describe()}" + ("" if s >= 0.7 else "  [weak match]") for f, s in matches]
+    return (f"No app is named exactly {query!r}. Closest installed matches:\n" + "\n".join(lines) +
+            "\nAsk the user which one they meant (offer them as suggest_replies) unless one is clearly right.")
+
+
+def _mac_only() -> ToolResult | None:
+    return None if IS_MAC else ToolResult(False, "only implemented for macOS", "unsupported")
+
+
+class FindApp(Tool):
+    name = "find_app"
+    description = ("Search installed apps and command-line tools by approximate name (handles typos and "
+                   "half-remembered names). Use when unsure what an app is called or if it's installed.")
+    parameters = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
+    risk = "low"
+
+    async def run(self, query: str) -> ToolResult:
+        matches = await asyncio.to_thread(discovery.find, query, 8)
+        if not matches:
+            return ToolResult(True, f"No installed app or tool resembles {query!r}.", "no matches")
+        lines = [f"- {f.describe()}" + ("" if s >= 0.7 else "  [weak match]") for f, s in matches]
+        return ToolResult(True, "\n".join(lines), f"{len(matches)} matches")
 
 
 class OpenApp(Tool):
     name = "open_app"
-    description = "Open an application by name, e.g. 'Safari', 'Visual Studio Code', 'Spotify'."
+    description = ("Open (or bring to front) an installed GUI app by name. If the name doesn't exactly match, "
+                   "returns the closest installed apps/tools instead of guessing.")
     parameters = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
-    risk = "medium"
+    risk = "low"
 
     async def run(self, name: str) -> ToolResult:
-        if platform.system() != "Darwin":
-            return ToolResult(False, "open_app is only implemented for macOS", "unsupported")
-        code, out = await _run("open", "-a", name)
-        return ToolResult(code == 0, out or f"opened {name}", f"open {name}")
+        if r := _mac_only():
+            return r
+        app = await asyncio.to_thread(discovery.exact_app, name)
+        if app is None:
+            return ToolResult(False, await _suggestions(name), "not found")
+        code, out = await _run("open", "-a", app.path)
+        return ToolResult(code == 0, out or f"opened {app.name}", f"open {app.name}")
 
 
 class OpenURL(Tool):
     name = "open_url"
-    description = "Open an http(s) URL in the default browser."
-    parameters = {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}
-    risk = "medium"
+    description = ("Open an http(s) URL, optionally in a specific browser (e.g. 'Google Chrome', 'Safari', "
+                   "'Brave Browser'); it opens as a new tab if the browser is running. For searches, build "
+                   "the URL, e.g. https://www.youtube.com/results?search_query=...")
+    parameters = {"type": "object",
+                  "properties": {"url": {"type": "string"}, "browser": {"type": "string"}},
+                  "required": ["url"]}
+    risk = "low"
 
-    async def run(self, url: str) -> ToolResult:
+    async def run(self, url: str, browser: str | None = None) -> ToolResult:
         if urlparse(url).scheme not in ("http", "https"):
             return ToolResult(False, "only http(s) URLs are allowed", "blocked")
-        cmd = "open" if platform.system() == "Darwin" else "xdg-open"
-        code, out = await _run(cmd, url)
-        return ToolResult(code == 0, out or f"opened {url}", "opened url")
+        if not IS_MAC:
+            code, out = await _run("xdg-open", url)
+            return ToolResult(code == 0, out or f"opened {url}", "opened url")
+        args = ["open", url]
+        if browser:
+            app = await asyncio.to_thread(discovery.exact_app, browser)
+            if app is None:
+                return ToolResult(False, await _suggestions(browser), "browser not found")
+            args = ["open", "-a", app.path, url]
+        code, out = await _run(*args)
+        return ToolResult(code == 0, out or f"opened {url}", f"opened {urlparse(url).netloc}")
+
+
+class AppControl(Tool):
+    name = "app_control"
+    description = ("Manage running apps: 'list' running apps (and which is frontmost), or 'activate', "
+                   "'hide', 'quit' a named app.")
+    parameters = {"type": "object",
+                  "properties": {"action": {"type": "string", "enum": ["list", "activate", "hide", "quit"]},
+                                 "name": {"type": "string"}},
+                  "required": ["action"]}
+    risk = "low"
+
+    def risk_for(self, args: dict) -> Risk:
+        return "medium" if args.get("action") == "quit" else "low"  # quitting can lose unsaved work
+
+    async def run(self, action: str, name: str | None = None) -> ToolResult:
+        if r := _mac_only():
+            return r
+        from AppKit import NSApplicationActivationPolicyRegular, NSWorkspace
+
+        ws = NSWorkspace.sharedWorkspace()
+        apps = [a for a in ws.runningApplications() if a.activationPolicy() == NSApplicationActivationPolicyRegular]
+        if action == "list":
+            front = ws.frontmostApplication()
+            names = sorted(str(a.localizedName()) for a in apps)
+            return ToolResult(True, f"frontmost: {front.localizedName() if front else '?'}\nrunning: " +
+                              ", ".join(names), f"{len(names)} apps running")
+        if not name:
+            return ToolResult(False, "name is required", "missing name")
+        want = name.lower().removesuffix(".app")
+        target = next((a for a in apps if str(a.localizedName()).lower() == want), None)
+        if target is None:
+            running = ", ".join(sorted(str(a.localizedName()) for a in apps))
+            return ToolResult(False, f"{name!r} is not running. Running apps: {running}", "not running")
+        ok = {"activate": lambda: target.activateWithOptions_(0),
+              "hide": target.hide,
+              "quit": target.terminate}[action]()
+        return ToolResult(bool(ok), f"{action} {target.localizedName()}: {'ok' if ok else 'refused'}",
+                          f"{action} {target.localizedName()}")
+
+
+MEDIA_ACTIONS = ["play", "pause", "playpause", "next", "previous", "now_playing", "play_uri", "search",
+                 "set_volume"]
+
+
+class Media(Tool):
+    name = "media"
+    description = ("Control music in Spotify (default) or Apple Music: play, pause, playpause, next, previous, "
+                   "now_playing; play_uri plays a Spotify URI/link; search opens Spotify's search for `query` "
+                   "(the user or a UI step then picks a result); set_volume sets the Mac's volume 0-100.")
+    parameters = {"type": "object",
+                  "properties": {"action": {"type": "string", "enum": MEDIA_ACTIONS},
+                                 "app": {"type": "string", "enum": ["Spotify", "Music"]},
+                                 "query": {"type": "string"},
+                                 "uri": {"type": "string"},
+                                 "volume": {"type": "integer"}},
+                  "required": ["action"]}
+    risk = "low"
+
+    async def run(self, action: str, app: str = "Spotify", query: str = "", uri: str = "",
+                  volume: int | None = None) -> ToolResult:
+        if r := _mac_only():
+            return r
+        app = "Music" if app == "Music" else "Spotify"
+        if action == "set_volume":
+            v = max(0, min(100, int(volume if volume is not None else 50)))
+            code, out = await osascript(f"set volume output volume {v}")
+            return ToolResult(code == 0, out or f"volume {v}", f"volume {v}")
+        if action == "search":
+            if app != "Spotify":
+                return ToolResult(False, "search is only supported for Spotify", "unsupported")
+            code, out = await _run("open", f"spotify:search:{quote(query)}")
+            return ToolResult(code == 0, out or f"opened Spotify search for {query!r}; results are on screen",
+                              f"search {query}")
+        if action == "play_uri":
+            if app != "Spotify" or not uri:
+                return ToolResult(False, "play_uri needs a Spotify uri", "bad args")
+            if uri.startswith("https://open.spotify.com/"):
+                kind, ident = urlparse(uri).path.strip("/").split("/")[:2]
+                uri = f"spotify:{kind}:{ident}"
+            script = f'tell application "Spotify" to play track "{uri.replace(chr(34), "")}"'
+        elif action == "now_playing":
+            script = (f'tell application "{app}"\n'
+                      f'  if player state is stopped then return "stopped"\n'
+                      f'  return (player state as text) & ": " & (name of current track) & " — " & '
+                      f'(artist of current track)\nend tell')
+        else:
+            verb = {"play": "play", "pause": "pause", "playpause": "playpause",
+                    "next": "next track", "previous": "previous track"}[action]
+            script = f'tell application "{app}" to {verb}'
+        code, out = await osascript(script)
+        if code != 0 and "-1743" in out:
+            out += ("\nmacOS blocked this: the user must allow DeskPilot to control "
+                    f"{app} (System Settings → Privacy & Security → Automation).")
+        return ToolResult(code == 0, out or f"{action} ok", f"{app} {action}")
+
+
+class RunAppleScript(Tool):
+    name = "run_applescript"
+    description = ("Run an AppleScript to control a scriptable app (Chrome/Safari tabs, Finder, Mail, Calendar, "
+                   "Notes, Reminders, Music…). Prefer dedicated tools when they exist. Returns the result.")
+    parameters = {"type": "object", "properties": {"script": {"type": "string"}}, "required": ["script"]}
+    risk = "high"
+
+    async def run(self, script: str) -> ToolResult:
+        if r := _mac_only():
+            return r
+        code, out = await osascript(script, timeout=60)
+        if code != 0 and "-1743" in out:
+            out += "\nmacOS blocked this: the user must allow DeskPilot under Privacy & Security → Automation."
+        return ToolResult(code == 0, out or "ok", f"applescript exit {code}")
+
+
+class OpenInTerminal(Tool):
+    name = "open_in_terminal"
+    description = ("Open a visible Terminal window running a command-line program for the user to use "
+                   "(e.g. 'claude' for Claude Code, 'htop'). For commands whose output you need, use run_shell.")
+    parameters = {"type": "object",
+                  "properties": {"command": {"type": "string"},
+                                 "cwd": {"type": "string", "description": "folder to start in (default home)"}},
+                  "required": ["command"]}
+    risk = "high"
+
+    async def run(self, command: str, cwd: str | None = None) -> ToolResult:
+        if r := _mac_only():
+            return r
+        folder = HOME / "tmp"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        script = folder / f"run-{int(time.time() * 1000)}.command"
+        home = Path.home()
+        start = shlex.quote(str(home / Path(cwd).expanduser()) if cwd else str(home))  # relative = from home
+        # A .command file opens in Terminal without needing Automation permission for Terminal.
+        script.write_text(f"#!/bin/zsh -il\ncd {start}\nrm -f {shlex.quote(str(script))}\n{command}\n")
+        script.chmod(0o700)
+        code, out = await _run("open", "-a", "Terminal", str(script))
+        return ToolResult(code == 0, out or f"opened Terminal running: {command}", f"terminal: {command[:40]}")

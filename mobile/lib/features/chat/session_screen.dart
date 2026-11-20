@@ -34,11 +34,18 @@ class _SessionBody extends StatefulWidget {
 class _SessionBodyState extends State<_SessionBody> {
   bool _showScreen = true;
   String? _shownApproval;
+  final _screenKey = GlobalKey<ScreenViewState>();
+
+  void _takeControl() {
+    if (!_showScreen) setState(() => _showScreen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _screenKey.currentState?.openFullScreen(takeControl: true));
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SessionController>();
     final api = context.read<ApiClient>();
+    s.onTakeControl = _takeControl;
     _maybeShowApproval(s);
 
     return Scaffold(
@@ -61,6 +68,7 @@ class _SessionBodyState extends State<_SessionBody> {
           AspectRatio(
             aspectRatio: 16 / 10,
             child: ScreenView(
+              key: _screenKey,
               fetchToken: () => api.liveKitToken(widget.device.id),
               onStart: s.startStream,
               onStop: s.stopStream,

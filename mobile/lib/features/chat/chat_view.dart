@@ -34,7 +34,8 @@ class _ChatViewState extends State<ChatView> {
           padding: const EdgeInsets.all(12),
           itemCount: s.timeline.length,
           itemBuilder: (_, i) => switch (s.timeline[i]) {
-            ChatMessage m => _Bubble(m),
+            // reply buttons only on the latest message, so old choices can't be re-sent by accident
+            ChatMessage m => _Bubble(m, actionable: i == s.timeline.length - 1 && !s.busy),
             ToolEvent t => _ToolChip(t),
             _ => const SizedBox.shrink(),
           },
@@ -74,7 +75,8 @@ class _ChatViewState extends State<ChatView> {
 
 class _Bubble extends StatelessWidget {
   final ChatMessage m;
-  const _Bubble(this.m);
+  final bool actionable;
+  const _Bubble(this.m, {this.actionable = false});
 
   @override
   Widget build(BuildContext context) {
@@ -85,14 +87,36 @@ class _Bubble extends StatelessWidget {
       Sender.agent => scheme.surfaceContainerHighest,
       Sender.system => scheme.errorContainer,
     };
+    final s = context.read<SessionController>();
+    final bubble = Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.8),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
+      child: SelectableText(m.text),
+    );
+    final extras = <Widget>[
+      if (m.handover != null)
+        FilledButton.icon(
+          onPressed: s.onTakeControl,
+          icon: const Icon(Icons.touch_app),
+          label: const Text('Take control'),
+        ),
+      if (actionable)
+        for (final o in m.options) ActionChip(label: Text(o), onPressed: () => s.sendText(o)),
+    ];
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.8),
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
-        child: SelectableText(m.text),
+      child: Column(
+        crossAxisAlignment: isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          if (m.text.isNotEmpty) bubble,
+          if (extras.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Wrap(spacing: 8, runSpacing: 4, children: extras),
+            ),
+        ],
       ),
     );
   }

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from .base import Risk, Tool, ToolResult
+from .discovery import user_path
 
 # Hard-blocked regardless of approval.
 DENYLIST = [
@@ -46,9 +47,10 @@ class RunShell(Tool):
             if re.search(pat, command):
                 return ToolResult(False, f"Blocked by policy: matches {pat!r}", "blocked by policy")
         workdir = Path.home() / Path(cwd).expanduser() if cwd else Path.home()  # relative cwd = from home
+        path = await asyncio.to_thread(user_path)
         proc = await asyncio.create_subprocess_shell(
             command, cwd=str(workdir), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            env={**os.environ, "TERM": "dumb"},
+            env={**os.environ, "TERM": "dumb", "PATH": path},  # user's real PATH (claude, node, …)
         )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=min(timeout_s, 300))

@@ -1,6 +1,7 @@
 """Wires the control channel, agent, approvals and screen publisher together."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from .agent.llm import build_router
@@ -12,6 +13,14 @@ from .stream.screen import ScreenPublisher
 from .tools import default_registry
 
 log = logging.getLogger(__name__)
+
+
+def _warm_discovery() -> None:
+    from .tools import discovery
+
+    discovery.user_path()
+    discovery.installed_apps()
+    discovery.cli_tools()
 
 
 class Runtime:
@@ -50,4 +59,6 @@ class Runtime:
 
     async def run(self) -> None:
         log.info("DeskPilot agent running (device %s)", self.settings.device_id)
+        # warm the app/PATH index in the background so the first "open X" is instant
+        self._warm = asyncio.create_task(asyncio.to_thread(_warm_discovery))
         await self.channel.run_forever()

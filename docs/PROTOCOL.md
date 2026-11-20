@@ -13,7 +13,7 @@ JSON Schemas live in `protocol/schemas/`. Bump `v` on breaking changes.
 | `device.status` | backend → phone | `{device_id, online}` |
 | `chat.user` | phone → desktop | `{text}` |
 | `chat.agent.delta` | desktop → phone | `{text}` (streamed tokens) |
-| `chat.agent.done` | desktop → phone | `{text, model}` (final message) |
+| `chat.agent.done` | desktop → phone | `{text, model, options?, handover?}` (final message; `options` = tap-able replies, `handover` = reason to show a Take control button) |
 | `agent.status` | desktop → phone | `{state: idle\|thinking\|running_tool\|waiting_approval\|error, detail?}` |
 | `agent.cancel` | phone → desktop | `{}` |
 | `tool.call` | desktop → phone | `{call_id, name, args, risk}` (informational) |

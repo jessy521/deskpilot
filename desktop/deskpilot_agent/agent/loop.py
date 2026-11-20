@@ -10,7 +10,7 @@ from litellm import Router
 
 from ..approvals import ApprovalBroker, audit
 from ..config import Settings
-from ..tools import Registry
+from ..tools import Registry, ToolResult
 from .llm import complete
 from .prompts import system_prompt
 
@@ -47,6 +47,7 @@ class Agent:
     # ---- the loop ----
     async def _run(self, text: str, sid: str | None) -> None:
         self.history.append({"role": "user", "content": text})
+        self._extras: dict = {}  # reply buttons / hand-over requested by meta tools this turn
         final_text, model = "", ""
         try:
             for _ in range(self.settings.max_agent_steps):
@@ -61,7 +62,7 @@ class Agent:
                     await self._handle_call(call, sid)
             else:
                 final_text += "\n\n(Stopped: step limit reached.)"
-            await self.send("chat.agent.done", {"text": final_text, "model": model}, sid)
+            await self.send("chat.agent.done", {"text": final_text, "model": model, **self._extras}, sid)
         except asyncio.CancelledError:
             self._close_dangling_calls()
             await self.send("chat.agent.done", {"text": "Stopped.", "model": model}, sid)
@@ -110,7 +111,9 @@ class Agent:
             return self._tool_reply(call_id, f"Unknown tool {name!r}.")
 
         risk = tool.risk_for(args)
-        await self.send("tool.call", {"call_id": call_id, "name": name, "args": args, "risk": risk}, sid)
+        hidden = tool.ui_hidden
+        if not hidden:
+            await self.send("tool.call", {"call_id": call_id, "name": name, "args": args, "risk": risk}, sid)
 
         approved = True
         if risk != "low":
@@ -121,13 +124,20 @@ class Agent:
             await self.send("tool.result", {"call_id": call_id, "ok": False, "summary": "denied"}, sid)
             return self._tool_reply(call_id, "The user DENIED this action. Do not retry it.")
 
-        await self.send("agent.status", {"state": "running_tool", "detail": name}, sid)
+        if not hidden:
+            await self.send("agent.status", {"state": "running_tool", "detail": name}, sid)
         try:
             result = await tool.run(**args)
         except TypeError as e:
             return self._tool_reply(call_id, f"Bad arguments: {e}")
-        audit({"tool": name, "args": args, "risk": risk, "approved": True, "ok": result.ok, "summary": result.summary})
-        await self.send("tool.result", {"call_id": call_id, "ok": result.ok, "summary": result.summary}, sid)
+        except Exception as e:  # a broken tool shouldn't kill the whole turn
+            log.exception("tool %s failed", name)
+            result = ToolResult(False, f"{type(e).__name__}: {e}", "error")
+        self._extras.update(result.meta)
+        if not hidden:
+            audit({"tool": name, "args": args, "risk": risk, "approved": True, "ok": result.ok,
+                   "summary": result.summary})
+            await self.send("tool.result", {"call_id": call_id, "ok": result.ok, "summary": result.summary}, sid)
         self._tool_reply(call_id, result.for_llm())
 
     def _tool_reply(self, call_id: str, content: str) -> None:

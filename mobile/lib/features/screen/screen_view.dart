@@ -14,10 +14,10 @@ class ScreenView extends StatefulWidget {
   const ScreenView({super.key, required this.fetchToken, required this.onStart, required this.onStop});
 
   @override
-  State<ScreenView> createState() => _ScreenViewState();
+  State<ScreenView> createState() => ScreenViewState();
 }
 
-class _ScreenViewState extends State<ScreenView> {
+class ScreenViewState extends State<ScreenView> {
   late final ScreenController _c =
       ScreenController(fetchToken: widget.fetchToken, onStart: widget.onStart, onStop: widget.onStop);
 
@@ -27,12 +27,15 @@ class _ScreenViewState extends State<ScreenView> {
     super.dispose();
   }
 
-  void _openFullScreen() {
+  /// Open the full-screen view; with [takeControl], control mode switches on once the screen is live.
+  void openFullScreen({bool takeControl = false}) {
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => ControlScreen(controller: _c),
+      builder: (_) => ControlScreen(controller: _c, autoControl: takeControl),
     ));
   }
+
+  void _openFullScreen() => openFullScreen();
 
   @override
   Widget build(BuildContext context) {

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
 from ..config import Settings
@@ -15,6 +15,7 @@ class ToolResult:
     ok: bool
     output: str          # full output fed back to the LLM (truncated)
     summary: str = ""    # short line shown on the phone
+    meta: dict[str, Any] = field(default_factory=dict)  # extras for the phone UI (reply buttons, hand-over)
 
     def for_llm(self, limit: int = 8000) -> str:
         out = self.output if len(self.output) <= limit else self.output[:limit] + "\n…[truncated]"
@@ -27,6 +28,7 @@ class Tool(ABC):
     description: ClassVar[str]
     parameters: ClassVar[dict[str, Any]]
     risk: ClassVar[Risk] = "low"
+    ui_hidden: ClassVar[bool] = False  # don't show this call as a tool chip on the phone
 
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -55,9 +57,12 @@ class Registry:
 
 
 def default_registry(settings: Settings) -> Registry:
-    from .apps import OpenApp, OpenURL
+    from .apps import AppControl, FindApp, Media, OpenApp, OpenInTerminal, OpenURL, RunAppleScript
     from .files import ListDir, ReadFile, WriteFile
+    from .meta import HandOver, SuggestReplies
     from .screenshot import Screenshot
     from .shell import RunShell
 
-    return Registry([cls(settings) for cls in (RunShell, ListDir, ReadFile, WriteFile, OpenApp, OpenURL, Screenshot)])
+    tools = (RunShell, ListDir, ReadFile, WriteFile, FindApp, OpenApp, OpenURL, AppControl, Media,
+             RunAppleScript, OpenInTerminal, Screenshot, SuggestReplies, HandOver)
+    return Registry([cls(settings) for cls in tools])
