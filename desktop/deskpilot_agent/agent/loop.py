@@ -63,9 +63,11 @@ class Agent:
                 final_text += "\n\n(Stopped: step limit reached.)"
             await self.send("chat.agent.done", {"text": final_text, "model": model}, sid)
         except asyncio.CancelledError:
+            self._close_dangling_calls()
             await self.send("chat.agent.done", {"text": "Stopped.", "model": model}, sid)
         except Exception as e:
             log.exception("agent failed")
+            self._close_dangling_calls()
             await self.send("error", {"code": "agent_error", "message": str(e)[:300]}, sid)
         finally:
             await self.send("agent.status", {"state": "idle"}, sid)
@@ -130,6 +132,20 @@ class Agent:
 
     def _tool_reply(self, call_id: str, content: str) -> None:
         self.history.append({"role": "tool", "tool_call_id": call_id, "content": content})
+
+    def _close_dangling_calls(self) -> None:
+        """After a cancel/error, answer tool calls left without a result.
+
+        OpenAI-style providers reject a history where an assistant tool call has no matching tool message,
+        so without this every later turn would fail until restart.
+        """
+        answered = {m.get("tool_call_id") for m in self.history if m.get("role") == "tool"}
+        for m in reversed(self.history):
+            if m.get("role") == "assistant" and m.get("tool_calls"):
+                for c in m["tool_calls"]:
+                    if c["id"] not in answered:
+                        self._tool_reply(c["id"], "Cancelled by the user before this ran.")
+                break
 
     def _trim_history(self, keep: int = 40) -> None:
         """Keep the system prompt + recent turns, never splitting a tool call from its result."""

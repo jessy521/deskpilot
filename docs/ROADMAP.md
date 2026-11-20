@@ -1,20 +1,20 @@
 # Roadmap
 
 ## Phase 0: Skeleton (week 1)
-- [ ] Backend: login, pairing, device list, WS hub (scaffold done)
-- [ ] Desktop: pair + connect + echo `chat.user` back
-- [ ] Mobile: login → pair → chat screen sending/receiving envelopes
-- **Exit:** a phone message round-trips through the laptop over mobile data
+- [x] Backend: login, pairing, device list, WS hub (scaffold done)
+- [x] Desktop: pair + connect + echo `chat.user` back
+- [x] Mobile: login → pair → chat screen sending/receiving envelopes
+- **Exit:** a phone message round-trips through the laptop over mobile data ✅ (2026-11-20, real iPhone)
 
 ## Phase 1: Agent (weeks 2–3)
-- [ ] LiteLLM router with Gemini → Groq → Ollama fallback; `deskpilot setup` wizard
-- [ ] Tools: `run_shell`, `read_file`, `write_file`, `list_dir`, `open_app`, `open_url`, `screenshot`
-- [ ] Approval flow end to end; audit log
-- [ ] Streaming deltas + cancel
-- **Exit:** "find the largest 5 files in Downloads and zip them" works from the phone
+- [x] LiteLLM router with Gemini → Groq → Ollama fallback; `deskpilot setup` wizard
+- [x] Tools: `run_shell`, `read_file`, `write_file`, `list_dir`, `open_app`, `open_url`, `screenshot`
+- [x] Approval flow end to end; audit log
+- [x] Streaming deltas + cancel
+- **Exit:** "find the largest 5 files in Downloads and zip them" works from the phone ✅ (2026-11-20)
 
 ## Phase 2: Live screen (weeks 3–4)
-- [ ] LiveKit token endpoint; desktop publishes screen on `stream.start`
+- [x] LiveKit token endpoint; desktop publishes screen on `stream.start`
 - [ ] Mobile split view: video top, chat bottom; pinch-zoom
 - [ ] Adaptive fps (drop to 2 fps when idle)
 - **Exit:** watch the agent work live from outside the home network
