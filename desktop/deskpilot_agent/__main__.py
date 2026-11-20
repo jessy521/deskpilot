@@ -1,4 +1,4 @@
-"""CLI: deskpilot setup | pair | run | status"""
+"""CLI: deskpilot setup | pair | run | status | e2ee-reset"""
 from __future__ import annotations
 
 import argparse
@@ -40,6 +40,18 @@ def cmd_status(_: argparse.Namespace) -> None:
     s = Settings.load()
     print(f"server:    {s.server_url}\ndevice_id: {s.device_id}\npaired:    {bool(device_token())}")
     print(f"providers: {[p.name for p in s.providers] or '(defaults)'}\nprivate:   {s.private_mode}")
+    print(f"e2ee:      {'on' if s.e2ee_enabled else 'off'}")
+
+
+def cmd_e2ee_reset(_: argparse.Namespace) -> None:
+    """Forget the device key (e.g. a phone was lost). Every phone must set up encryption again."""
+    from .e2ee import delete_device_key
+
+    s = Settings.load()
+    delete_device_key()
+    s.e2ee_enabled = False
+    s.save()
+    print("Encryption key deleted. Restart DeskPilot, then set up encryption again from each phone.")
 
 
 def main() -> None:
@@ -54,6 +66,8 @@ def main() -> None:
     p.set_defaults(fn=cmd_pair)
     sub.add_parser("run", help="start the agent").set_defaults(fn=cmd_run)
     sub.add_parser("status").set_defaults(fn=cmd_status)
+    sub.add_parser("e2ee-reset", help="forget the encryption key; phones must set up again").set_defaults(
+        fn=cmd_e2ee_reset)
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")

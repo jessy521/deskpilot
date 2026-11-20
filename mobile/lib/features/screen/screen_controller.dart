@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 
+import '../../core/e2ee.dart';
+
 /// One LiveKit connection to the laptop's room: the screen track, plus take-over input.
 ///
 /// Input goes over the LiveKit data channel (topic `input`) rather than the backend
@@ -12,8 +14,10 @@ class ScreenController extends ChangeNotifier {
   final Future<Map<String, dynamic>> Function() fetchToken;
   final VoidCallback onStart; // tells the desktop to start publishing
   final VoidCallback onStop;
+  final DeviceKeys? keys; // set once end-to-end encryption is on: video frames + input are encrypted
 
   Room? _room;
+  Future<void> _sendChain = Future.value();
   EventsListener<RoomEvent>? _listener;
   VideoTrack? track;
   String? error;
@@ -26,7 +30,7 @@ class ScreenController extends ChangeNotifier {
   bool trusted = true; // macOS Accessibility permission granted to DeskPilot
   double screenW = 16, screenH = 10;
 
-  ScreenController({required this.fetchToken, required this.onStart, required this.onStop}) {
+  ScreenController({required this.fetchToken, required this.onStart, required this.onStop, this.keys}) {
     _connect();
   }
 
@@ -35,7 +39,14 @@ class ScreenController extends ChangeNotifier {
   Future<void> _connect() async {
     try {
       final t = await fetchToken();
-      final room = Room(roomOptions: const RoomOptions(adaptiveStream: false, dynacast: true));
+      E2EEOptions? encryption;
+      if (keys != null) {
+        // same shared key as the laptop: LiveKit's servers relay video they cannot decode
+        final kp = await BaseKeyProvider.create();
+        await kp.setSharedKey(keys!.mediaKey);
+        encryption = E2EEOptions(keyProvider: kp);
+      }
+      final room = Room(roomOptions: RoomOptions(adaptiveStream: false, dynacast: true, encryption: encryption));
       _listener = room.createListener()
         ..on<TrackSubscribedEvent>((e) {
           if (e.track is VideoTrack) _set(() => track = e.track as VideoTrack);
@@ -65,10 +76,13 @@ class ScreenController extends ChangeNotifier {
     }
   }
 
-  void _onData(DataReceivedEvent e) {
+  void _onData(DataReceivedEvent e) async {
     if (e.topic != 'input_state') return;
     try {
-      final m = jsonDecode(utf8.decode(e.data)) as Map<String, dynamic>;
+      final k = keys;
+      final m = k == null
+          ? jsonDecode(utf8.decode(e.data)) as Map<String, dynamic>
+          : await k.openJson(utf8.decode(e.data), 'd2p', input: true);
       _set(() {
         controlOn = m['on'] == true;
         controlAllowed = m['allowed'] != false;
@@ -88,7 +102,16 @@ class ScreenController extends ChangeNotifier {
   void send(Map<String, dynamic> event, {bool reliable = true}) {
     final lp = _room?.localParticipant;
     if (lp == null) return;
-    lp.publishData(utf8.encode(jsonEncode(event)), reliable: reliable, topic: 'input').catchError((_) {});
+    final k = keys;
+    if (k == null) {
+      lp.publishData(utf8.encode(jsonEncode(event)), reliable: reliable, topic: 'input').catchError((_) {});
+      return;
+    }
+    // sealed in order (sealing is async), so a click can't overtake the move before it
+    _sendChain = _sendChain.then((_) async {
+      final box = await k.sealJson(event, 'p2d', input: true);
+      await lp.publishData(utf8.encode(box), reliable: reliable, topic: 'input');
+    }).catchError((_) {});
   }
 
   void setControl(bool on) => send({'t': 'ctl', 'on': on});

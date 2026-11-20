@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart';
 
+import '../../core/e2ee.dart';
 import 'control_screen.dart';
 import 'screen_controller.dart';
 
@@ -10,16 +11,30 @@ class ScreenView extends StatefulWidget {
   final Future<Map<String, dynamic>> Function() fetchToken;
   final VoidCallback onStart;
   final VoidCallback onStop;
+  final DeviceKeys? keys; // end-to-end keys once set up
 
-  const ScreenView({super.key, required this.fetchToken, required this.onStart, required this.onStop});
+  const ScreenView({super.key, required this.fetchToken, required this.onStart, required this.onStop, this.keys});
 
   @override
   State<ScreenView> createState() => ScreenViewState();
 }
 
 class ScreenViewState extends State<ScreenView> {
-  late final ScreenController _c =
-      ScreenController(fetchToken: widget.fetchToken, onStart: widget.onStart, onStop: widget.onStop);
+  late ScreenController _c = _make();
+
+  ScreenController _make() => ScreenController(
+      fetchToken: widget.fetchToken, onStart: widget.onStart, onStop: widget.onStop, keys: widget.keys);
+
+  @override
+  void didUpdateWidget(ScreenView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.keys != widget.keys) {
+      // encryption just switched on (or off): reconnect so video and input use the new keys
+      final prev = _c;
+      _c = _make(); // build() runs right after this
+      prev.dispose();
+    }
+  }
 
   @override
   void dispose() {

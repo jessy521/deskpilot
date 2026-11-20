@@ -37,6 +37,7 @@ class Settings(BaseModel):
     stream_fps: int = 10
     stream_max_width: int = 1920   # full resolution on most laptops; needed for precise taps
     remote_control: bool = True    # allow take-over mode (phone clicks/types on this Mac)
+    e2ee_enabled: bool = False     # set once a phone was approved; then only encrypted commands are accepted
 
     # ---- persistence ----
     @classmethod

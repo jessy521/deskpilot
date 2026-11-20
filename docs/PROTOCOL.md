@@ -24,7 +24,14 @@ JSON Schemas live in `protocol/schemas/`. Bump `v` on breaking changes.
 | `ping` / `pong` | both | `{}` |
 | `error` | any | `{code, message}` |
 
+| `e2ee.hello` | phone → desktop | `{pub, hid}` start key setup (X25519 public key) |
+| `e2ee.offer` | desktop → phone | `{pub, hid}` Mac's key; both now show the same 6-digit code |
+| `e2ee.key` / `e2ee.denied` | desktop → phone | `{box, hid}` device key sealed for this phone / `{reason, hid}` |
+| `e2ee.msg` | both | `{c}` = base64(nonce ‖ AES-GCM(`{type, payload, session_id, _id, _ts}`)) — any message above, encrypted |
+
 Rules:
+- Once encryption is on, everything except `device.status`, `ping`/`pong` and the `e2ee.*` setup messages
+  travels inside `e2ee.msg`, and take-over input on LiveKit is sealed the same way (see docs/SECURITY.md).
 - The backend routes on `type` only. It may drop unknown types from untrusted sides.
 - When several phones are connected to one device, every phone receives desktop → phone messages.
 - An `approval.request` with no response within 120 s counts as **denied**.

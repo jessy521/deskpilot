@@ -22,7 +22,7 @@
 ## Phase 3: Hardening (weeks 5–6)
 - [x] macOS menu bar app (`desktop/macos`, Swift wrapper so permissions belong to DeskPilot) + start at login
 - [ ] Reconnect/backoff everywhere; offline queue
-- [ ] E2E encryption of control payloads
+- [x] End-to-end encryption: chat, commands, approvals, live video and take-over input (safety code confirmed on the Mac)
 - [ ] Biometric lock in app; device revoke
 - [x] Deploy backend to a small VM (GCP e2-micro) with Caddy TLS (`infra/vm`, https://deskpilot.duckdns.org)
 

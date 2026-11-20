@@ -22,14 +22,17 @@ type Envelope struct {
 }
 
 // Which message types each side may send.
+// e2ee.* carry end-to-end encrypted traffic and key setup; the backend relays them without keys.
 var phoneAllowed = map[string]bool{
 	"chat.user": true, "agent.cancel": true, "approval.response": true,
 	"stream.start": true, "stream.stop": true, "ping": true,
+	"e2ee.hello": true, "e2ee.msg": true,
 }
 var desktopAllowed = map[string]bool{
 	"chat.agent.delta": true, "chat.agent.done": true, "agent.status": true,
 	"tool.call": true, "tool.result": true, "approval.request": true,
 	"pong": true, "error": true, "ping": true,
+	"e2ee.offer": true, "e2ee.key": true, "e2ee.denied": true, "e2ee.msg": true,
 }
 
 type Role int

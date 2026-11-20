@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/models.dart';
@@ -93,7 +94,8 @@ class _Bubble extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.8),
       decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
-      child: SelectableText(m.text),
+      // the agent writes Markdown (bold, lists, code); render it instead of showing raw ** and *
+      child: m.sender == Sender.agent ? _AgentText(m.text) : SelectableText(m.text),
     );
     final extras = <Widget>[
       if (m.handover != null)
@@ -216,5 +218,40 @@ String toolLabel(ToolEvent t) {
       return 'Screenshot';
     default:
       return t.name;
+  }
+}
+
+/// Markdown for agent replies, styled to sit inside a chat bubble. Links aren't followed: text from
+/// the laptop is untrusted, so we don't open URLs from it with a tap.
+class _AgentText extends StatelessWidget {
+  final String text;
+  const _AgentText(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final base = theme.textTheme.bodyMedium!;
+    return MarkdownBody(
+      data: text,
+      selectable: true,
+      softLineBreak: true,
+      styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
+        p: base,
+        listBullet: base,
+        listIndent: 18,
+        blockSpacing: 8,
+        h1: theme.textTheme.titleMedium,
+        h2: theme.textTheme.titleMedium,
+        h3: theme.textTheme.titleSmall,
+        code: base.copyWith(
+            fontFamily: 'monospace',
+            fontSize: base.fontSize! * 0.9,
+            backgroundColor: theme.colorScheme.surfaceContainerHigh),
+        codeblockDecoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(8),
+        ),
+      ),
+    );
   }
 }

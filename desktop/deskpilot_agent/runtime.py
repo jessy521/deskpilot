@@ -8,6 +8,7 @@ from .agent.llm import build_router
 from .agent.loop import Agent
 from .approvals import ApprovalBroker
 from .config import Settings, device_token
+from .connection.secure import SecureLink
 from .connection.ws_client import ControlChannel
 from .stream.screen import ScreenPublisher
 from .tools import default_registry
@@ -30,18 +31,27 @@ class Runtime:
             raise SystemExit("Not paired. Run `deskpilot pair --code <code>` first.")
         self.settings = settings
         self.channel = ControlChannel(settings.server_url, token, self.on_message)
-        self.approvals = ApprovalBroker(self.channel.send, settings.approval_timeout_s)
-        self.agent = Agent(settings, build_router(settings), default_registry(settings),
-                           self.channel.send, self.approvals)
+        # everything to/from the phone goes through the encrypted link once encryption is set up
+        self.link = SecureLink(settings, self.channel.send)
+        send = self.link.send
+        self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
+        self.agent = Agent(settings, build_router(settings), default_registry(settings), send, self.approvals)
         self.screen = ScreenPublisher(settings.server_url, token, settings.stream_fps, settings.stream_max_width,
-                                     settings.remote_control)
+                                     settings.remote_control, keys=lambda: self.link.keys)
+        self.link.on_keys_changed = self.screen.restart  # first phone approved: re-stream encrypted
+        log.info("e2ee: %s", "on — only encrypted phone messages are accepted" if self.link.enabled
+                 else "off — set it up from the phone")
 
     async def on_message(self, env: dict) -> None:
+        env = await self.link.receive(env)  # decrypts, handles key setup, refuses plaintext when required
+        if env is None:
+            return
         t, p, sid = env["type"], env["payload"], env.get("session_id")
+        send = self.link.send
         match t:
             case "chat.user":
                 if self.agent.busy():
-                    await self.channel.send("error", {"code": "busy", "message": "Still working — stop it first."}, sid)
+                    await send("error", {"code": "busy", "message": "Still working — stop it first."}, sid)
                     return
                 self.agent.start(str(p.get("text", ""))[:4000], sid)
             case "agent.cancel":
@@ -53,7 +63,7 @@ class Runtime:
             case "stream.stop":
                 self.screen.stop()
             case "ping":
-                await self.channel.send("pong", {}, sid)
+                await send("pong", {}, sid)
             case _:
                 log.debug("ignored %s", t)
 

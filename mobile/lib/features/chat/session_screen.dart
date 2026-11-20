@@ -72,8 +72,10 @@ class _SessionBodyState extends State<_SessionBody> {
               fetchToken: () => api.liveKitToken(widget.device.id),
               onStart: s.startStream,
               onStop: s.stopStream,
+              keys: s.keys,
             ),
           ),
+        _SecureBanner(s),
         if (s.busy) const LinearProgressIndicator(minHeight: 2),
         const Expanded(child: ChatView()),
       ]),
@@ -83,12 +85,14 @@ class _SessionBodyState extends State<_SessionBody> {
   String _statusLine(SessionController s) {
     if (!s.connected) return 'Connecting…';
     if (!s.deviceOnline) return 'Laptop offline';
-    return switch (s.agentState) {
-      'thinking' => 'Thinking…',
-      'running_tool' => 'Running ${s.agentDetail ?? 'tool'}…',
-      'waiting_approval' => 'Waiting for your approval',
-      _ => 'Online',
-    };
+    final lock = s.secure == Secure.ready ? '🔒 ' : '';
+    return lock +
+        switch (s.agentState) {
+          'thinking' => 'Thinking…',
+          'running_tool' => 'Running ${s.agentDetail ?? 'tool'}…',
+          'waiting_approval' => 'Waiting for your approval',
+          _ => s.secure == Secure.ready ? 'Online · end-to-end encrypted' : 'Online',
+        };
   }
 
   void _maybeShowApproval(SessionController s) {
@@ -99,5 +103,70 @@ class _SessionBodyState extends State<_SessionBody> {
       final res = await showApprovalSheet(context, req);
       s.respondApproval(res?.$1 ?? false, remember: res?.$2 ?? false);
     });
+  }
+}
+
+/// Encryption status and the one-time setup (confirm the same code on the Mac).
+class _SecureBanner extends StatelessWidget {
+  final SessionController s;
+  const _SecureBanner(this.s);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    Widget bar(IconData icon, String msg, {String? action, VoidCallback? onTap, Color? color}) => Material(
+          color: color ?? scheme.surfaceContainerHigh,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(children: [
+              Icon(icon, size: 18),
+              const SizedBox(width: 8),
+              Expanded(child: Text(msg, style: text.bodySmall)),
+              if (action != null) TextButton(onPressed: onTap, child: Text(action)),
+            ]),
+          ),
+        );
+
+    switch (s.secure) {
+      case Secure.loading:
+      case Secure.ready:
+        return const SizedBox.shrink();
+      case Secure.off:
+        return bar(Icons.lock_open, 'Not end-to-end encrypted. Set it up once while you\'re at your Mac.',
+            action: 'Secure', onTap: s.startSecureSetup);
+      case Secure.required:
+        return bar(Icons.lock, 'This laptop only accepts encrypted connections. At your Mac, tap Set up.',
+            action: 'Set up', onTap: s.startSecureSetup, color: scheme.errorContainer);
+      case Secure.denied:
+        return bar(Icons.gpp_bad, 'Your Mac didn\'t approve (${s.setupError ?? 'declined'}).',
+            action: 'Try again', onTap: s.startSecureSetup, color: scheme.errorContainer);
+      case Secure.settingUp:
+        final code = s.setupCode;
+        return Material(
+          color: scheme.primaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+            child: Row(children: [
+              Expanded(
+                child: code == null
+                    ? const Row(children: [
+                        SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                        SizedBox(width: 10),
+                        Text('Contacting your Mac…'),
+                      ])
+                    : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('On your Mac, click Allow only if it shows:', style: text.bodySmall),
+                        const SizedBox(height: 4),
+                        Text('${code.substring(0, 3)} ${code.substring(3)}',
+                            style: text.headlineMedium?.copyWith(fontWeight: FontWeight.bold, letterSpacing: 4)),
+                        Text('If the numbers differ, click Deny.', style: text.bodySmall),
+                      ]),
+              ),
+              TextButton(onPressed: s.cancelSecureSetup, child: const Text('Cancel')),
+            ]),
+          ),
+        );
+    }
   }
 }
