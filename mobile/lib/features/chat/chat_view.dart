@@ -33,6 +33,7 @@ class ChatView extends StatefulWidget {
 class _ChatViewState extends State<ChatView> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
+  final _inputScroll = ScrollController(); // the message box's own scrolling (it shows up to 4 lines)
 
   // ---- voice input: speech → text in the box; the user reviews, then sends ----
   final _speech = SpeechToText();
@@ -89,6 +90,7 @@ class _ChatViewState extends State<ChatView> {
     _speech.cancel();
     _discardRecording();
     _recorder.dispose();
+    _inputScroll.dispose();
     super.dispose();
   }
 
@@ -226,7 +228,7 @@ class _ChatViewState extends State<ChatView> {
       for (var i = 0; i <= _parts.length; i++) (i < _parts.length ? _parts[i] : null) ?? _previews[i] ?? '',
     ].where((t) => t.isNotEmpty).join(' ');
     final t = _before + said;
-    _input.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    _setVoiceText(t);
   }
 
   Future<void> _stopRecording(SessionController s) async {
@@ -366,9 +368,18 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
+  /// Put voice text in the box and keep its newest words in view: a box you aren't typing in doesn't
+  /// follow the cursor by itself, so long dictation used to hide the latest words below the fold.
+  void _setVoiceText(String text) {
+    _input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_inputScroll.hasClients) _inputScroll.jumpTo(_inputScroll.position.maxScrollExtent);
+    });
+  }
+
   void _renderDictation() {
     final text = _dictBase + _dictSlots.where((t) => t.isNotEmpty).join(' ');
-    _input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    _setVoiceText(text);
   }
 
   void _onSpeechStatus(String status) {
@@ -438,6 +449,7 @@ class _ChatViewState extends State<ChatView> {
             Expanded(
               child: TextField(
                 controller: _input,
+                scrollController: _inputScroll,
                 enabled: s.connected && s.deviceOnline,
                 minLines: 1,
                 maxLines: 4,
