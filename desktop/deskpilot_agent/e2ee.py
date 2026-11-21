@@ -1,22 +1,24 @@
-"""End-to-end encryption between the phone and this laptop.
+"""End-to-end encryption between this laptop and each paired phone.
 
-The backend (VM) and LiveKit only ever relay ciphertext; they never see keys.
+The backend and LiveKit relay only ciphertext and never hold a key.
 
-Key setup (once per phone, while the user is at the Mac):
-  phone → `e2ee.hello {pub}`            phone's X25519 public key
-  laptop → `e2ee.offer {pub}`           a fresh X25519 public key for this handshake
-  both compute the same 6-digit code from the shared secret. The laptop shows it in a dialog;
-  the user clicks Allow only if the phone shows the same code (a swapped key changes the code).
-  laptop → `e2ee.key {box}`             the device key K, sealed with a key only these two can derive
-  (or `e2ee.denied`)
+Pairing (QR code, see `pair.py`):
+  The laptop has a long-term X25519 identity. Its QR code carries the offer id, a claim token (for
+  the backend), a 16-byte pairing secret `s` and the laptop's public key — `s` and the key never go
+  through the backend. The phone derives the pair key from X25519(phone, laptop) and `s`, and proves
+  its public key to the laptop with HMAC(s, transcript). So a phone and laptop share a key from the
+  very first message, and the backend can't insert itself (it knows neither `s` nor either private key).
 
-Afterwards every message is `e2ee.msg {c}` (AES-256-GCM, one key per direction), the live video
-uses LiveKit frame encryption with a key derived from K, and take-over input is sealed the same way.
+Each phone gets its own pair key. Messages are `e2ee.msg {from|to: phone_id, c}` sealed with
+AES-256-GCM, one key per direction, with the device id, phone id and direction as associated data
+and a random id + timestamp inside (replay/staleness checks). Live video uses a fresh random key per
+streaming session, sent to each phone over its own channel.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import time
@@ -29,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-PROTOCOL = b"deskpilot-e2ee-v1"
+PAIR_PROTOCOL = b"deskpilot-pair-v1"
 MAX_SKEW_S = 300  # reject messages older/newer than this (replay protection with the id cache)
 
 
@@ -39,6 +41,14 @@ def b64e(b: bytes) -> str:
 
 def b64d(s: str) -> bytes:
     return base64.b64decode(s)
+
+
+def b64ue(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+def b64ud(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
 def hkdf(secret: bytes, info: str, salt: bytes = b"", length: int = 32) -> bytes:
@@ -55,59 +65,71 @@ def unseal(key: bytes, box: bytes, aad: bytes) -> bytes:
     return AESGCM(key).decrypt(box[:12], box[12:], aad)
 
 
-# ---------------- key setup ----------------
-
-@dataclass
-class HandshakeKeys:
-    code: str        # 6 digits both screens show
-    wrap_key: bytes  # seals the device key for this phone only
-    transcript: bytes
+def raw_pub(private: X25519PrivateKey) -> bytes:
+    return private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
 
-def handshake_keys(shared: bytes, device_id: str, phone_pub: bytes, desk_pub: bytes) -> HandshakeKeys:
-    transcript = PROTOCOL + b"|" + device_id.encode() + b"|" + phone_pub + desk_pub
-    salt = hashlib.sha256(transcript).digest()
-    code = int.from_bytes(hkdf(shared, "sas", salt, 4), "big") % 1_000_000
-    return HandshakeKeys(f"{code:06d}", hkdf(shared, "wrap", salt), transcript)
+def raw_priv(private: X25519PrivateKey) -> bytes:
+    return private.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                                 serialization.NoEncryption())
 
 
 def x25519_shared(private: X25519PrivateKey, peer_pub: bytes) -> bytes:
     return private.exchange(X25519PublicKey.from_public_bytes(peer_pub))
 
 
-def raw_pub(private: X25519PrivateKey) -> bytes:
-    return private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+def phone_id(phone_pub: bytes) -> str:
+    """Short stable id for a phone, derived from its public key."""
+    return b64ue(hashlib.sha256(phone_pub).digest())[:16]
 
 
-# ---------------- session keys from the device key ----------------
+# ---------------- pairing ----------------
 
-class DeviceKeys:
-    """Everything derived from the 32-byte device key K."""
+def transcript(offer_id: str, laptop_pub: bytes, phone_pub: bytes) -> bytes:
+    return PAIR_PROTOCOL + b"|" + offer_id.encode() + b"|" + laptop_pub + phone_pub
 
-    def __init__(self, device_key: bytes, device_id: str):
-        self.device_id = device_id
-        self.p2d = hkdf(device_key, "msg p2d")        # phone → desktop messages
-        self.d2p = hkdf(device_key, "msg d2p")        # desktop → phone messages
-        self.input_p2d = hkdf(device_key, "input p2d")
-        self.input_d2p = hkdf(device_key, "input d2p")
-        # LiveKit's Flutter SDK turns the shared key string into bytes with codeUnits, so use ASCII hex
-        self.media_key = hkdf(device_key, "media").hex()
+
+def claim_mac(secret: bytes, offer_id: str, laptop_pub: bytes, phone_pub: bytes) -> bytes:
+    """The phone's proof (made with the QR's secret) that this public key is really the phone's."""
+    return hmac.new(secret, b"claim|" + transcript(offer_id, laptop_pub, phone_pub), hashlib.sha256).digest()
+
+
+def pair_key(shared: bytes, secret: bytes, offer_id: str, laptop_pub: bytes, phone_pub: bytes) -> bytes:
+    salt = hashlib.sha256(transcript(offer_id, laptop_pub, phone_pub)).digest()
+    return hkdf(shared + secret, "pair key", salt)
+
+
+# ---------------- per-phone channel ----------------
+
+class PairKeys:
+    """Everything derived from one phone's 32-byte pair key."""
+
+    def __init__(self, key: bytes, device_id: str, pid: str):
+        self.device_id, self.phone_id = device_id, pid
+        self.p2d = hkdf(key, "msg p2d")        # phone → laptop messages
+        self.d2p = hkdf(key, "msg d2p")        # laptop → phone messages
+        self.input_p2d = hkdf(key, "input p2d")
+        self.input_d2p = hkdf(key, "input d2p")
         self._seen: deque[str] = deque(maxlen=5000)
         self._seen_set: set[str] = set()
 
     def _aad(self, direction: str) -> bytes:
-        return f"{self.device_id}|{direction}".encode()
+        return f"{self.device_id}|{self.phone_id}|{direction}".encode()
+
+    def _key(self, direction: str, input_channel: bool) -> bytes:
+        if direction == "p2d":
+            return self.input_p2d if input_channel else self.p2d
+        return self.input_d2p if input_channel else self.d2p
 
     def seal_json(self, obj: dict, direction: str, *, input_channel: bool = False) -> str:
-        key = self._key(direction, input_channel)
-        body = {**obj, "_id": obj.get("_id") or uuid.uuid4().hex, "_ts": int(time.time())}
-        return b64e(seal(key, json.dumps(body, separators=(",", ":")).encode(), self._aad(direction)))
+        body = {**obj, "_id": uuid.uuid4().hex, "_ts": int(time.time())}
+        return b64e(seal(self._key(direction, input_channel), json.dumps(body, separators=(",", ":")).encode(),
+                         self._aad(direction)))
 
     def open_json(self, box_b64: str, direction: str, *, input_channel: bool = False) -> dict:
         """Decrypt and check freshness/replay. Raises ValueError on anything wrong."""
-        key = self._key(direction, input_channel)
         try:
-            obj = json.loads(unseal(key, b64d(box_b64), self._aad(direction)))
+            obj = json.loads(unseal(self._key(direction, input_channel), b64d(box_b64), self._aad(direction)))
         except Exception as e:  # bad base64, wrong key, tampered, not JSON
             raise ValueError("cannot decrypt") from e
         ts, mid = obj.pop("_ts", 0), obj.pop("_id", "")
@@ -121,36 +143,55 @@ class DeviceKeys:
         self._seen_set.add(mid)
         return obj
 
-    def _key(self, direction: str, input_channel: bool) -> bytes:
-        if direction == "p2d":
-            return self.input_p2d if input_channel else self.p2d
-        return self.input_d2p if input_channel else self.d2p
-
 
 # ---------------- storage (macOS Keychain via keyring) ----------------
 
-KEY_NAME = "e2ee_device_key"
+IDENTITY = "laptop_identity_v1"
+PHONES = "paired_phones_v1"
 
 
-def load_device_key() -> bytes | None:
+def load_identity(create: bool = True) -> X25519PrivateKey | None:
     import keyring
 
-    v = keyring.get_password("deskpilot", KEY_NAME)
-    return b64d(v) if v else None
+    v = keyring.get_password("deskpilot", IDENTITY)
+    if v:
+        return X25519PrivateKey.from_private_bytes(b64d(v))
+    if not create:
+        return None
+    priv = X25519PrivateKey.generate()
+    keyring.set_password("deskpilot", IDENTITY, b64e(raw_priv(priv)))
+    return priv
 
 
-def create_device_key() -> bytes:
+@dataclass
+class Phone:
+    id: str
+    name: str
+    pub: str      # base64
+    key: str      # base64 pair key
+    added: int
+
+
+def load_phones() -> dict[str, Phone]:
     import keyring
 
-    key = os.urandom(32)
-    keyring.set_password("deskpilot", KEY_NAME, b64e(key))
-    return key
+    v = keyring.get_password("deskpilot", PHONES)
+    if not v:
+        return {}
+    return {pid: Phone(**p) for pid, p in json.loads(v).items()}
 
 
-def delete_device_key() -> None:
+def save_phones(phones: dict[str, Phone]) -> None:
     import keyring
 
-    try:
-        keyring.delete_password("deskpilot", KEY_NAME)
-    except keyring.errors.PasswordDeleteError:
-        pass
+    keyring.set_password("deskpilot", PHONES, json.dumps({pid: p.__dict__ for pid, p in phones.items()}))
+
+
+def forget_all() -> None:
+    import keyring
+
+    for name in (IDENTITY, PHONES, "device_token", "e2ee_device_key"):
+        try:
+            keyring.delete_password("deskpilot", name)
+        except keyring.errors.PasswordDeleteError:
+            pass
