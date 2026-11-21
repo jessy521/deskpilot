@@ -52,7 +52,11 @@ def _hints() -> str:
     try:
         from .tools.discovery import installed_apps
 
-        names = [a.name for a in installed_apps()][:120]
+        # a short list: long name lists make Whisper loop on garbage ("P P P …")
+        common = ("Spotify", "Google Chrome", "Safari", "Notes", "Finder", "Terminal", "Visual Studio Code",
+                  "WhatsApp", "Slack", "Mail", "Calendar", "Music", "Photos", "Messages", "Xcode", "Claude")
+        installed = {a.name for a in installed_apps()}
+        names = [n for n in common if n in installed][:30]
         return " Names that may come up: " + ", ".join(names) + "." if names else ""
     except Exception:
         return ""
@@ -74,8 +78,9 @@ async def transcribe(settings: Settings, audio: bytes, mime: str = "audio/mp4",
     if groq:
         try:
             name = "voice.wav" if "wav" in mime else "voice.m4a"
-            # Whisper treats the prompt as the preceding transcript: previous phrase first, then names
-            prompt = (context + " " + _hints())[:800] if context else _hints()[:800]
+            # Whisper treats the prompt as the preceding transcript: give it the previous words when we have
+            # them, otherwise a few app names
+            prompt = context[-400:] if context else _hints()[:400]
             r = await litellm.atranscription(model="groq/whisper-large-v3-turbo", api_key=groq,
                                              file=(name, audio, mime), prompt=prompt,
                                              response_format="verbose_json", temperature=0)

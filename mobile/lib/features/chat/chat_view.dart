@@ -9,11 +9,19 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
-import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../models/models.dart';
 import 'session_controller.dart';
+
+/// True when the recogniser's new text isn't a revision of the current phrase but a new phrase
+/// (different first word). Revisions keep the first word ("open notes" → "open notes and create").
+/// Android keeps one session across a pause and restarts its text for the next phrase.
+bool dictationStartsOver(String current, String next) {
+  String first(String t) =>
+      t.toLowerCase().replaceAll(RegExp(r"[^a-z0-9\u0900-\u097f\u0980-\u09ff' ]"), '').trim().split(' ').first;
+  return current.isNotEmpty && next.isNotEmpty && first(current) != first(next);
+}
 
 class ChatView extends StatefulWidget {
   const ChatView({super.key});
@@ -53,7 +61,7 @@ class _ChatViewState extends State<ChatView> {
   final Map<int, String> _previews = {}; // live text per sentence until its final text arrives
   bool _previewInFlight = false;
   DateTime _lastPreview = DateTime(0);
-  static const _maxSecs = 60;
+  static const _maxSecs = 300; // safety cap; otherwise it listens until you tap the mic
   static const _bytesPerSec = 32000; // 16000 samples × 2 bytes
 
   /// iPhone's built-in recogniser is good, private and word-by-word: use it on tap there, with AI on
@@ -64,6 +72,8 @@ class _ChatViewState extends State<ChatView> {
     // The recognizer delivers its final result a moment after it stops; without this, that late result
     // would refill the box after we clear it.
     _dictation++;
+    _dictGen++;
+    _wantDictation = false;
     if (_listening) {
       _speech.cancel();
       setState(() => _listening = false);
@@ -75,6 +85,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _wantDictation = false;
     _speech.cancel();
     _discardRecording();
     _recorder.dispose();
@@ -116,14 +127,15 @@ class _ChatViewState extends State<ChatView> {
     setState(() => _recording = true);
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       setState(() => _secs++);
-      if (_secs >= _maxSecs || (!_heardAny && _secs >= 8)) _stopRecording(s); // nothing said in 8 s: give up
+      if (_secs >= _maxSecs) _stopRecording(s);
     });
     _pcmSub = stream.listen((chunk) => _onPcm(chunk, s, id));
   }
 
   /// Simple voice-activity detection on the raw audio. While you talk, the sentence so far is re-sent
   /// every ~1.5 s for a live preview (Whisper hears whole words, so nothing gets chopped). A sentence
-  /// ends at a real pause and gets one final transcription; recording ends after ~2.5 s of quiet.
+  /// ends at a real pause and gets one final transcription. Pauses never end the recording: only
+  /// tapping the mic does (or the 5-minute cap).
   void _onPcm(Uint8List chunk, SessionController s, int id) {
     if (id != _dictation) return;
     _seg.add(chunk);
@@ -147,6 +159,13 @@ class _ChatViewState extends State<ChatView> {
       }
       _lastLoud = now;
     }
+    // No speech yet in this sentence: keep only ~0.5 s of lead-in. Long silence before a sentence makes
+    // Whisper hallucinate (it once looped "P P P" and lost a whole sentence).
+    if (!_segHasSpeech && _seg.length > _bytesPerSec) {
+      final keep = _seg.takeBytes();
+      _seg.add(Uint8List.sublistView(keep, keep.length - _bytesPerSec ~/ 2));
+      _segLoudMs = 0; // stray clicks during a long pause shouldn't add up to "speech"
+    }
     final segSecs = _seg.length / _bytesPerSec;
     final quietMs = now.difference(_lastLoud).inMilliseconds;
     if ((_segHasSpeech && quietMs > 450 && segSecs > 1.0) || segSecs >= 12.0) {
@@ -157,7 +176,6 @@ class _ChatViewState extends State<ChatView> {
         now.difference(_lastPreview).inMilliseconds >= 1500) {
       _sendPreview(s, id);
     }
-    if (_heardAny && quietMs > 2500) _stopRecording(s);
   }
 
   /// Live preview of the sentence in progress: replaces itself each time, dropped once the sentence ends.
@@ -186,7 +204,9 @@ class _ChatViewState extends State<ChatView> {
     final context = _parts.whereType<String>().join(' ');
     s.transcribeVoice(_wav(pcm), mime: 'audio/wav', context: context).then((text) {
       if (id != _dictation) return;
-      _parts[idx] = text.trim();
+      final t = text.trim();
+      // an empty final pass (all filtered as noise) shouldn't wipe what the live preview already showed
+      _parts[idx] = t.isNotEmpty ? t : (_previews[idx] ?? '');
       _previews.remove(idx);
     }).catchError((Object e) {
       if (id != _dictation) return;
@@ -263,11 +283,20 @@ class _ChatViewState extends State<ChatView> {
         .takeBytes();
   }
 
-  // ---- on-device dictation (long-press) ----
+  // ---- built-in recogniser (iPhone tap / Android long-press): keeps going until you tap again ----
+  bool _wantDictation = false; // the user hasn't tapped stop yet: restart when the recogniser ends itself
+  // One slot per recogniser session. Android delivers a session's final text *after* the session has
+  // ended (often after the next one started), so each session keeps writing to its own slot.
+  String _dictBase = '';
+  final List<String> _dictSlots = [];
+  int _dictGen = 0; // bumped when dictation starts again or the message is sent: older slots are dead
+
   Future<void> _toggleMic() async {
     if (_recording || _transcribing) return;
-    if (_listening) {
+    if (_listening || _wantDictation) {
+      _wantDictation = false;
       await _speech.stop();
+      if (mounted) setState(() => _listening = false);
       return;
     }
     if (!_speechReady) {
@@ -277,8 +306,18 @@ class _ChatViewState extends State<ChatView> {
         return;
       }
     }
-    _before = _input.text.trim().isEmpty ? '' : '${_input.text.trim()} ';
+    _wantDictation = true;
+    _dictGen++;
+    _dictBase = _input.text.trim().isEmpty ? '' : '${_input.text.trim()} ';
+    _dictSlots.clear();
     HapticFeedback.mediumImpact();
+    await _startDictationSession();
+  }
+
+  /// One recogniser session. iOS ends sessions on its own (about a minute, or after silence), so when
+  /// that happens while the user still wants to dictate, we start the next one and keep appending.
+  Future<void> _startDictationSession() async {
+    if (!_wantDictation || !mounted) return;
     setState(() => _listening = true);
     try {
       await _listen();
@@ -300,42 +339,74 @@ class _ChatViewState extends State<ChatView> {
   }
 
   Future<void> _listen() {
-    final id = ++_dictation;
+    final gen = _dictGen;
+    var slot = _dictSlots.length;
+    _dictSlots.add('');
     return _speech.listen(
       onResult: (r) {
-        if (id == _dictation) _onSpeechResult(r);
+        if (gen != _dictGen || !mounted) return; // sent, or a new dictation started
+        final words = r.recognizedWords.trim();
+        // Android keeps one session across a pause but restarts its text for the next phrase.
+        // If the text starts over, keep what we had and give the new phrase its own slot.
+        if (dictationStartsOver(_dictSlots[slot], words)) {
+          slot = _dictSlots.length;
+          _dictSlots.add('');
+        }
+        _dictSlots[slot] = words;
+        _renderDictation();
       },
       listenOptions: SpeechListenOptions(
         partialResults: true,
         onDevice: _onDevice,
         listenMode: ListenMode.dictation,
         autoPunctuation: true,
-        pauseFor: const Duration(seconds: 3), // stop after 3 s of silence
-        listenFor: const Duration(minutes: 1),
+        pauseFor: const Duration(seconds: 30), // pauses don't end dictation; the user taps stop
+        listenFor: const Duration(minutes: 5),
       ),
     );
   }
 
-  void _onSpeechResult(SpeechRecognitionResult r) {
-    final text = _before + r.recognizedWords;
+  void _renderDictation() {
+    final text = _dictBase + _dictSlots.where((t) => t.isNotEmpty).join(' ');
     _input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
   }
 
   void _onSpeechStatus(String status) {
     if ((status == 'done' || status == 'notListening') && mounted && _listening) {
       setState(() => _listening = false);
+      _resumeDictation();
     }
+  }
+
+  /// The recogniser stopped by itself (silence, time limit): carry on if the user hasn't tapped stop.
+  void _resumeDictation({int delayMs = 400}) {
+    if (!_wantDictation) return;
+    Future.delayed(Duration(milliseconds: delayMs), () {
+      if (_wantDictation && !_listening && mounted) _startDictationSession();
+    });
   }
 
   void _onSpeechError(SpeechRecognitionError e) {
     if (!mounted) return;
     setState(() => _listening = false);
-    // the on-device model for this language isn't downloaded: switch to online for the next try
+    // silence / nothing recognised: not a real error while dictating continuously, just keep going
+    if (e.errorMsg == 'error_no_match' || e.errorMsg == 'error_speech_timeout') {
+      _resumeDictation();
+      return;
+    }
+    // Android: the recogniser was restarted while still winding down; give it a moment and carry on
+    if (e.errorMsg == 'error_client' || e.errorMsg == 'error_busy' || e.errorMsg == 'error_recognizer_busy') {
+      _resumeDictation(delayMs: 900);
+      return;
+    }
+    // the on-device model for this language isn't downloaded: switch to online and keep going
     if (_onDevice && e.errorMsg == 'error_assets_not_installed') {
       _useOnline();
-    } else if (e.errorMsg != 'error_no_match' && e.errorMsg != 'error_speech_timeout') {
-      _toast('Voice input stopped (${e.errorMsg}).');
+      _resumeDictation();
+      return;
     }
+    _wantDictation = false;
+    _toast('Voice input stopped (${e.errorMsg}).');
   }
 
   @override
@@ -374,11 +445,11 @@ class _ChatViewState extends State<ChatView> {
                 onSubmitted: (_) => _send(s),
                 decoration: InputDecoration(
                   hintText: _recording
-                      ? 'Listening… 0:${_secs.toString().padLeft(2, '0')} · tap ■ when done'
+                      ? 'Listening (AI) ${_secs ~/ 60}:${(_secs % 60).toString().padLeft(2, '0')} · tap ■ to stop'
                       : _transcribing
                           ? 'Transcribing…'
-                          : _listening
-                              ? 'Listening on-device… tap the mic to stop'
+                          : _listening || _wantDictation
+                              ? 'Listening… tap the mic to stop'
                               : 'Ask your laptop to do something…',
                   border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -387,26 +458,17 @@ class _ChatViewState extends State<ChatView> {
                           padding: EdgeInsets.all(14),
                           child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                         )
-                      : GestureDetector(
-                          onLongPress:
-                              s.connected && s.deviceOnline ? (_aiFirst ? _toggleMic : () => _tapMic(s)) : null,
-                          child: IconButton(
-                            tooltip: _recording
-                                ? 'Finish'
-                                : _aiFirst
-                                    ? 'Tap to speak · hold for on-device'
-                                    : 'Tap to speak · hold for AI transcription',
-                            icon: Icon(
-                                _recording
-                                    ? Icons.stop_circle
-                                    : _listening
-                                        ? Icons.mic
-                                        : Icons.mic_none,
-                                color: _recording || _listening ? Theme.of(context).colorScheme.error : null),
-                            onPressed: s.connected && s.deviceOnline
-                                ? (_recording || _aiFirst ? () => _tapMic(s) : _toggleMic)
-                                : null,
-                          ),
+                      : _MicButton(
+                          active: _recording || _listening || _wantDictation,
+                          recording: _recording,
+                          label: _aiFirst ? 'Speak. Hold for on-device dictation' : 'Speak. Hold for AI transcription',
+                          // tap: Android → AI, iPhone → built-in; long-press: the other one
+                          onTap: s.connected && s.deviceOnline
+                              ? (_recording || _aiFirst ? () => _tapMic(s) : _toggleMic)
+                              : null,
+                          onLongPress: s.connected && s.deviceOnline && !_recording && !_listening
+                              ? (_aiFirst ? _toggleMic : () => _tapMic(s))
+                              : null,
                         ),
                 ),
               ),
@@ -611,6 +673,39 @@ class _AgentText extends StatelessWidget {
         codeblockDecoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(8),
+        ),
+      ),
+    );
+  }
+}
+
+/// Mic button with both tap and long-press. (An IconButton's tooltip claims the long-press on phones,
+/// which is why "hold for the other mode" silently did nothing before.)
+class _MicButton extends StatelessWidget {
+  final bool active, recording;
+  final String label;
+  final VoidCallback? onTap, onLongPress;
+  const _MicButton({required this.active, required this.recording, required this.label, this.onTap, this.onLongPress});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? Theme.of(context).colorScheme.error : null;
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkResponse(
+        onTap: onTap,
+        onLongPress: onLongPress == null
+            ? null
+            : () {
+                HapticFeedback.heavyImpact();
+                onLongPress!();
+              },
+        radius: 24,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Icon(recording ? Icons.stop_circle : (active ? Icons.mic : Icons.mic_none),
+              color: onTap == null ? Theme.of(context).disabledColor : color),
         ),
       ),
     );

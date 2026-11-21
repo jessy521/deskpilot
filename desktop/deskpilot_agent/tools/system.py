@@ -89,3 +89,67 @@ class ScreenLock(Tool):
             await asyncio.to_thread(wake_display)
             return ToolResult(True, f"display woken; screen is {status_text()}", "screen woken")
         return ToolResult(True, f"screen is {status_text()}", status_text())
+
+
+# ---------------- display brightness ----------------
+# macOS's DisplayServices framework is what the brightness keys and Control Center use for the built-in
+# display; it needs no extra permission. (External monitors usually don't support it.)
+
+def _display_services():
+    import ctypes
+
+    ds = ctypes.CDLL("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices")
+    ds.DisplayServicesGetBrightness.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_float)]
+    ds.DisplayServicesGetBrightness.restype = ctypes.c_int
+    ds.DisplayServicesSetBrightness.argtypes = [ctypes.c_uint32, ctypes.c_float]
+    ds.DisplayServicesSetBrightness.restype = ctypes.c_int
+    ds.DisplayServicesCanChangeBrightness.argtypes = [ctypes.c_uint32]
+    ds.DisplayServicesCanChangeBrightness.restype = ctypes.c_bool
+    return ds
+
+
+def get_brightness() -> int | None:
+    """0-100, or None if the main display doesn't support it."""
+    import ctypes
+
+    import Quartz
+
+    ds, did, v = _display_services(), Quartz.CGMainDisplayID(), ctypes.c_float()
+    if not ds.DisplayServicesCanChangeBrightness(did) or ds.DisplayServicesGetBrightness(did, ctypes.byref(v)) != 0:
+        return None
+    return round(v.value * 100)
+
+
+def set_brightness(percent: int) -> int | None:
+    import Quartz
+
+    ds, did = _display_services(), Quartz.CGMainDisplayID()
+    if not ds.DisplayServicesCanChangeBrightness(did):
+        return None
+    ds.DisplayServicesSetBrightness(did, max(0.0, min(1.0, percent / 100)))
+    return get_brightness()
+
+
+class DisplayBrightness(Tool):
+    name = "display_brightness"
+    description = ("Read or change the Mac's screen brightness: 'get'; 'set' to `level` 0-100; 'up' / 'down' by "
+                   "`step` (default 10). For the built-in display. (Volume is media → set_volume.)")
+    parameters = {"type": "object",
+                  "properties": {"action": {"type": "string", "enum": ["get", "set", "up", "down"]},
+                                 "level": {"type": "integer"}, "step": {"type": "integer"}},
+                  "required": ["action"]}
+    risk = "low"
+
+    async def run(self, action: str, level: int | None = None, step: int = 10) -> ToolResult:
+        if not IS_MAC:
+            return ToolResult(False, "only implemented for macOS", "unsupported")
+        now = await asyncio.to_thread(get_brightness)
+        if now is None:
+            return ToolResult(False, "this display's brightness can't be changed from software (likely an "
+                              "external monitor); tell the user to use the monitor's buttons", "unsupported")
+        if action == "get":
+            return ToolResult(True, f"brightness is {now}%", f"brightness {now}%")
+        target = {"set": level if level is not None else now, "up": now + abs(step), "down": now - abs(step)}[action]
+        target = max(0, min(100, int(target)))
+        new = await asyncio.to_thread(set_brightness, target)
+        return ToolResult(new is not None, f"brightness {now}% → {new}%", f"brightness {new}%")

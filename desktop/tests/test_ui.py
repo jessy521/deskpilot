@@ -131,3 +131,38 @@ async def test_one_approval_per_app_per_task_but_send_always_asks():
     agent.start("again", None)
     await agent._task
     assert approvals.asked == ["Play", "Send", "Play"]
+
+
+async def test_identical_failing_call_is_not_run_a_third_time():
+    runs = []
+
+    class Broken(Tool):
+        name = "broken"
+        description = "x"
+        parameters: ClassVar[dict] = {"type": "object", "properties": {}}
+        risk = "low"
+
+        async def run(self, **kw) -> ToolResult:
+            runs.append(1)
+            return ToolResult(False, "unknown key 'brightness up'", "bad key")
+
+    async def send(*a, **k):
+        pass
+
+    agent = Agent(Settings(), router=None, tools=Registry([Broken(Settings())]), send=send,
+                  approvals=CountingApprovals())
+    turns = [[{"id": f"c{i}", "type": "function", "function": {"name": "broken", "arguments": "{}"}}]
+             for i in range(4)] + [[]]
+
+    async def fake_turn(_sid):
+        calls = turns.pop(0)
+        msg = {"role": "assistant", "content": None if calls else "gave up"}
+        if calls:
+            msg["tool_calls"] = calls
+        return msg, "fake"
+
+    agent._llm_turn = fake_turn
+    agent.start("brighter", None)
+    await agent._task
+    assert len(runs) == 2  # the 3rd and 4th identical attempts were refused without running
+    assert "already failed twice" in agent.history[-2]["content"]

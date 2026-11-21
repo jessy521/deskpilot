@@ -49,6 +49,7 @@ class Agent:
         self.history.append({"role": "user", "content": text})
         self._extras: dict = {}  # reply buttons / hand-over requested by meta tools this turn
         self._grants: set[str] = set()  # approval scopes the user granted for this task, e.g. "ui:Spotify"
+        self._failures: dict[str, int] = {}  # identical failing calls this task (to stop retry loops)
         final_text, model = "", ""
         try:
             for _ in range(self.settings.max_agent_steps):
@@ -111,6 +112,11 @@ class Agent:
         if tool is None:
             return self._tool_reply(call_id, f"Unknown tool {name!r}.")
 
+        sig = f"{name}:{json.dumps(args, sort_keys=True)}"
+        if self._failures.get(sig, 0) >= 2:
+            # models sometimes retry the same broken call over and over: refuse a third identical attempt
+            return self._tool_reply(call_id, "This exact call already failed twice. Don't repeat it: use a different "
+                                    "tool or approach, or tell the user it can't be done and why.")
         risk = tool.risk_for(args)
         hidden = tool.ui_hidden
         if not hidden:
@@ -138,6 +144,8 @@ class Agent:
             log.exception("tool %s failed", name)
             result = ToolResult(False, f"{type(e).__name__}: {e}", "error")
         self._extras.update(result.meta)
+        if not result.ok:
+            self._failures[sig] = self._failures.get(sig, 0) + 1
         if not hidden:
             entry = {"tool": name, "args": args, "risk": risk, "approved": True, "ok": result.ok,
                      "summary": result.summary}

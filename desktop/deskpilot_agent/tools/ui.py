@@ -393,7 +393,9 @@ class UIKey(_UITool):
 
         k = key.lower()
         if k not in KEYCODES:
-            return ToolResult(False, f"unknown key {key!r}", "bad key")
+            return ToolResult(False, f"unknown key {key!r}. Valid keys: {', '.join(sorted(KEYCODES))}. "
+                              "Brightness and volume aren't keys here: use display_brightness or media set_volume.",
+                              "bad key")
         mods = [m for m in (mods or []) if m in MOD_FLAGS]
 
         def do() -> None:
