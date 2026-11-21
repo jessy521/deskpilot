@@ -9,12 +9,12 @@ import '../../core/e2ee.dart';
 import '../../models/envelope.dart';
 import '../../models/models.dart';
 
-/// End-to-end encryption state with this laptop.
-enum Secure { loading, off, ready, required, settingUp, denied }
+/// Whether this phone can talk to the laptop: it needs the pair key from scanning the laptop's QR.
+enum Secure { loading, ready, notPaired }
 
 /// State for one laptop session: chat, tool events, approvals, agent status.
-/// Once encryption is set up, every message to/from the laptop is sealed (see core/e2ee.dart);
-/// the backend only relays ciphertext.
+/// Every message to/from the laptop is end-to-end encrypted with this phone's own pair key
+/// (see core/e2ee.dart); the backend only relays ciphertext. There is no unencrypted mode.
 class SessionController extends ChangeNotifier {
   final String deviceId;
   final String token;
@@ -36,11 +36,11 @@ class SessionController extends ChangeNotifier {
 
   // ---- end-to-end encryption ----
   Secure secure = Secure.loading;
-  DeviceKeys? keys;
-  String? setupCode; // 6 digits to compare with the Mac's dialog
-  String? setupError;
-  Handshake? _hs;
-  String? _hid;
+  PairKeys? keys;
+  String phoneId = '';
+
+  /// Video key for the current streaming session (the laptop makes a new one each time it streams).
+  final ValueNotifier<String?> mediaKey = ValueNotifier(null);
   late final Future<void> _ready;
   Future<void> _sendChain = Future.value();
   Future<void> _recvChain = Future.value();
@@ -114,67 +114,26 @@ class SessionController extends ChangeNotifier {
 
   bool _disposed = false;
 
-  /// Sends in order; sealed once this phone has the laptop's key (unless [clear], for key setup).
-  void _send(String type, Map<String, dynamic> payload, {bool clear = false}) {
+  /// Sends in order, always sealed with this phone's pair key. Without a key nothing is sent.
+  void _send(String type, Map<String, dynamic> payload) {
     if (_disposed) return;
     _sendChain = _sendChain.then((_) async {
       await _ready;
       final k = keys;
-      if (k == null || clear) {
-        _socket.send(Envelope(type: type, payload: payload, sessionId: sessionId));
-        return;
-      }
+      if (k == null) return;
       final box = await k.sealJson({'type': type, 'payload': payload, 'session_id': sessionId}, 'p2d');
-      _socket.send(Envelope(type: 'e2ee.msg', payload: {'c': box}, sessionId: sessionId));
+      _socket.send(Envelope(type: 'e2ee.msg', payload: {'from': phoneId, 'c': box}, sessionId: sessionId));
     }).catchError((Object e) => debugPrint('send failed: $e'));
   }
 
-  // ---- encryption setup ----
+  // ---- keys ----
   Future<void> _loadKeys() async {
-    final k = await E2eeStore.load(deviceId);
-    if (k != null) keys = await DeviceKeys.derive(k, deviceId);
-    secure = keys == null ? Secure.off : Secure.ready;
+    final me = await PhoneIdentity.load();
+    phoneId = me.id;
+    final k = await LaptopKeyStore.load(deviceId);
+    if (k != null) keys = await PairKeys.derive(k, deviceId, phoneId);
+    secure = keys == null ? Secure.notPaired : Secure.ready;
     if (!_disposed) notifyListeners();
-  }
-
-  /// Starts key setup; the user then confirms the same 6-digit code in a dialog on the Mac.
-  Future<void> startSecureSetup() async {
-    _hs = await Handshake.start(deviceId);
-    _hid = const Uuid().v4();
-    secure = Secure.settingUp;
-    setupCode = null;
-    setupError = null;
-    notifyListeners();
-    _send('e2ee.hello', {'pub': base64.encode(_hs!.phonePub), 'hid': _hid}, clear: true);
-  }
-
-  void cancelSecureSetup() {
-    _hs = null;
-    setupCode = null;
-    secure = keys == null ? Secure.off : Secure.ready;
-    notifyListeners();
-  }
-
-  Future<void> _onSetupMessage(Envelope env) async {
-    final p = env.payload;
-    if (_hs == null || p['hid'] != _hid) return; // not our attempt
-    switch (env.type) {
-      case 'e2ee.offer':
-        setupCode = await _hs!.onOffer(base64.decode(p['pub'] as String));
-      case 'e2ee.key':
-        final k = await _hs!.openDeviceKey(base64.decode(p['box'] as String));
-        await E2eeStore.save(deviceId, k);
-        keys = await DeviceKeys.derive(k, deviceId);
-        secure = Secure.ready;
-        _hs = null;
-        setupCode = null;
-        timeline.add(ChatMessage(Sender.info, '🔒 End-to-end encryption is on for this laptop.'));
-      case 'e2ee.denied':
-        _hs = null;
-        setupCode = null;
-        setupError = p['reason'] as String? ?? 'declined';
-        secure = Secure.denied;
-    }
   }
 
   // ---- incoming ----
@@ -184,47 +143,32 @@ class SessionController extends ChangeNotifier {
 
   Future<void> _handle(Envelope env) async {
     await _ready;
-    if (env.type.startsWith('e2ee.') && env.type != 'e2ee.msg') {
-      await _onSetupMessage(env);
-      notifyListeners();
-      return;
-    }
-    var e = env;
-    if (env.type == 'e2ee.msg') {
-      final k = keys;
-      if (k == null) {
-        secure = Secure.required; // laptop encrypts, but this phone has no key yet
-        notifyListeners();
+    final p = env.payload;
+    switch (env.type) {
+      case 'device.status': // from the backend itself: only online/offline
+        _apply(env);
         return;
-      }
-      try {
-        final inner = await k.openJson(env.payload['c'] as String, 'd2p');
-        e = Envelope(
-          type: inner['type'] as String,
-          payload: ((inner['payload'] as Map?) ?? const {}).cast<String, dynamic>(),
-          sessionId: inner['session_id'] as String?,
-        );
-      } catch (_) {
-        return; // tampered, replayed or not for us
-      }
-    } else if (env.type == 'error') {
-      final code = env.payload['code'];
-      if (code == 'e2ee_required') {
-        secure = Secure.required;
-      } else if (code == 'e2ee_not_set_up' && keys != null) {
-        // the laptop reset its key: ours is useless now
-        await E2eeStore.forget(deviceId);
-        keys = null;
-        secure = Secure.off;
-      }
-      if (keys != null || code == 'e2ee_required' || code == 'e2ee_not_set_up') {
-        notifyListeners(); // with a key, unencrypted errors could be forged by the relay: don't show them
+      case 'e2ee.reject': // the laptop doesn't know this phone's key (e.g. removed on the laptop)
+        if (p['to'] == phoneId) {
+          secure = Secure.notPaired;
+          notifyListeners();
+        }
         return;
-      }
-    } else if (keys != null && env.type != 'device.status' && env.type != 'pong') {
-      return; // with encryption on, ignore anything the relay sends unencrypted
+      case 'e2ee.msg':
+        final k = keys;
+        if (k == null || p['to'] != phoneId) return; // a copy sealed for another phone
+        try {
+          final inner = await k.openJson(p['c'] as String, 'd2p');
+          _apply(Envelope(
+            type: inner['type'] as String,
+            payload: ((inner['payload'] as Map?) ?? const {}).cast<String, dynamic>(),
+            sessionId: inner['session_id'] as String?,
+          ));
+        } catch (_) {/* tampered, replayed or not for us */}
+        return;
+      default:
+        return; // nothing unencrypted is trusted
     }
-    _apply(e);
   }
 
   void _apply(Envelope env) {
@@ -271,6 +215,9 @@ class SessionController extends ChangeNotifier {
         }
       case 'approval.request':
         pendingApproval = ApprovalRequest.fromPayload(p);
+      case 'stream.key':
+        mediaKey.value = p['key'] as String?;
+        return;
       case 'voice.text':
         final c = _voice.remove(p['id']);
         if (c != null) {
@@ -300,6 +247,7 @@ class SessionController extends ChangeNotifier {
   @override
   void dispose() {
     wakeNeeded.dispose();
+    mediaKey.dispose();
     _send('stream.stop', {});
     _disposed = true;
     _sendChain.whenComplete(_socket.close); // let the (sealed) stop go out first

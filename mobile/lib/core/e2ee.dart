@@ -5,9 +5,13 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// End-to-end encryption with the laptop. Mirrors desktop/deskpilot_agent/e2ee.py exactly
-/// (same labels, AAD and byte layout); test/e2ee_test.dart checks the shared test vectors.
-const _protocol = 'deskpilot-e2ee-v1';
+/// End-to-end encryption with each paired laptop. Mirrors desktop/deskpilot_agent/e2ee.py exactly
+/// (same labels, associated data and byte layout); test/e2ee_test.dart checks the shared vectors.
+///
+/// Pairing: the laptop's QR code carries its public key and a pairing secret that never pass through
+/// the backend. This phone derives the pair key from X25519(phone, laptop) + the secret, and proves its
+/// public key to the laptop with HMAC(secret, transcript). Encrypted from the very first message.
+const _pairProtocol = 'deskpilot-pair-v1';
 const maxSkewSeconds = 300;
 
 final _aes = AesGcm.with256bits();
@@ -27,74 +31,84 @@ Future<Uint8List> seal(List<int> key, List<int> plaintext, List<int> aad, {List<
 }
 
 Future<List<int>> unseal(List<int> key, List<int> box, List<int> aad) {
-  final sb = SecretBox(box.sublist(12, box.length - 16), nonce: box.sublist(0, 12), mac: Mac(box.sublist(box.length - 16)));
+  final sb =
+      SecretBox(box.sublist(12, box.length - 16), nonce: box.sublist(0, 12), mac: Mac(box.sublist(box.length - 16)));
   return _aes.decrypt(sb, secretKey: SecretKey(key), aad: aad);
 }
 
-class HandshakeKeys {
-  final String code;
-  final List<int> wrapKey;
-  final List<int> transcript;
-  HandshakeKeys(this.code, this.wrapKey, this.transcript);
+String b64u(List<int> b) => base64Url.encode(b).replaceAll('=', '');
+List<int> b64ud(String s) => base64Url.decode(s.padRight(s.length + (4 - s.length % 4) % 4, '='));
+
+Future<String> phoneIdOf(List<int> pub) async => b64u((await Sha256().hash(pub)).bytes).substring(0, 16);
+
+List<int> transcript(String offerId, List<int> laptopPub, List<int> phonePub) =>
+    [...utf8.encode('$_pairProtocol|$offerId|'), ...laptopPub, ...phonePub];
+
+Future<List<int>> claimMac(List<int> secret, String offerId, List<int> laptopPub, List<int> phonePub) async {
+  final mac = await Hmac.sha256().calculateMac([...utf8.encode('claim|'), ...transcript(offerId, laptopPub, phonePub)],
+      secretKey: SecretKey(secret));
+  return mac.bytes;
 }
 
-Future<HandshakeKeys> handshakeKeys(List<int> shared, String deviceId, List<int> phonePub, List<int> deskPub) async {
-  final transcript = [...utf8.encode('$_protocol|$deviceId|'), ...phonePub, ...deskPub];
-  final salt = (await Sha256().hash(transcript)).bytes;
-  final sas = await hkdf(shared, 'sas', salt: salt, length: 4);
-  final n = ((sas[0] << 24) | (sas[1] << 16) | (sas[2] << 8) | sas[3]) % 1000000;
-  return HandshakeKeys(n.toString().padLeft(6, '0'), await hkdf(shared, 'wrap', salt: salt), transcript);
+Future<List<int>> pairKey(
+    List<int> shared, List<int> secret, String offerId, List<int> laptopPub, List<int> phonePub) async {
+  final salt = (await Sha256().hash(transcript(offerId, laptopPub, phonePub))).bytes;
+  return hkdf([...shared, ...secret], 'pair key', salt: salt);
 }
 
-/// Phone side of the key setup: a fresh X25519 key pair per attempt.
-class Handshake {
-  final String deviceId;
-  final SimpleKeyPair _pair;
-  final List<int> phonePub;
-  HandshakeKeys? keys;
+Future<List<int>> x25519Shared(SimpleKeyPair mine, List<int> peerPub) async {
+  final s =
+      await _x25519.sharedSecretKey(keyPair: mine, remotePublicKey: SimplePublicKey(peerPub, type: KeyPairType.x25519));
+  return s.extractBytes();
+}
 
-  Handshake._(this.deviceId, this._pair, this.phonePub);
+/// This phone's long-term identity (one per app install), kept in the iOS Keychain / Android Keystore.
+class PhoneIdentity {
+  final SimpleKeyPair pair;
+  final List<int> pub;
+  final String id;
+  PhoneIdentity._(this.pair, this.pub, this.id);
 
-  static Future<Handshake> start(String deviceId, {List<int>? seed}) async {
-    final pair = seed == null ? await _x25519.newKeyPair() : await _x25519.newKeyPairFromSeed(seed);
-    final pub = await pair.extractPublicKey();
-    return Handshake._(deviceId, pair, pub.bytes);
+  static const _storage = FlutterSecureStorage();
+  static PhoneIdentity? _cached;
+
+  static Future<PhoneIdentity> fromSeed(List<int> seed) async {
+    final pair = await _x25519.newKeyPairFromSeed(seed);
+    final pub = (await pair.extractPublicKey()).bytes;
+    return PhoneIdentity._(pair, pub, await phoneIdOf(pub));
   }
 
-  /// Called with the laptop's offer; returns the code both screens should show.
-  Future<String> onOffer(List<int> deskPub) async {
-    final shared = await _x25519.sharedSecretKey(
-        keyPair: _pair, remotePublicKey: SimplePublicKey(deskPub, type: KeyPairType.x25519));
-    keys = await handshakeKeys(await shared.extractBytes(), deviceId, phonePub, deskPub);
-    return keys!.code;
+  static Future<PhoneIdentity> load() async {
+    if (_cached != null) return _cached!;
+    var seed = await _storage.read(key: 'phone_identity_v1');
+    if (seed == null) {
+      final rnd = Random.secure();
+      seed = base64.encode(List.generate(32, (_) => rnd.nextInt(256)));
+      await _storage.write(key: 'phone_identity_v1', value: seed);
+    }
+    return _cached = await fromSeed(base64.decode(seed));
   }
-
-  /// Opens the device key the laptop sent after the user clicked Allow.
-  Future<List<int>> openDeviceKey(List<int> box) => unseal(keys!.wrapKey, box, keys!.transcript);
 }
 
-class DeviceKeys {
-  final String deviceId;
+/// Everything derived from one laptop's pair key.
+class PairKeys {
+  final String deviceId, phoneId;
   final List<int> p2d, d2p, inputP2d, inputD2p;
-  final String mediaKey; // hex string for LiveKit setSharedKey (it uses codeUnits)
   final _seen = <String>{};
   final _order = <String>[];
 
-  DeviceKeys._(this.deviceId, this.p2d, this.d2p, this.inputP2d, this.inputD2p, this.mediaKey);
+  PairKeys._(this.deviceId, this.phoneId, this.p2d, this.d2p, this.inputP2d, this.inputD2p);
 
-  static Future<DeviceKeys> derive(List<int> deviceKey, String deviceId) async {
-    final media = await hkdf(deviceKey, 'media');
-    return DeviceKeys._(
-      deviceId,
-      await hkdf(deviceKey, 'msg p2d'),
-      await hkdf(deviceKey, 'msg d2p'),
-      await hkdf(deviceKey, 'input p2d'),
-      await hkdf(deviceKey, 'input d2p'),
-      media.map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
-    );
-  }
+  static Future<PairKeys> derive(List<int> key, String deviceId, String phoneId) async => PairKeys._(
+        deviceId,
+        phoneId,
+        await hkdf(key, 'msg p2d'),
+        await hkdf(key, 'msg d2p'),
+        await hkdf(key, 'input p2d'),
+        await hkdf(key, 'input d2p'),
+      );
 
-  List<int> _aad(String dir) => utf8.encode('$deviceId|$dir');
+  List<int> _aad(String dir) => utf8.encode('$deviceId|$phoneId|$dir');
   List<int> _key(String dir, bool input) => dir == 'p2d' ? (input ? inputP2d : p2d) : (input ? inputD2p : d2p);
 
   Future<String> sealJson(Map<String, dynamic> obj, String dir, {bool input = false}) async {
@@ -127,17 +141,38 @@ class DeviceKeys {
   }
 }
 
-/// Device keys live in the iOS Keychain, one per paired laptop.
-class E2eeStore {
+/// The pairing link a laptop shows as a QR code: deskpilot://pair?v=1&u=&o=&t=&x=&k=&n=
+class PairingLink {
+  final String server, offerId, claimToken, laptopName;
+  final List<int> secret, laptopPub;
+  PairingLink._(this.server, this.offerId, this.claimToken, this.secret, this.laptopPub, this.laptopName);
+
+  static PairingLink? parse(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.scheme != 'deskpilot' || uri.host != 'pair') return null;
+    final q = uri.queryParameters;
+    try {
+      final secret = b64ud(q['x'] ?? ''), pub = b64ud(q['k'] ?? '');
+      if (secret.length != 16 || pub.length != 32 || (q['o'] ?? '').isEmpty || (q['t'] ?? '').isEmpty) return null;
+      return PairingLink._(q['u'] ?? '', q['o']!, q['t']!, secret, pub, q['n'] ?? 'Laptop');
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Pair keys per laptop, in the iOS Keychain / Android Keystore.
+class LaptopKeyStore {
   static const _storage = FlutterSecureStorage();
-  static String _name(String deviceId) => 'e2ee:$deviceId';
+  static String _name(String deviceId) => 'pair:$deviceId';
 
   static Future<List<int>?> load(String deviceId) async {
     final v = await _storage.read(key: _name(deviceId));
     return v == null ? null : base64.decode(v);
   }
 
-  static Future<void> save(String deviceId, List<int> key) => _storage.write(key: _name(deviceId), value: base64.encode(key));
+  static Future<void> save(String deviceId, List<int> key) =>
+      _storage.write(key: _name(deviceId), value: base64.encode(key));
 
   static Future<void> forget(String deviceId) => _storage.delete(key: _name(deviceId));
 }

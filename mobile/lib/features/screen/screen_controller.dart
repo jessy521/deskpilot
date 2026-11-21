@@ -10,11 +10,13 @@ import '../../core/e2ee.dart';
 ///
 /// Input goes over the LiveKit data channel (topic `input`) rather than the backend
 /// WebSocket, so taps reach the laptop with video-like latency.
+///
+/// End-to-end encrypted: video frames use the session's [mediaKey] (sent by the laptop over this
+/// phone's encrypted channel); input and control replies are sealed with this phone's pair [keys].
 class ScreenController extends ChangeNotifier {
   final Future<Map<String, dynamic>> Function() fetchToken;
-  final VoidCallback onStart; // tells the desktop to start publishing
-  final VoidCallback onStop;
-  final DeviceKeys? keys; // set once end-to-end encryption is on: video frames + input are encrypted
+  final String mediaKey;
+  final PairKeys keys;
 
   Room? _room;
   Future<void> _sendChain = Future.value();
@@ -30,7 +32,7 @@ class ScreenController extends ChangeNotifier {
   bool trusted = true; // macOS Accessibility permission granted to DeskPilot
   double screenW = 16, screenH = 10;
 
-  ScreenController({required this.fetchToken, required this.onStart, required this.onStop, this.keys}) {
+  ScreenController({required this.fetchToken, required this.mediaKey, required this.keys}) {
     _connect();
   }
 
@@ -39,14 +41,11 @@ class ScreenController extends ChangeNotifier {
   Future<void> _connect() async {
     try {
       final t = await fetchToken();
-      E2EEOptions? encryption;
-      if (keys != null) {
-        // same shared key as the laptop: LiveKit's servers relay video they cannot decode
-        final kp = await BaseKeyProvider.create();
-        await kp.setSharedKey(keys!.mediaKey);
-        encryption = E2EEOptions(keyProvider: kp);
-      }
-      final room = Room(roomOptions: RoomOptions(adaptiveStream: false, dynacast: true, encryption: encryption));
+      // the laptop's key for this streaming session: LiveKit's servers relay video they cannot decode
+      final kp = await BaseKeyProvider.create();
+      await kp.setSharedKey(mediaKey);
+      final room = Room(
+          roomOptions: RoomOptions(adaptiveStream: false, dynacast: true, encryption: E2EEOptions(keyProvider: kp)));
       _listener = room.createListener()
         ..on<TrackSubscribedEvent>((e) {
           if (e.track is VideoTrack) _set(() => track = e.track as VideoTrack);
@@ -69,7 +68,6 @@ class ScreenController extends ChangeNotifier {
           if (pub.track != null) _set(() => track = pub.track as VideoTrack);
         }
       }
-      onStart();
       send({'t': 'hello'}); // ask the laptop for screen size / control state
     } catch (e) {
       _set(() => error = 'Screen unavailable: $e');
@@ -79,10 +77,9 @@ class ScreenController extends ChangeNotifier {
   void _onData(DataReceivedEvent e) async {
     if (e.topic != 'input_state') return;
     try {
-      final k = keys;
-      final m = k == null
-          ? jsonDecode(utf8.decode(e.data)) as Map<String, dynamic>
-          : await k.openJson(utf8.decode(e.data), 'd2p', input: true);
+      final outer = jsonDecode(utf8.decode(e.data)) as Map<String, dynamic>;
+      if (outer['to'] != keys.phoneId) return; // a copy for another phone
+      final m = await keys.openJson(outer['c'] as String, 'd2p', input: true);
       _set(() {
         controlOn = m['on'] == true;
         controlAllowed = m['allowed'] != false;
@@ -102,15 +99,10 @@ class ScreenController extends ChangeNotifier {
   void send(Map<String, dynamic> event, {bool reliable = true}) {
     final lp = _room?.localParticipant;
     if (lp == null) return;
-    final k = keys;
-    if (k == null) {
-      lp.publishData(utf8.encode(jsonEncode(event)), reliable: reliable, topic: 'input').catchError((_) {});
-      return;
-    }
     // sealed in order (sealing is async), so a click can't overtake the move before it
     _sendChain = _sendChain.then((_) async {
-      final box = await k.sealJson(event, 'p2d', input: true);
-      await lp.publishData(utf8.encode(box), reliable: reliable, topic: 'input');
+      final box = await keys.sealJson(event, 'p2d', input: true);
+      await lp.publishData(utf8.encode(jsonEncode({'f': keys.phoneId, 'c': box})), reliable: reliable, topic: 'input');
     }).catchError((_) {});
   }
 
@@ -138,7 +130,6 @@ class ScreenController extends ChangeNotifier {
     _disposed = true;
     _trustPoll?.cancel();
     if (controlOn) setControl(false);
-    onStop();
     _listener?.dispose();
     _room?.disconnect();
     super.dispose();

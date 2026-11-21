@@ -57,8 +57,10 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
           if (isUi && !high)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text('Covers clicks and typing in this app until this request is done. '
-                  'Send, delete or pay buttons will still ask.', style: Theme.of(context).textTheme.bodySmall),
+              child: Text(
+                  'Covers clicks and typing in this app until this request is done. '
+                  'Send, delete or pay buttons will still ask.',
+                  style: Theme.of(context).textTheme.bodySmall),
             ),
           if (!high && !isUi)
             CheckboxListTile(
@@ -69,9 +71,13 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
             ),
           const SizedBox(height: 12),
           Row(children: [
-            Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(context, (false, false)), child: const Text('Deny'))),
+            Expanded(
+                child:
+                    OutlinedButton(onPressed: () => Navigator.pop(context, (false, false)), child: const Text('Deny'))),
             const SizedBox(width: 12),
-            Expanded(child: FilledButton(onPressed: () => Navigator.pop(context, (true, _remember)), child: const Text('Approve'))),
+            Expanded(
+                child: FilledButton(
+                    onPressed: () => Navigator.pop(context, (true, _remember)), child: const Text('Approve'))),
           ]),
         ]),
       ),

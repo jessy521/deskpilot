@@ -19,6 +19,8 @@ dependencies:
   flutter_markdown_plus: ^1.0.12
   speech_to_text: ^7.5.0
   record: ^7.2.0
+  mobile_scanner: ^7.5.0
+  device_info_plus: ^12.4.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

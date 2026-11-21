@@ -46,6 +46,7 @@ class _SessionBodyState extends State<_SessionBody> {
         ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 3)));
     });
   }
+
   final _screenKey = GlobalKey<ScreenViewState>();
 
   void _takeControl() {
@@ -106,6 +107,7 @@ class _SessionBodyState extends State<_SessionBody> {
               onStart: s.startStream,
               onStop: s.stopStream,
               keys: s.keys,
+              mediaKey: s.mediaKey,
               onWake: s.wakeLaptop,
               wakeNeeded: s.wakeNeeded,
             ),
@@ -156,67 +158,30 @@ class _SessionBodyState extends State<_SessionBody> {
   }
 }
 
-/// Encryption status and the one-time setup (confirm the same code on the Mac).
+/// Shown only when this phone can't talk to the laptop: it needs the laptop's QR code first.
 class _SecureBanner extends StatelessWidget {
   final SessionController s;
   const _SecureBanner(this.s);
 
   @override
   Widget build(BuildContext context) {
+    if (s.secure != Secure.notPaired) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    Widget bar(IconData icon, String msg, {String? action, VoidCallback? onTap, Color? color}) => Material(
-          color: color ?? scheme.surfaceContainerHigh,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Row(children: [
-              Icon(icon, size: 18),
-              const SizedBox(width: 8),
-              Expanded(child: Text(msg, style: text.bodySmall)),
-              if (action != null) TextButton(onPressed: onTap, child: Text(action)),
-            ]),
+    return Material(
+      color: scheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(children: [
+          const Icon(Icons.lock, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+                'This phone isn\'t paired with this laptop. On the laptop choose Pair a phone '
+                '(or run `deskpilot pair`), then tap Pair laptop here and scan the code.',
+                style: Theme.of(context).textTheme.bodySmall),
           ),
-        );
-
-    switch (s.secure) {
-      case Secure.loading:
-      case Secure.ready:
-        return const SizedBox.shrink();
-      case Secure.off:
-        return bar(Icons.lock_open, 'Not end-to-end encrypted. Set it up once while you\'re at your Mac.',
-            action: 'Secure', onTap: s.startSecureSetup);
-      case Secure.required:
-        return bar(Icons.lock, 'This laptop only accepts encrypted connections. At your Mac, tap Set up.',
-            action: 'Set up', onTap: s.startSecureSetup, color: scheme.errorContainer);
-      case Secure.denied:
-        return bar(Icons.gpp_bad, 'Your Mac didn\'t approve (${s.setupError ?? 'declined'}).',
-            action: 'Try again', onTap: s.startSecureSetup, color: scheme.errorContainer);
-      case Secure.settingUp:
-        final code = s.setupCode;
-        return Material(
-          color: scheme.primaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-            child: Row(children: [
-              Expanded(
-                child: code == null
-                    ? const Row(children: [
-                        SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                        SizedBox(width: 10),
-                        Text('Contacting your Mac…'),
-                      ])
-                    : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('On your Mac, click Allow only if it shows:', style: text.bodySmall),
-                        const SizedBox(height: 4),
-                        Text('${code.substring(0, 3)} ${code.substring(3)}',
-                            style: text.headlineMedium?.copyWith(fontWeight: FontWeight.bold, letterSpacing: 4)),
-                        Text('If the numbers differ, click Deny.', style: text.bodySmall),
-                      ]),
-              ),
-              TextButton(onPressed: s.cancelSecureSetup, child: const Text('Cancel')),
-            ]),
-          ),
-        );
-    }
+        ]),
+      ),
+    );
   }
 }

@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <!-- WebRTC's audio stack is initialised even though we only receive video -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <!-- Scanning the laptop's pairing QR code (asked for only when you scan) -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <!-- Voice input (asked for only when you tap the mic) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <application

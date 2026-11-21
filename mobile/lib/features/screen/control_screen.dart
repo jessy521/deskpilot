@@ -19,8 +19,7 @@ class ControlScreen extends StatefulWidget {
   final bool autoControl; // switch control on as soon as the stream is live (agent hand-over)
   final VoidCallback? onWake;
   final ValueListenable<bool>? wakeNeeded; // show Wake only while the Mac is locked or its display is off
-  const ControlScreen(
-      {super.key, required this.controller, this.autoControl = false, this.onWake, this.wakeNeeded});
+  const ControlScreen({super.key, required this.controller, this.autoControl = false, this.onWake, this.wakeNeeded});
 
   @override
   State<ControlScreen> createState() => _ControlScreenState();
