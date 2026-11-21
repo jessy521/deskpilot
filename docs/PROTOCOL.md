@@ -28,14 +28,15 @@ JSON Schemas live in `protocol/schemas/`. Bump `v` on breaking changes.
 | `ping` / `pong` | both | `{}` |
 | `error` | any | `{code, message}` |
 
-| `e2ee.hello` | phone → desktop | `{pub, hid}` start key setup (X25519 public key) |
-| `e2ee.offer` | desktop → phone | `{pub, hid}` Mac's key; both now show the same 6-digit code |
-| `e2ee.key` / `e2ee.denied` | desktop → phone | `{box, hid}` device key sealed for this phone / `{reason, hid}` |
-| `e2ee.msg` | both | `{c}` = base64(nonce ‖ AES-GCM(`{type, payload, session_id, _id, _ts}`)) — any message above, encrypted |
+| `e2ee.msg` | phone → desktop | `{from: phone_id, c}`; `c` = base64(nonce ‖ AES-GCM(`{type, payload, session_id, _id, _ts}`)) |
+| `e2ee.msg` | desktop → phone | `{to: phone_id, c}`, one copy sealed per paired phone |
+| `e2ee.reject` | desktop → phone | `{to, reason}`: the laptop doesn't know this phone's key (no content) |
+| `stream.key` | desktop → phone (inside `e2ee.msg`) | `{key}` video key for this streaming session |
 
 Rules:
-- Once encryption is on, everything except `device.status`, `ping`/`pong` and the `e2ee.*` setup messages
-  travels inside `e2ee.msg`, and take-over input on LiveKit is sealed the same way (see docs/SECURITY.md).
+- Every message type above travels **inside** `e2ee.msg`; the backend accepts nothing else from either side
+  except `ping`/`pong`, and only generates `device.status` itself. Take-over input on LiveKit is
+  `{f: phone_id, c}` / replies `{to, c}`, sealed with the phone's input keys. Pairing: see docs/SECURITY.md.
 - The backend routes on `type` only. It may drop unknown types from untrusted sides.
 - When several phones are connected to one device, every phone receives desktop → phone messages.
 - An `approval.request` with no response within 120 s counts as **denied**.
