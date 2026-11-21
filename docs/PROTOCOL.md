@@ -23,6 +23,8 @@ JSON Schemas live in `protocol/schemas/`. Bump `v` on breaking changes.
 | `stream.start` / `stream.stop` | phone → desktop | `{}` (start/stop publishing the screen) |
 | `system.lock` / `system.wake` / `system.status` | phone → desktop | `{}` lock the Mac / turn its display on / ask (no AI involved) |
 | `system.status` | desktop → phone | `{action, locked}` result of the above |
+| `voice.transcribe` | phone → desktop | `{id, audio, mime}` base64 voice clip (≤ 1 min AAC) to turn into text |
+| `voice.text` | desktop → phone | `{id, text, engine}` or `{id, error}` — goes into the message box, not sent |
 | `ping` / `pong` | both | `{}` |
 | `error` | any | `{code, message}` |
 

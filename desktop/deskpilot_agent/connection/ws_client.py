@@ -45,7 +45,7 @@ class ControlChannel:
                     additional_headers={"Authorization": f"Bearer {self.token}"},
                     ping_interval=20,
                     ping_timeout=20,
-                    max_size=1 << 20,
+                    max_size=4 << 20,  # voice clips
                 ) as ws:
                     self._ws = ws
                     backoff = 1.0

@@ -64,6 +64,8 @@ class Runtime:
                 self.screen.start()
             case "stream.stop":
                 self.screen.stop()
+            case "voice.transcribe":
+                self._bg_task(self._transcribe(p, sid))  # can take a few seconds; keep handling messages
             case "system.lock" | "system.wake" | "system.status":
                 await self._system(t.split(".")[1], sid)
             case "ping":
@@ -87,6 +89,26 @@ class Runtime:
                 await asyncio.to_thread(system.wake_display)
         except Exception:
             log.exception("auto-wake failed")
+
+    async def _transcribe(self, p: dict, sid: str | None) -> None:
+        """Voice clip from the phone → text for its message box (the user reviews it before sending)."""
+        import base64
+        import binascii
+
+        from .voice import VoiceError, transcribe
+
+        vid = p.get("id")
+        try:
+            audio = base64.b64decode(str(p.get("audio", "")), validate=True)
+            text, engine = await transcribe(self.settings, audio, str(p.get("mime") or "audio/mp4"),
+                                            str(p.get("context") or ""))
+            log.info("voice: %d bytes transcribed by %s", len(audio), engine)
+            await self.link.send("voice.text", {"id": vid, "text": text, "engine": engine}, sid)
+        except (VoiceError, binascii.Error) as e:
+            await self.link.send("voice.text", {"id": vid, "error": str(e)}, sid)
+        except Exception as e:
+            log.exception("voice: transcription failed")
+            await self.link.send("voice.text", {"id": vid, "error": f"transcription failed ({type(e).__name__})"}, sid)
 
     async def _system(self, action: str, sid: str | None) -> None:
         """Lock/wake buttons on the phone: run directly (the phone already asked the user to confirm)."""

@@ -218,7 +218,6 @@ func (api *API) deviceWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.CloseNow()
-	ws.SetReadLimit(1 << 20)
 	api.store.TouchDevice(r.Context(), dev.ID)
 	api.hub.Serve(r.Context(), ws, dev.ID, hub.Desktop)
 }

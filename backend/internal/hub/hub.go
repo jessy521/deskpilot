@@ -28,13 +28,14 @@ var phoneAllowed = map[string]bool{
 	"stream.start": true, "stream.stop": true, "ping": true,
 	"e2ee.hello": true, "e2ee.msg": true,
 	"system.lock": true, "system.wake": true, "system.status": true,
+	"voice.transcribe": true,
 }
 var desktopAllowed = map[string]bool{
 	"chat.agent.delta": true, "chat.agent.done": true, "agent.status": true,
 	"tool.call": true, "tool.result": true, "approval.request": true,
 	"pong": true, "error": true, "ping": true,
 	"e2ee.offer": true, "e2ee.key": true, "e2ee.denied": true, "e2ee.msg": true,
-	"system.status": true,
+	"system.status": true, "voice.text": true,
 }
 
 type Role int
@@ -74,7 +75,13 @@ func (h *Hub) Online(deviceID string) bool {
 }
 
 // Serve runs a connection until it closes. Blocks.
+// MaxMessageBytes caps one incoming message. Voice clips (about 32 KB per second of audio, sent
+// inside encrypted envelopes) are by far the largest; the library default (32 KB) silently closed
+// phone connections on anything longer than a second.
+const MaxMessageBytes = 4 << 20
+
 func (h *Hub) Serve(ctx context.Context, ws *websocket.Conn, deviceID string, role Role) {
+	ws.SetReadLimit(MaxMessageBytes) // both phones and desktops
 	c := &Conn{ws: ws, deviceID: deviceID, role: role, send: make(chan []byte, 64)}
 	h.register(c)
 	defer h.unregister(c)

@@ -1,7 +1,13 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:math';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:provider/provider.dart';
+import 'package:record/record.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -28,6 +34,32 @@ class _ChatViewState extends State<ChatView> {
   String _before = ''; // text already in the box when dictation started
   int _dictation = 0; // bumped on send: results from an older dictation are ignored
 
+  // AI voice (default, tap): the mic streams audio; at each pause the phrase is sent to the laptop,
+  // whose AI (Groq Whisper / Gemini) transcribes it, so words appear phrase by phrase while you talk.
+  // On-device dictation (long-press) stays available as a private/offline fallback.
+  final _recorder = AudioRecorder();
+  bool _recording = false;
+  bool _transcribing = false; // phrases still on their way back
+  int _secs = 0;
+  Timer? _tick;
+  StreamSubscription<Uint8List>? _pcmSub;
+  final _seg = BytesBuilder(copy: false); // current phrase, 16 kHz mono 16-bit PCM
+  bool _segHasSpeech = false;
+  int _segLoudMs = 0; // how much of the current sentence was actually loud (a tap or click is ~100 ms)
+  bool _heardAny = false;
+  DateTime _lastLoud = DateTime(0);
+  final List<String?> _parts = []; // finished sentences in order (null = final text on its way)
+  int _pending = 0;
+  final Map<int, String> _previews = {}; // live text per sentence until its final text arrives
+  bool _previewInFlight = false;
+  DateTime _lastPreview = DateTime(0);
+  static const _maxSecs = 60;
+  static const _bytesPerSec = 32000; // 16000 samples × 2 bytes
+
+  /// iPhone's built-in recogniser is good, private and word-by-word: use it on tap there, with AI on
+  /// long-press as the fallback. Android's is weak, so AI is the tap action and on-device the fallback.
+  static final bool _aiFirst = !Platform.isIOS;
+
   void _send(SessionController s) {
     // The recognizer delivers its final result a moment after it stops; without this, that late result
     // would refill the box after we clear it.
@@ -36,6 +68,7 @@ class _ChatViewState extends State<ChatView> {
       _speech.cancel();
       setState(() => _listening = false);
     }
+    if (_recording) _discardRecording();
     s.sendText(_input.text);
     _input.clear();
   }
@@ -43,6 +76,8 @@ class _ChatViewState extends State<ChatView> {
   @override
   void dispose() {
     _speech.cancel();
+    _discardRecording();
+    _recorder.dispose();
     super.dispose();
   }
 
@@ -50,7 +85,187 @@ class _ChatViewState extends State<ChatView> {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
 
+  // ---- AI voice, streamed phrase by phrase ----
+  Future<void> _tapMic(SessionController s) async {
+    if (_recording) return _stopRecording(s);
+    if (_listening) return _speech.stop();
+    if (_transcribing) return;
+    if (!s.connected || !s.deviceOnline) {
+      _toast('Your laptop isn\'t connected right now.');
+      return;
+    }
+    if (!await _recorder.hasPermission()) {
+      _toast('Voice input needs microphone access: allow it for DeskPilot in Settings.');
+      return;
+    }
+    final stream = await _recorder.startStream(
+      const RecordConfig(encoder: AudioEncoder.pcm16bits, sampleRate: 16000, numChannels: 1),
+    );
+    HapticFeedback.mediumImpact();
+    final id = ++_dictation;
+    _before = _input.text.trim().isEmpty ? '' : '${_input.text.trim()} ';
+    _parts.clear();
+    _pending = 0;
+    _previews.clear();
+    _previewInFlight = false;
+    _seg.clear();
+    _segHasSpeech = false;
+    _segLoudMs = 0;
+    _heardAny = false;
+    _secs = 0;
+    setState(() => _recording = true);
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      setState(() => _secs++);
+      if (_secs >= _maxSecs || (!_heardAny && _secs >= 8)) _stopRecording(s); // nothing said in 8 s: give up
+    });
+    _pcmSub = stream.listen((chunk) => _onPcm(chunk, s, id));
+  }
+
+  /// Simple voice-activity detection on the raw audio. While you talk, the sentence so far is re-sent
+  /// every ~1.5 s for a live preview (Whisper hears whole words, so nothing gets chopped). A sentence
+  /// ends at a real pause and gets one final transcription; recording ends after ~2.5 s of quiet.
+  void _onPcm(Uint8List chunk, SessionController s, int id) {
+    if (id != _dictation) return;
+    _seg.add(chunk);
+    final now = DateTime.now();
+    // ByteData handles chunks that don't start on a 2-byte boundary
+    final data = ByteData.sublistView(chunk);
+    final n = chunk.lengthInBytes ~/ 2;
+    var sum = 0.0;
+    for (var i = 0; i < n; i++) {
+      final v = data.getInt16(i * 2, Endian.little);
+      sum += v * v;
+    }
+    final rms = n == 0 ? 0.0 : sqrt(sum / n);
+    final db = 20 * log(max(rms, 1) / 32768) / ln10;
+    if (db > -42) {
+      _segLoudMs += chunk.lengthInBytes * 1000 ~/ _bytesPerSec;
+      if (_segLoudMs >= 500) {
+        // at least half a second of sound: real speech, not a tap or a cough
+        _heardAny = true;
+        _segHasSpeech = true;
+      }
+      _lastLoud = now;
+    }
+    final segSecs = _seg.length / _bytesPerSec;
+    final quietMs = now.difference(_lastLoud).inMilliseconds;
+    if ((_segHasSpeech && quietMs > 450 && segSecs > 1.0) || segSecs >= 12.0) {
+      _sendPhrase(s, id);
+    } else if (_segHasSpeech &&
+        segSecs >= 2.0 && // Whisper guesses wildly on very short audio
+        !_previewInFlight &&
+        now.difference(_lastPreview).inMilliseconds >= 1500) {
+      _sendPreview(s, id);
+    }
+    if (_heardAny && quietMs > 2500) _stopRecording(s);
+  }
+
+  /// Live preview of the sentence in progress: replaces itself each time, dropped once the sentence ends.
+  void _sendPreview(SessionController s, int id) {
+    final sentence = _parts.length; // which sentence this preview belongs to
+    _previewInFlight = true;
+    _lastPreview = DateTime.now();
+    final context = _parts.whereType<String>().join(' ');
+    s.transcribeVoice(_wav(_seg.toBytes()), mime: 'audio/wav', context: context).then((text) {
+      if (id != _dictation || !mounted || (sentence < _parts.length && _parts[sentence] != null)) return;
+      _previews[sentence] = text.trim();
+      _render();
+    }).catchError((_) {/* the final transcription will cover it */}).whenComplete(() => _previewInFlight = false);
+  }
+
+  void _sendPhrase(SessionController s, int id) {
+    final pcm = _seg.takeBytes();
+    final hadSpeech = _segHasSpeech;
+    _segHasSpeech = false;
+    _segLoudMs = 0;
+    _lastPreview = DateTime.now();
+    if (!hadSpeech || pcm.length < _bytesPerSec ~/ 4) return; // only silence, or too short to matter
+    final idx = _parts.length;
+    _parts.add(null); // the preview now belongs to this finished sentence until its final text arrives
+    _pending++;
+    final context = _parts.whereType<String>().join(' ');
+    s.transcribeVoice(_wav(pcm), mime: 'audio/wav', context: context).then((text) {
+      if (id != _dictation) return;
+      _parts[idx] = text.trim();
+      _previews.remove(idx);
+    }).catchError((Object e) {
+      if (id != _dictation) return;
+      _parts[idx] = _previews.remove(idx) ?? ''; // keep the live text if the final pass failed
+      if (mounted) _toast('Voice failed: ${e.toString().replaceFirst('Exception: ', '')}');
+    }).whenComplete(() {
+      if (id != _dictation || !mounted) return;
+      _pending--;
+      _render();
+      if (!_recording && _pending == 0) setState(() => _transcribing = false);
+    });
+  }
+
+  /// Box text = what was there before + finished sentences + the live preview of the current one.
+  void _render() {
+    final said = [
+      for (var i = 0; i <= _parts.length; i++) (i < _parts.length ? _parts[i] : null) ?? _previews[i] ?? '',
+    ].where((t) => t.isNotEmpty).join(' ');
+    final t = _before + said;
+    _input.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+  }
+
+  Future<void> _stopRecording(SessionController s) async {
+    if (!_recording) return;
+    final id = _dictation;
+    _tick?.cancel();
+    _tick = null;
+    await _recorder.stop();
+    await _pcmSub?.cancel();
+    _pcmSub = null;
+    _sendPhrase(s, id); // the last phrase
+    if (!mounted) return;
+    setState(() {
+      _recording = false;
+      _transcribing = _pending > 0;
+    });
+    if (!_heardAny) {
+      _toast('Didn\'t hear anything. Tap the mic and speak, or long-press for on-device dictation.');
+    }
+  }
+
+  Future<void> _discardRecording() async {
+    _tick?.cancel();
+    _tick = null;
+    _recording = false;
+    _transcribing = false;
+    await _pcmSub?.cancel();
+    _pcmSub = null;
+    try {
+      await _recorder.stop();
+    } catch (_) {}
+  }
+
+  /// 16-bit mono PCM → WAV file bytes (44-byte header), the simplest format Whisper/Gemini accept.
+  static Uint8List _wav(Uint8List pcm, {int rate = 16000}) {
+    final h = ByteData(44);
+    void str(int o, String v) => [for (var i = 0; i < 4; i++) h.setUint8(o + i, v.codeUnitAt(i))];
+    str(0, 'RIFF');
+    h.setUint32(4, 36 + pcm.length, Endian.little);
+    str(8, 'WAVE');
+    str(12, 'fmt ');
+    h.setUint32(16, 16, Endian.little);
+    h.setUint16(20, 1, Endian.little); // PCM
+    h.setUint16(22, 1, Endian.little); // mono
+    h.setUint32(24, rate, Endian.little);
+    h.setUint32(28, rate * 2, Endian.little);
+    h.setUint16(32, 2, Endian.little);
+    h.setUint16(34, 16, Endian.little);
+    str(36, 'data');
+    h.setUint32(40, pcm.length, Endian.little);
+    return (BytesBuilder()
+          ..add(h.buffer.asUint8List())
+          ..add(pcm))
+        .takeBytes();
+  }
+
+  // ---- on-device dictation (long-press) ----
   Future<void> _toggleMic() async {
+    if (_recording || _transcribing) return;
     if (_listening) {
       await _speech.stop();
       return;
@@ -158,15 +373,41 @@ class _ChatViewState extends State<ChatView> {
                 textInputAction: TextInputAction.send,
                 onSubmitted: (_) => _send(s),
                 decoration: InputDecoration(
-                  hintText: _listening ? 'Listening… tap the mic to stop' : 'Ask your laptop to do something…',
+                  hintText: _recording
+                      ? 'Listening… 0:${_secs.toString().padLeft(2, '0')} · tap ■ when done'
+                      : _transcribing
+                          ? 'Transcribing…'
+                          : _listening
+                              ? 'Listening on-device… tap the mic to stop'
+                              : 'Ask your laptop to do something…',
                   border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  suffixIcon: IconButton(
-                    tooltip: _listening ? 'Stop listening' : 'Speak',
-                    icon: Icon(_listening ? Icons.mic : Icons.mic_none,
-                        color: _listening ? Theme.of(context).colorScheme.error : null),
-                    onPressed: s.connected && s.deviceOnline ? _toggleMic : null,
-                  ),
+                  suffixIcon: _transcribing
+                      ? const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                        )
+                      : GestureDetector(
+                          onLongPress:
+                              s.connected && s.deviceOnline ? (_aiFirst ? _toggleMic : () => _tapMic(s)) : null,
+                          child: IconButton(
+                            tooltip: _recording
+                                ? 'Finish'
+                                : _aiFirst
+                                    ? 'Tap to speak · hold for on-device'
+                                    : 'Tap to speak · hold for AI transcription',
+                            icon: Icon(
+                                _recording
+                                    ? Icons.stop_circle
+                                    : _listening
+                                        ? Icons.mic
+                                        : Icons.mic_none,
+                                color: _recording || _listening ? Theme.of(context).colorScheme.error : null),
+                            onPressed: s.connected && s.deviceOnline
+                                ? (_recording || _aiFirst ? () => _tapMic(s) : _toggleMic)
+                                : null,
+                          ),
+                        ),
                 ),
               ),
             ),

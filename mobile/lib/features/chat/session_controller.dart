@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -72,6 +73,22 @@ class SessionController extends ChangeNotifier {
   void cancel() => _send('agent.cancel', {});
 
   /// Direct laptop commands (no AI round trip). The laptop replies with `system.status`.
+  // ---- voice: the laptop turns a recorded clip into text with its AI providers ----
+  final Map<String, Completer<String>> _voice = {};
+
+  /// Sends a recorded clip (encrypted like everything else) and returns the transcript.
+  Future<String> transcribeVoice(List<int> audio, {String mime = 'audio/mp4', String context = ''}) {
+    if (!connected || !deviceOnline) return Future.error(Exception('your laptop isn\'t connected'));
+    final id = const Uuid().v4();
+    final c = Completer<String>();
+    _voice[id] = c;
+    _send('voice.transcribe', {'id': id, 'audio': base64.encode(audio), 'mime': mime, 'context': context});
+    return c.future.timeout(const Duration(seconds: 60), onTimeout: () {
+      _voice.remove(id);
+      throw TimeoutException('the laptop didn\'t answer');
+    });
+  }
+
   void lockLaptop() => _send('system.lock', {});
   void wakeLaptop() => _send('system.wake', {});
   void refreshLaptopState() => _send('system.status', {});
@@ -254,6 +271,13 @@ class SessionController extends ChangeNotifier {
         }
       case 'approval.request':
         pendingApproval = ApprovalRequest.fromPayload(p);
+      case 'voice.text':
+        final c = _voice.remove(p['id']);
+        if (c != null) {
+          final err = p['error'] as String?;
+          err != null ? c.completeError(Exception(err)) : c.complete(p['text'] as String? ?? '');
+        }
+        return; // nothing to redraw
       case 'system.status':
         laptopLocked = p['locked'] as bool?;
         displayAsleep = p['display_asleep'] as bool?;
