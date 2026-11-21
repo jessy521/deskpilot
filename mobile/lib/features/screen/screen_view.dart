@@ -43,6 +43,16 @@ class ScreenViewState extends State<ScreenView> {
     _onKey();
   }
 
+  @override
+  void didUpdateWidget(ScreenView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // the pair key loads from secure storage a moment after this view appears: ask for the stream then
+    if (oldWidget.keys == null && widget.keys != null) {
+      widget.onStart();
+      _onKey();
+    }
+  }
+
   /// Connect once the laptop has sent this session's video key; reconnect if a new session starts.
   void _onKey() {
     final key = widget.mediaKey.value;
