@@ -51,3 +51,47 @@ func TestPhoneCanSendLargeMessages(t *testing.T) {
 	}
 	t.Fatal("no pong after a large message")
 }
+
+// The laptop learns when a phone app connects and disconnects (a count only, never content).
+func TestLaptopSeesPhonePresence(t *testing.T) {
+	h := New(nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		role := Phone
+		if r.URL.Path == "/desktop" {
+			role = Desktop
+		}
+		h.Serve(r.Context(), ws, "dev-1", role)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	base := "ws" + strings.TrimPrefix(srv.URL, "http")
+	laptop, _, err := websocket.Dial(ctx, base+"/desktop", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer laptop.CloseNow()
+	next := func(want string) {
+		for {
+			_, data, err := laptop.Read(ctx)
+			if err != nil {
+				t.Fatalf("waiting for %s: %v", want, err)
+			}
+			if strings.Contains(string(data), want) {
+				return
+			}
+		}
+	}
+	next(`"count":0`)
+	phone, _, err := websocket.Dial(ctx, base+"/phone", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next(`"count":1`)
+	phone.Close(websocket.StatusNormalClosure, "")
+	next(`"count":0`)
+}

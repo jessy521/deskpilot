@@ -73,8 +73,10 @@ async def test_qr_pairing_end_to_end_with_a_simulated_backend_and_phone(monkeypa
     stored = {}
     laptop_priv = X25519PrivateKey.generate()
     monkeypatch.setattr(e2ee, "load_identity", lambda create=True: laptop_priv)
-    monkeypatch.setattr(e2ee, "load_phones", lambda: dict(stored))
-    monkeypatch.setattr(e2ee, "save_phones", lambda p: stored.update(p))
+    # a phone paired earlier: one laptop has one phone, so this pairing replaces it
+    phones = {"old": e2ee.Phone(id="old", name="Old phone", pub="", key=e2ee.b64e(bytes(32)), added=0)}
+    monkeypatch.setattr(e2ee, "load_phones", lambda: dict(phones))
+    monkeypatch.setattr(e2ee, "save_phones", lambda p: (phones.clear(), phones.update(p)))
     monkeypatch.setattr(pair, "set_secret", lambda k, v: stored.__setitem__("secret:" + k, v))
     monkeypatch.setattr(pair, "device_token", lambda: None)
 
@@ -112,7 +114,8 @@ async def test_qr_pairing_end_to_end_with_a_simulated_backend_and_phone(monkeypa
     q = qr["params"]
     phone_side_key = e2ee.pair_key(e2ee.x25519_shared(phone_priv, e2ee.b64ud(q["k"])), e2ee.b64ud(q["x"]),
                                    "off-1", e2ee.b64ud(q["k"]), phone_pub)
-    assert e2ee.b64d(stored[phone.id].key) == phone_side_key
+    assert e2ee.b64d(phones[phone.id].key) == phone_side_key
+    assert list(phones) == [phone.id]  # the old phone's key is gone
 
 
 async def test_pairing_refuses_a_swapped_phone_key(monkeypatch):

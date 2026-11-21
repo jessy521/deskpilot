@@ -140,6 +140,7 @@ func (h *Hub) register(c *Conn) {
 	online := h.desktops[c.deviceID] != nil
 	h.mu.Unlock()
 	h.broadcastStatus(c.deviceID, online)
+	h.phonePresence(c.deviceID)
 }
 
 func (h *Hub) unregister(c *Conn) {
@@ -155,7 +156,22 @@ func (h *Hub) unregister(c *Conn) {
 	h.mu.Unlock()
 	if c.role == Desktop {
 		h.broadcastStatus(c.deviceID, online)
+	} else {
+		h.phonePresence(c.deviceID)
 	}
+}
+
+// phonePresence tells the laptop how many phone apps are connected to it right now (no content, just a
+// count) so it can show "iPhone connected" in its menu bar.
+func (h *Hub) phonePresence(deviceID string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	d := h.desktops[deviceID]
+	if d == nil {
+		return
+	}
+	p, _ := json.Marshal(map[string]any{"count": len(h.phones[deviceID])})
+	d.enqueue(mustJSON(Envelope{V: 1, Type: "phones.online", ID: deviceID, TS: now(), Payload: p}))
 }
 
 func (h *Hub) broadcastStatus(deviceID string, online bool) {

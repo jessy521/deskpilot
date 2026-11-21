@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import os
 import platform
 import socket
@@ -21,6 +22,8 @@ import httpx
 
 from . import e2ee
 from .config import Settings, device_token, set_secret
+
+log = logging.getLogger(__name__)
 
 
 class PairingError(Exception):
@@ -103,9 +106,13 @@ def _finish(settings: Settings, identity, laptop_pub: bytes, secret: bytes, offe
         raise PairingError("the phone's proof didn't match — pairing refused (the code may have been tampered with)")
     key = e2ee.pair_key(e2ee.x25519_shared(identity, phone_pub), secret, offer_id, laptop_pub, phone_pub)
     pid = e2ee.phone_id(phone_pub)
-    phones = e2ee.load_phones()
-    phones[pid] = e2ee.Phone(id=pid, name=(p.get("name") or "Phone")[:60], pub=p["pub"], key=e2ee.b64e(key),
-                             added=int(time.time()))
+    # One phone per laptop: pairing a new one replaces the old, whose key is forgotten here, so it can't
+    # connect any more (it's told "not paired"). A phone can still pair with as many laptops as it likes.
+    old = [ph.name for k, ph in e2ee.load_phones().items() if k != pid]
+    if old:
+        log.info("pairing replaced %s", ", ".join(old))
+    phones = {pid: e2ee.Phone(id=pid, name=(p.get("name") or "Phone")[:60], pub=p["pub"], key=e2ee.b64e(key),
+                              added=int(time.time()))}
     e2ee.save_phones(phones)
     if new_token:  # first phone: this laptop is now on that phone's account
         set_secret("device_token", new_token)

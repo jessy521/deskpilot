@@ -35,6 +35,7 @@ class Runtime:
         self.link = SecureLink(settings, self.channel.send)
         send = self.link.send
         self._bg: set[asyncio.Task] = set()
+        self._phones_online = -1
         self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
         self.agent = Agent(settings, build_router(settings), default_registry(settings), send, self.approvals)
         self.screen = ScreenPublisher(
@@ -45,6 +46,9 @@ class Runtime:
         log.info("paired phones: %s", ", ".join(p.name for p in self.link.phones.values()) or "none yet")
 
     async def on_message(self, env: dict) -> None:
+        if env.get("type") == "phones.online":  # from the backend: how many phone apps are open (no content)
+            self._presence(int((env.get("payload") or {}).get("count", 0)))
+            return
         env = await self.link.receive(env)  # decrypts; drops anything not from a paired phone
         if env is None:
             return
@@ -76,6 +80,14 @@ class Runtime:
                 await send("pong", {}, sid)
             case _:
                 log.debug("ignored %s", t)
+
+    def _presence(self, count: int) -> None:
+        """Logs which phone has the app open; the menu bar shows it (see macos/main.swift)."""
+        self.link.reload()  # pairing may have replaced the phone since startup
+        name = next(iter(self.link.phones.values())).name if self.link.phones else "a phone"
+        if count != self._phones_online:
+            self._phones_online = count
+            log.info("phone connected: %s" if count else "phone disconnected: %s", name)
 
     def _bg_task(self, coro) -> None:
         t = asyncio.create_task(coro)
