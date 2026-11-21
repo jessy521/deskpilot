@@ -22,21 +22,11 @@ type Envelope struct {
 }
 
 // Which message types each side may send.
-// e2ee.* carry end-to-end encrypted traffic and key setup; the backend relays them without keys.
-var phoneAllowed = map[string]bool{
-	"chat.user": true, "agent.cancel": true, "approval.response": true,
-	"stream.start": true, "stream.stop": true, "ping": true,
-	"e2ee.hello": true, "e2ee.msg": true,
-	"system.lock": true, "system.wake": true, "system.status": true,
-	"voice.transcribe": true,
-}
-var desktopAllowed = map[string]bool{
-	"chat.agent.delta": true, "chat.agent.done": true, "agent.status": true,
-	"tool.call": true, "tool.result": true, "approval.request": true,
-	"pong": true, "error": true, "ping": true,
-	"e2ee.offer": true, "e2ee.key": true, "e2ee.denied": true, "e2ee.msg": true,
-	"system.status": true, "voice.text": true,
-}
+// Everything between a phone and its laptop is end-to-end encrypted (`e2ee.msg`); the backend relays
+// ciphertext and never sees what's inside. Nothing else is accepted, so there is no unencrypted path.
+// `e2ee.reject` tells a phone its key isn't known to the laptop (e.g. it was removed): no content.
+var phoneAllowed = map[string]bool{"e2ee.msg": true, "ping": true}
+var desktopAllowed = map[string]bool{"e2ee.msg": true, "e2ee.reject": true, "ping": true, "pong": true}
 
 type Role int
 

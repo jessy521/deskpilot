@@ -29,7 +29,8 @@ func main() {
 	}
 
 	h := hub.New(func(id string) { st.TouchDevice(context.Background(), id) })
-	a := auth.New(cfg.JWTSecret, cfg.AdminPassword, cfg.UserTokenTTL)
+	a := auth.New(cfg.JWTSecret, cfg.UserTokenTTL)
+	a.UserExists = func(ctx context.Context, id string) bool { _, err := st.UserByID(ctx, id); return err == nil }
 	api := httpapi.New(cfg, a, st, h, pairing.New(st, cfg.PairCodeTTL))
 
 	srv := &http.Server{Addr: cfg.Addr, Handler: api.Routes(), ReadHeaderTimeout: 10 * time.Second}

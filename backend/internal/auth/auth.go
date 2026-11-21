@@ -1,10 +1,9 @@
-// Package auth issues and verifies user JWTs and generates random secrets.
+// Package auth hashes passwords, issues and verifies user JWTs, and generates random secrets.
 package auth
 
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -14,25 +13,43 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
 )
-
-// AdminUserID is the single user in "personal tool" mode.
-const AdminUserID = "admin"
 
 type ctxKey struct{}
 
 type Auth struct {
-	secret   []byte
-	password string
-	ttl      time.Duration
+	secret []byte
+	ttl    time.Duration
+	// UserExists lets the middleware reject tokens of deleted accounts. Nil = trust the signature.
+	UserExists func(ctx context.Context, id string) bool
 }
 
-func New(secret []byte, password string, ttl time.Duration) *Auth {
-	return &Auth{secret: secret, password: password, ttl: ttl}
+func New(secret []byte, ttl time.Duration) *Auth {
+	return &Auth{secret: secret, ttl: ttl}
 }
 
-func (a *Auth) CheckPassword(p string) bool {
-	return subtle.ConstantTimeCompare([]byte(p), []byte(a.password)) == 1
+const MinPasswordLen = 8
+
+// HashPassword uses bcrypt (salted, slow on purpose).
+func HashPassword(p string) (string, error) {
+	h, err := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
+	return string(h), err
+}
+
+func CheckPassword(hash, p string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(p)) == nil
+}
+
+// dummyHash makes "no such email" take as long as "wrong password" (no account enumeration by timing).
+var dummyHash, _ = HashPassword("not-a-real-password")
+
+func CheckPasswordOrDummy(hash, p string) bool {
+	if hash == "" {
+		_ = CheckPassword(dummyHash, p)
+		return false
+	}
+	return CheckPassword(hash, p)
 }
 
 func (a *Auth) IssueUserToken(userID string) (string, time.Time, error) {
@@ -67,7 +84,7 @@ func (a *Auth) RequireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok := BearerToken(r)
 		uid, err := a.VerifyUserToken(tok)
-		if err != nil {
+		if err != nil || (a.UserExists != nil && !a.UserExists(r.Context(), uid)) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

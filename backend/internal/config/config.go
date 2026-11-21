@@ -9,7 +9,7 @@ import (
 type Config struct {
 	Addr           string
 	DBPath         string
-	AdminPassword  string
+	AllowSignup    bool
 	JWTSecret      []byte
 	UserTokenTTL   time.Duration
 	PairCodeTTL    time.Duration
@@ -23,17 +23,17 @@ func Load() Config {
 	c := Config{
 		Addr:           env("DP_ADDR", ":8080"),
 		DBPath:         env("DP_DB_PATH", "deskpilot.db"),
-		AdminPassword:  os.Getenv("DP_ADMIN_PASSWORD"),
+		AllowSignup:    env("DP_ALLOW_SIGNUP", "true") == "true",
 		JWTSecret:      []byte(os.Getenv("DP_JWT_SECRET")),
-		UserTokenTTL:   12 * time.Hour,
-		PairCodeTTL:    5 * time.Minute,
+		UserTokenTTL:   30 * 24 * time.Hour, // phones stay signed in; deleting the account invalidates it
+		PairCodeTTL:    10 * time.Minute,
 		LiveKitURL:     os.Getenv("LIVEKIT_URL"),
 		LiveKitAPIKey:  os.Getenv("LIVEKIT_API_KEY"),
 		LiveKitSecret:  os.Getenv("LIVEKIT_API_SECRET"),
 		AllowedOrigins: env("DP_ALLOWED_ORIGINS", "*"),
 	}
-	if c.AdminPassword == "" || len(c.JWTSecret) < 32 {
-		log.Fatal("DP_ADMIN_PASSWORD must be set and DP_JWT_SECRET must be >= 32 chars")
+	if len(c.JWTSecret) < 32 {
+		log.Fatal("DP_JWT_SECRET must be >= 32 chars")
 	}
 	return c
 }
