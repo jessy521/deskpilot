@@ -4,6 +4,7 @@
 // "responsible process", macOS permission prompts (Screen Recording, Automation, files) name
 // DeskPilot, and grants belong to DeskPilot rather than to Terminal or whichever app launched it.
 import AppKit
+import CoreImage
 import ServiceManagement
 
 let deskpilotDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".deskpilot")
@@ -22,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var state = "Starting…" { didSet { refresh() } }
     private var streaming = false { didSet { refresh() } }
     private var controlled = false { didSet { refresh() } }
+    private var shownPairingOnce = false
+    private var pairing: PairWindow?
 
     private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let streamItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -40,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         streamItem.isEnabled = false
         menu.addItem(stateItem)
         menu.addItem(streamItem)
+        menu.addItem(.separator())
+        let pairItem = item("Pair a phone…", #selector(showPairing))
+        menu.addItem(pairItem)
         menu.addItem(.separator())
         for item in [pauseItem, item("Open log", #selector(openLog)), item("Open settings folder", #selector(openFolder))] {
             item.target = self
@@ -194,7 +200,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             streaming = false
             state = "Reconnecting…"
         } else if line.contains("Not paired") {
-            state = "Not paired — run `deskpilot pair`"
+            state = "Not paired — choose Pair a phone"
+            if !shownPairingOnce {  // first run: walk the user straight into pairing
+                shownPairingOnce = true
+                showPairing()
+            }
         }
     }
 
@@ -248,6 +258,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
     }
 
+    @objc private func showPairing() {
+        guard let path = agentPath() else { return }
+        if pairing == nil {
+            pairing = PairWindow(agentPath: path) { [weak self] in
+                // a newly paired laptop: (re)start the agent so it connects with the new device token
+                guard let self else { return }
+                self.restartDelay = 2
+                if let p = self.process, p.isRunning { p.terminate() } else { self.startAgent() }
+            }
+        }
+        pairing?.show()
+    }
+
     @objc private func openLog() { NSWorkspace.shared.open(logURL) }
 
     @objc private func openFolder() { NSWorkspace.shared.open(deskpilotDir) }
@@ -288,3 +311,131 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)  // menu bar only, no Dock icon
 app.run()
+
+
+/// "Pair a phone" window: runs `deskpilot pair --json`, draws the QR code it returns, and reports success.
+/// The QR carries a one-time secret and this Mac's public key, so the phone that scans it is end-to-end
+/// encrypted with this Mac from its first message.
+final class PairWindow: NSObject, NSWindowDelegate {
+    private let agentPath: String
+    private let onPaired: () -> Void
+    private var window: NSWindow!
+    private let image = NSImageView()
+    private let title = NSTextField(labelWithString: "Pair a phone")
+    private let status = NSTextField(wrappingLabelWithString: "")
+    private let copyButton = NSButton(title: "Copy link", target: nil, action: nil)
+    private var process: Process?
+    private var link = ""
+    private var buffer = ""
+
+    init(agentPath: String, onPaired: @escaping () -> Void) {
+        self.agentPath = agentPath
+        self.onPaired = onPaired
+        super.init()
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 520),
+                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "DeskPilot"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        title.font = .boldSystemFont(ofSize: 18)
+        status.alignment = .center
+        status.preferredMaxLayoutWidth = 320
+        image.imageScaling = .scaleProportionallyUpOrDown
+        copyButton.target = self
+        copyButton.action = #selector(copyLink)
+        copyButton.isHidden = true
+        let stack = NSStackView(views: [title, image, status, copyButton])
+        stack.orientation = .vertical
+        stack.spacing = 14
+        stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
+        image.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        image.heightAnchor.constraint(equalToConstant: 280).isActive = true
+        window.contentView = stack
+    }
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        if process == nil { start() }
+    }
+
+    private func start() {
+        image.image = nil
+        copyButton.isHidden = true
+        status.stringValue = "Preparing a secure pairing code…"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: agentPath)
+        p.arguments = ["pair", "--json"]
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONUNBUFFERED"] = "1"
+        p.environment = env
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            guard !data.isEmpty else { return }
+            DispatchQueue.main.async { self?.consume(data) }
+        }
+        p.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.process = nil } }
+        do {
+            try p.run()
+            process = p
+        } catch {
+            status.stringValue = "Couldn't start pairing: \(error.localizedDescription)"
+        }
+    }
+
+    private func consume(_ data: Data) {
+        buffer += String(decoding: data, as: UTF8.self)
+        while let nl = buffer.firstIndex(of: "\n") {
+            let line = String(buffer[..<nl])
+            buffer.removeSubrange(...nl)
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let event = obj["event"] as? String else { continue }
+            switch event {
+            case "qr":
+                link = obj["url"] as? String ?? ""
+                image.image = qrImage(link)
+                copyButton.isHidden = false
+                status.stringValue = "In the DeskPilot app on your phone, tap Pair laptop and scan this code.\n" +
+                    "It works once and expires in 10 minutes."
+            case "paired":
+                image.image = NSImage(systemSymbolName: "checkmark.seal.fill", accessibilityDescription: "Paired")
+                copyButton.isHidden = true
+                status.stringValue = "Paired with \(obj["phone"] as? String ?? "your phone") 🔒\nEnd-to-end encrypted."
+                onPaired()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.window.close() }
+            case "error":
+                image.image = nil
+                copyButton.isHidden = true
+                status.stringValue = "\(obj["message"] as? String ?? "Pairing failed.")\nClose and choose Pair a phone again."
+            default:
+                break
+            }
+        }
+    }
+
+    private func qrImage(_ text: String) -> NSImage? {
+        guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        f.setValue(Data(text.utf8), forKey: "inputMessage")
+        f.setValue("M", forKey: "inputCorrectionLevel")
+        guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)) else { return nil }
+        let rep = NSCIImageRep(ciImage: out)
+        let img = NSImage(size: rep.size)
+        img.addRepresentation(rep)
+        return img
+    }
+
+    @objc private func copyLink() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(link, forType: .string)
+        status.stringValue = "Link copied. Paste it in the app (Pair laptop → No camera? Paste the link)."
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let p = process, p.isRunning { p.terminate() }  // the offer simply expires unused
+        process = nil
+    }
+}
