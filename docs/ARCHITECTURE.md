@@ -63,7 +63,7 @@ deskpilot_agent/
 
 **Pairing**
 1. Phone calls `POST /pairing/start` and gets code `482913`.
-2. Desktop runs `deskpilot pair --code 482913` → `POST /pairing/complete`, receives a device token, and stores it in the Keychain.
+2. Desktop runs `lapwing pair --code 482913` → `POST /pairing/complete`, receives a device token, and stores it in the Keychain.
 3. The device shows up in the phone's list.
 
 **Task**

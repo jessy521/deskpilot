@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -22,7 +23,7 @@ import mss
 import numpy as np
 from livekit import rtc
 
-from ..e2ee import DeviceKeys
+from ..e2ee import PairKeys
 from .control import Display, RemoteControl
 
 log = logging.getLogger(__name__)
@@ -70,13 +71,19 @@ class _Grabber:
 
 class ScreenPublisher:
     def __init__(self, server_url: str, device_token: str, fps: int = 10, max_width: int = 1920,
-                 remote_control: bool = True, keys: Callable[[], DeviceKeys | None] = lambda: None):
+                 remote_control: bool = True,
+                 phone_keys: Callable[[str], PairKeys | None] = lambda _pid: None,
+                 on_media_key: Callable[[str], None] = lambda _k: None):
         self.server_url = server_url.rstrip("/")
         self.device_token = device_token
         self.fps = fps
         self.max_width = max_width
         self.remote_control = remote_control
-        self.keys = keys  # end-to-end keys, when set up: encrypt the video frames and the input channel
+        # End-to-end encryption: video frames use a fresh random key per streaming session (sent to the
+        # phones over their own encrypted channels by on_media_key); take-over input is sealed per phone.
+        self.phone_keys = phone_keys
+        self.on_media_key = on_media_key
+        self.media_key: str | None = None
         self._task: asyncio.Task | None = None
         self._viewers = 0
         self._last_start = 0.0
@@ -118,12 +125,14 @@ class ScreenPublisher:
 
     async def _run(self) -> None:
         url, token = await self._token()
-        keys = self.keys()
         room = rtc.Room()
-        options = rtc.RoomOptions()
-        if keys:  # LiveKit frame encryption: LiveKit's servers only ever see ciphertext video
-            options = rtc.RoomOptions(encryption=rtc.E2EEOptions(
-                key_provider_options=rtc.KeyProviderOptions(shared_key=keys.media_key.encode())))
+        # New key for every session, so a phone removed since the last one can't watch this one.
+        # LiveKit's servers only ever see ciphertext video. (hex: the Flutter SDK uses the string's bytes)
+        self.media_key = os.urandom(32).hex()
+        self.on_media_key(self.media_key)
+        options = rtc.RoomOptions(encryption=rtc.E2EEOptions(
+            key_provider_options=rtc.KeyProviderOptions(shared_key=self.media_key.encode())))
+        identities: dict[str, str] = {}  # phone id -> its LiveKit identity, learned from its input
         me = asyncio.current_task()
 
         grabber = _Grabber(self.max_width)
@@ -131,14 +140,21 @@ class ScreenPublisher:
             await grabber.open()
         except TimeoutError:
             log.warning("screen stream: screen capture isn't responding — is Screen Recording allowed for "
-                        "DeskPilot (System Settings → Privacy & Security → Screen Recording)?")
+                        "Lapwing (System Settings → Privacy & Security → Screen Recording)?")
             grabber.close()
             return
         mon, w, h = grabber.mon, grabber.w, grabber.h
 
-        def publish_state(state: dict) -> None:
-            data = keys.seal_json(state, "d2p", input_channel=True) if keys else json.dumps(state)
-            self._spawn(room.local_participant.publish_data(data, reliable=True, topic=STATE_TOPIC))
+        def publish_state(state: dict, only: str | None = None) -> None:
+            # one sealed copy per phone; each phone opens only the one addressed to it
+            for pid in ([only] if only else list(identities)):
+                k = self.phone_keys(pid)
+                if k is None:
+                    continue
+                data = json.dumps({"to": pid, "c": k.seal_json(state, "d2p", input_channel=True)})
+                dest = [identities[pid]] if pid in identities else []
+                self._spawn(room.local_participant.publish_data(data, reliable=True, topic=STATE_TOPIC,
+                                                                destination_identities=dest))
 
         control = RemoteControl(Display(mon["left"], mon["top"], mon["width"], mon["height"]),
                                 enabled=self.remote_control, on_state=publish_state)
@@ -149,13 +165,20 @@ class ScreenPublisher:
             who = packet.participant.identity if packet.participant else ""
             if packet.topic != INPUT_TOPIC or not who.startswith("phone-"):
                 return
-            if keys is None:
-                control.handle(packet.data)
-                return
-            try:  # with encryption on, unsealed or tampered input is ignored
-                control.handle(json.dumps(keys.open_json(packet.data.decode(), "p2d", input_channel=True)))
-            except (ValueError, UnicodeDecodeError) as e:
+            try:  # input must be sealed by a paired phone; anything else is ignored
+                outer = json.loads(packet.data)
+                pid = str(outer.get("f", ""))
+                k = self.phone_keys(pid)
+                if k is None:
+                    raise ValueError("unknown phone")
+                event = k.open_json(str(outer.get("c", "")), "p2d", input_channel=True)
+            except (ValueError, UnicodeDecodeError, AttributeError) as e:
                 log.warning("e2ee: dropped input (%s)", e)
+                return
+            identities[pid] = who
+            if event.get("t") in ("ctl", "hello"):
+                control.on_state = lambda st, p=pid: publish_state(st, only=p)
+            control.handle(json.dumps(event))
 
         @room.on("participant_disconnected")
         def _on_leave(_p: rtc.RemoteParticipant) -> None:
@@ -170,8 +193,7 @@ class ScreenPublisher:
         pub = None
         try:
             await room.connect(url, token, options)
-            log.info("screen stream: connected to LiveKit room %s%s", room.name,
-                     " (end-to-end encrypted)" if keys else "")
+            log.info("screen stream: connected to LiveKit room %s (end-to-end encrypted)", room.name)
 
             source = rtc.VideoSource(w, h)
             track = rtc.LocalVideoTrack.create_video_track("screen", source)
@@ -181,7 +203,7 @@ class ScreenPublisher:
                 video_encoding=rtc.VideoEncoding(max_framerate=max(self.fps, CONTROL_FPS), max_bitrate=3_000_000),
             )
             pub = await room.local_participant.publish_track(track, opts)
-            publish_state(control.state())  # tells the phone the screen size and whether control is allowed
+            # phones ask for the screen size / control state with "hello" once they've joined
 
             last: bytes | None = None
             idle = 0
@@ -193,7 +215,7 @@ class ScreenPublisher:
                     buf = await grabber.frame()
                 except TimeoutError:
                     if not stalled:
-                        log.warning("screen stream: capture stalled; is Screen Recording allowed for DeskPilot?")
+                        log.warning("screen stream: capture stalled; is Screen Recording allowed for Lapwing?")
                     stalled = True
                     continue
                 stalled = False

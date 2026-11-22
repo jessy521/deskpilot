@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Deskpilot</string>
+	<string>Lapwing</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>deskpilot</string>
+	<string>Lapwing</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -32,11 +32,11 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>DeskPilot only receives your laptop screen; the camera is not used.</string>
+	<string>Lapwing uses the camera only to scan the pairing QR code shown on your laptop.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>DeskPilot uses the microphone only while the mic button in the chat is on, to turn your voice into a message.</string>
+	<string>Lapwing uses the microphone only while the mic button in the chat is on, to turn your voice into a message.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>DeskPilot turns what you say into text on this iPhone so you can send it to your laptop.</string>
+	<string>Lapwing turns what you say into text on this iPhone so you can send it to your laptop.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

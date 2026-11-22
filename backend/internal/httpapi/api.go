@@ -28,14 +28,19 @@ type API struct {
 	hub     *hub.Hub
 	pairing *pairing.Service
 	lk      livekit.Minter
-	// global guard: the backend is public, so cap wrong-password attempts (owner waits at most 10 min)
-	loginFails *ratelimit.Failures
+	// brute-force guards: wrong passwords per email and per IP; pairing offers/claims per IP
+	loginFails *ratelimit.Keyed
+	pairFails  *ratelimit.Keyed
+	offers     *ratelimit.Keyed
 }
 
 func New(cfg config.Config, a *auth.Auth, s *store.Store, h *hub.Hub, p *pairing.Service) *API {
 	return &API{cfg: cfg, auth: a, store: s, hub: h, pairing: p,
 		lk:         livekit.Minter{URL: cfg.LiveKitURL, APIKey: cfg.LiveKitAPIKey, Secret: cfg.LiveKitSecret},
-		loginFails: &ratelimit.Failures{Max: 20, Window: 10 * time.Minute}}
+		loginFails: &ratelimit.Keyed{Max: 10, Window: 15 * time.Minute},
+		pairFails:  &ratelimit.Keyed{Max: 10, Window: 10 * time.Minute},
+		offers:     &ratelimit.Keyed{Max: 30, Window: 10 * time.Minute},
+	}
 }
 
 func (api *API) Routes() http.Handler {
@@ -44,79 +49,208 @@ func (api *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 
-	// Phone (user JWT)
+	// Accounts
+	mux.HandleFunc("POST /api/auth/register", api.register)
 	mux.HandleFunc("POST /api/auth/login", api.login)
-	mux.Handle("POST /api/pairing/start", user(http.HandlerFunc(api.pairStart)))
+	mux.Handle("GET /api/account", user(http.HandlerFunc(api.account)))
+	mux.Handle("POST /api/account/delete", user(http.HandlerFunc(api.deleteAccount)))
+
+	// Phone (user JWT)
+	mux.Handle("POST /api/pairing/claim", user(http.HandlerFunc(api.pairClaim)))
 	mux.Handle("GET /api/devices", user(http.HandlerFunc(api.listDevices)))
+	mux.Handle("PATCH /api/devices/{id}", user(http.HandlerFunc(api.renameDevice)))
 	mux.Handle("DELETE /api/devices/{id}", user(http.HandlerFunc(api.revokeDevice)))
 	mux.Handle("POST /api/livekit/token", user(http.HandlerFunc(api.phoneLiveKitToken)))
 	mux.Handle("GET /ws/phone", user(http.HandlerFunc(api.phoneWS)))
 
-	// Desktop (device token)
-	mux.HandleFunc("POST /api/pairing/complete", api.pairComplete)
+	// Laptop (no account on the laptop: it is bound to the account of the phone that scans its QR)
+	mux.HandleFunc("POST /api/pairing/offer", api.pairOffer)
+	mux.HandleFunc("GET /api/pairing/offer/{id}", api.pairPoll)
 	mux.HandleFunc("POST /api/device/livekit/token", api.deviceLiveKitToken)
 	mux.HandleFunc("GET /ws/device", api.deviceWS)
 
 	return logging(cors(api.cfg.AllowedOrigins, mux))
 }
 
-// ---- auth ----
+// ---- accounts ----
+
+type credentials struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func clientIP(r *http.Request) string {
+	if ip := r.Header.Get("X-Forwarded-For"); ip != "" { // set by Caddy in front of us
+		return strings.TrimSpace(strings.Split(ip, ",")[0])
+	}
+	host, _, _ := strings.Cut(r.RemoteAddr, ":")
+	return host
+}
+
+func (api *API) issue(w http.ResponseWriter, u store.User) {
+	tok, exp, err := api.auth.IssueUserToken(u.ID)
+	if err != nil {
+		writeErr(w, 500, "token error")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"token": tok, "expires_at": exp, "user": map[string]string{"id": u.ID, "email": u.Email}})
+}
+
+func (api *API) register(w http.ResponseWriter, r *http.Request) {
+	if !api.cfg.AllowSignup {
+		writeErr(w, http.StatusForbidden, "sign-up is closed")
+		return
+	}
+	var req credentials
+	if !decode(w, r, &req) {
+		return
+	}
+	email := store.NormalizeEmail(req.Email)
+	if !strings.Contains(email, "@") || len(email) > 200 || !strings.Contains(email[strings.Index(email, "@"):], ".") {
+		writeErr(w, http.StatusBadRequest, "enter a valid email address")
+		return
+	}
+	if len(req.Password) < auth.MinPasswordLen || len(req.Password) > 200 {
+		writeErr(w, http.StatusBadRequest, "use a password of at least 8 characters")
+		return
+	}
+	if api.offers.Blocked("signup:" + clientIP(r)) {
+		writeErr(w, http.StatusTooManyRequests, "too many sign-ups from here, try again later")
+		return
+	}
+	api.offers.Fail("signup:" + clientIP(r)) // counts sign-ups per IP (not failures)
+	hash, err := auth.HashPassword(req.Password)
+	if err != nil {
+		writeErr(w, 500, "error")
+		return
+	}
+	u := store.User{ID: uuid.NewString(), Email: email}
+	if err := api.store.CreateUser(r.Context(), u.ID, email, hash); errors.Is(err, store.ErrExists) {
+		writeErr(w, http.StatusConflict, "an account with this email already exists — sign in instead")
+		return
+	} else if err != nil {
+		writeErr(w, 500, "db error")
+		return
+	}
+	api.issue(w, u)
+}
 
 func (api *API) login(w http.ResponseWriter, r *http.Request) {
+	var req credentials
+	if !decode(w, r, &req) {
+		return
+	}
+	email, ip := store.NormalizeEmail(req.Email), clientIP(r)
+	if api.loginFails.Blocked("email:"+email) || api.loginFails.Blocked("ip:"+ip) {
+		writeErr(w, http.StatusTooManyRequests, "too many failed sign-ins, try again in a few minutes")
+		return
+	}
+	u, err := api.store.UserByEmail(r.Context(), email)
+	if !auth.CheckPasswordOrDummy(u.PassHash(), req.Password) || err != nil {
+		api.loginFails.Fail("email:" + email)
+		api.loginFails.Fail("ip:" + ip)
+		writeErr(w, http.StatusUnauthorized, "wrong email or password")
+		return
+	}
+	api.issue(w, u)
+}
+
+func (api *API) account(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserID(r.Context())
+	u, err := api.store.UserByID(r.Context(), uid)
+	if err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": u.ID, "email": u.Email, "created_at": u.CreatedAt})
+}
+
+// deleteAccount needs the password again: it removes the account and unpairs every laptop.
+func (api *API) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Password string `json:"password"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	if api.loginFails.Blocked() {
-		writeErr(w, http.StatusTooManyRequests, "too many failed logins, try again in a few minutes")
-		return
-	}
-	if !api.auth.CheckPassword(req.Password) {
-		api.loginFails.Fail()
-		time.Sleep(500 * time.Millisecond) // slow brute force
-		writeErr(w, http.StatusUnauthorized, "invalid credentials")
-		return
-	}
-	tok, exp, err := api.auth.IssueUserToken(auth.AdminUserID)
-	if err != nil {
-		writeErr(w, 500, "token error")
-		return
-	}
-	writeJSON(w, 200, map[string]any{"token": tok, "expires_at": exp})
-}
-
-// ---- pairing ----
-
-func (api *API) pairStart(w http.ResponseWriter, r *http.Request) {
 	uid, _ := auth.UserID(r.Context())
-	code, exp, err := api.pairing.Start(r.Context(), uid)
-	if err != nil {
-		writeErr(w, 500, "could not create code")
+	u, err := api.store.UserByID(r.Context(), uid)
+	if err != nil || !auth.CheckPassword(u.PassHash(), req.Password) {
+		writeErr(w, http.StatusUnauthorized, "wrong password")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"code": code, "expires_at": exp})
+	if err := api.store.DeleteUser(r.Context(), uid); err != nil {
+		writeErr(w, 500, "db error")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
-func (api *API) pairComplete(w http.ResponseWriter, r *http.Request) {
+// ---- pairing (see package pairing for the protocol) ----
+
+func (api *API) pairOffer(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if api.offers.Blocked("offer:" + ip) {
+		writeErr(w, http.StatusTooManyRequests, "too many pairing attempts, try again later")
+		return
+	}
+	api.offers.Fail("offer:" + ip)
+	var req pairing.OfferRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	var existing *store.Device // an already-paired laptop adding another phone authenticates itself
+	if tok := auth.BearerToken(r); tok != "" {
+		d, err := api.store.DeviceByToken(r.Context(), tok)
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, "unauthorized device")
+			return
+		}
+		existing = &d
+	}
+	id, exp, err := api.pairing.Offer(r.Context(), req, existing)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"offer_id": id, "expires_at": exp})
+}
+
+func (api *API) pairClaim(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserID(r.Context())
+	if api.pairFails.Blocked("user:"+uid) || api.pairFails.Blocked("ip:"+clientIP(r)) {
+		writeErr(w, http.StatusTooManyRequests, "too many failed pairing attempts, try again later")
+		return
+	}
 	var req struct {
-		Code string `json:"code"`
-		Name string `json:"name"`
-		OS   string `json:"os"`
+		OfferID string        `json:"offer_id"`
+		Token   string        `json:"token"`
+		Phone   pairing.Claim `json:"phone"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	dev, token, err := api.pairing.Complete(r.Context(), req.Code, req.Name, req.OS)
-	if errors.Is(err, pairing.ErrInvalidCode) {
-		writeErr(w, http.StatusBadRequest, "invalid or expired code")
-		return
-	} else if err != nil {
+	dev, err := api.pairing.Claim(r.Context(), req.OfferID, req.Token, uid, req.Phone)
+	switch {
+	case errors.Is(err, pairing.ErrInvalid), errors.Is(err, pairing.ErrNotOwner):
+		api.pairFails.Fail("user:" + uid)
+		api.pairFails.Fail("ip:" + clientIP(r))
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case err != nil:
 		writeErr(w, 500, "pairing failed")
+	default:
+		writeJSON(w, 200, map[string]any{"device_id": dev.ID, "name": dev.Name, "os": dev.OS})
+	}
+}
+
+// pairPoll: the laptop waits up to ~25 s for its QR to be scanned (long poll; it simply calls again).
+func (api *API) pairPoll(w http.ResponseWriter, r *http.Request) {
+	res, err := api.pairing.Poll(r.Context(), r.PathValue("id"), auth.BearerToken(r), 25*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"device_id": dev.ID, "device_token": token})
+	writeJSON(w, 200, res)
 }
 
 // ---- devices ----
@@ -139,12 +273,33 @@ func (api *API) listDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, res)
 }
 
+func (api *API) renameDevice(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > 60 {
+		writeErr(w, http.StatusBadRequest, "name must be 1-60 characters")
+		return
+	}
+	uid, _ := auth.UserID(r.Context())
+	if err := api.store.RenameDevice(r.Context(), r.PathValue("id"), uid, name); err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"id": r.PathValue("id"), "name": name})
+}
+
 func (api *API) revokeDevice(w http.ResponseWriter, r *http.Request) {
 	uid, _ := auth.UserID(r.Context())
 	if err := api.store.RevokeDevice(r.Context(), r.PathValue("id"), uid); err != nil {
 		writeErr(w, 404, "not found")
 		return
 	}
+	api.hub.Remove(r.PathValue("id")) // tell the laptop now, not whenever it next reconnects
 	w.WriteHeader(http.StatusNoContent)
 }
 

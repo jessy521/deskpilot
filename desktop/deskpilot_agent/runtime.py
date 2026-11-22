@@ -9,7 +9,7 @@ from .agent.loop import Agent
 from .approvals import ApprovalBroker
 from .config import Settings, device_token
 from .connection.secure import SecureLink
-from .connection.ws_client import ControlChannel
+from .connection.ws_client import ControlChannel, Removed
 from .stream.screen import ScreenPublisher
 from .tools import default_registry
 
@@ -27,27 +27,32 @@ def _warm_discovery() -> None:
 class Runtime:
     def __init__(self, settings: Settings):
         token = device_token()
-        if not token:
-            raise SystemExit("Not paired. Run `deskpilot pair --code <code>` first.")
+        if not token or not settings.device_id:
+            raise SystemExit("Not paired. Run `lapwing pair` and scan the QR code with the Lapwing app.")
         self.settings = settings
         self.channel = ControlChannel(settings.server_url, token, self.on_message)
-        # everything to/from the phone goes through the encrypted link once encryption is set up
+        # everything to/from phones is end-to-end encrypted, one key per paired phone
         self.link = SecureLink(settings, self.channel.send)
         send = self.link.send
+        self._bg: set[asyncio.Task] = set()
+        self._phones_online = -1
         self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
         self.agent = Agent(settings, build_router(settings), default_registry(settings), send, self.approvals)
-        self.screen = ScreenPublisher(settings.server_url, token, settings.stream_fps, settings.stream_max_width,
-                                     settings.remote_control, keys=lambda: self.link.keys)
-        self._bg: set[asyncio.Task] = set()
-        self.link.on_keys_changed = self.screen.restart  # first phone approved: re-stream encrypted
-        log.info("e2ee: %s", "on — only encrypted phone messages are accepted" if self.link.enabled
-                 else "off — set it up from the phone")
+        self.screen = ScreenPublisher(
+            settings.server_url, token, settings.stream_fps, settings.stream_max_width, settings.remote_control,
+            phone_keys=self.link.keys_for,
+            # each streaming session gets a new video key; every paired phone receives it encrypted
+            on_media_key=lambda key: self._bg_task(self.link.send("stream.key", {"key": key})))
+        log.info("paired phones: %s", ", ".join(p.name for p in self.link.phones.values()) or "none yet")
 
     async def on_message(self, env: dict) -> None:
-        env = await self.link.receive(env)  # decrypts, handles key setup, refuses plaintext when required
+        if env.get("type") == "phones.online":  # from the backend: how many phone apps are open (no content)
+            self._presence(int((env.get("payload") or {}).get("count", 0)))
+            return
+        env = await self.link.receive(env)  # decrypts; drops anything not from a paired phone
         if env is None:
             return
-        t, p, sid = env["type"], env["payload"], env.get("session_id")
+        t, p, sid, phone = env["type"], env["payload"], env.get("session_id"), env.get("phone")
         send = self.link.send
         match t:
             case "chat.user":
@@ -61,17 +66,31 @@ class Runtime:
                 self.approvals.resolve(p, self.agent.tool_name_for(p.get("call_id", "")))
             case "stream.start":
                 self._bg_task(self._wake_if_dark())  # don't delay the stream; waking takes ~2 s
+                running = self.screen.running
                 self.screen.start()
+                if running and self.screen.media_key and phone:  # joining a stream already in progress
+                    await send("stream.key", {"key": self.screen.media_key}, sid, to=[phone])
             case "stream.stop":
                 self.screen.stop()
             case "voice.transcribe":
-                self._bg_task(self._transcribe(p, sid))  # can take a few seconds; keep handling messages
+                self._bg_task(self._transcribe(p, sid, phone))  # takes a few seconds; keep handling messages
             case "system.lock" | "system.wake" | "system.status":
                 await self._system(t.split(".")[1], sid)
             case "ping":
                 await send("pong", {}, sid)
             case _:
                 log.debug("ignored %s", t)
+
+    def _presence(self, count: int) -> None:
+        """Logs which phone has the app open; the menu bar shows it (see macos/main.swift)."""
+        self.link.reload()  # pairing may have replaced the phone since startup
+        if not self.link.phones:  # an unpaired phone's app being open isn't "connected": it's refused
+            self._phones_online = -1
+            return
+        name = next(iter(self.link.phones.values())).name
+        if count != self._phones_online:
+            self._phones_online = count
+            log.info("phone connected: %s" if count else "phone disconnected: %s", name)
 
     def _bg_task(self, coro) -> None:
         t = asyncio.create_task(coro)
@@ -90,7 +109,7 @@ class Runtime:
         except Exception:
             log.exception("auto-wake failed")
 
-    async def _transcribe(self, p: dict, sid: str | None) -> None:
+    async def _transcribe(self, p: dict, sid: str | None, phone: str | None = None) -> None:
         """Voice clip from the phone → text for its message box (the user reviews it before sending)."""
         import base64
         import binascii
@@ -98,17 +117,19 @@ class Runtime:
         from .voice import VoiceError, transcribe
 
         vid = p.get("id")
+        to = [phone] if phone else None  # only the phone that asked
         try:
             audio = base64.b64decode(str(p.get("audio", "")), validate=True)
             text, engine = await transcribe(self.settings, audio, str(p.get("mime") or "audio/mp4"),
                                             str(p.get("context") or ""))
             log.info("voice: %d bytes transcribed by %s", len(audio), engine)
-            await self.link.send("voice.text", {"id": vid, "text": text, "engine": engine}, sid)
+            await self.link.send("voice.text", {"id": vid, "text": text, "engine": engine}, sid, to=to)
         except (VoiceError, binascii.Error) as e:
-            await self.link.send("voice.text", {"id": vid, "error": str(e)}, sid)
+            await self.link.send("voice.text", {"id": vid, "error": str(e)}, sid, to=to)
         except Exception as e:
             log.exception("voice: transcription failed")
-            await self.link.send("voice.text", {"id": vid, "error": f"transcription failed ({type(e).__name__})"}, sid)
+            await self.link.send("voice.text", {"id": vid, "error": f"transcription failed ({type(e).__name__})"}, sid,
+                                 to=to)
 
     async def _system(self, action: str, sid: str | None) -> None:
         """Lock/wake buttons on the phone: run directly (the phone already asked the user to confirm)."""
@@ -125,7 +146,15 @@ class Runtime:
         await self.link.send("system.status", {"action": action, "locked": locked, "display_asleep": asleep}, sid)
 
     async def run(self) -> None:
-        log.info("DeskPilot agent running (device %s)", self.settings.device_id)
+        log.info("Lapwing agent running (device %s)", self.settings.device_id)
         # warm the app/PATH index in the background so the first "open X" is instant
         self._warm = asyncio.create_task(asyncio.to_thread(_warm_discovery))
-        await self.channel.run_forever()
+        try:
+            await self.channel.run_forever()
+        except Removed:
+            # removed on the phone (or the account was deleted): this pairing is useless now
+            from .pair import forget_pairing
+
+            forget_pairing(self.settings)
+            raise SystemExit("Not paired: this laptop was removed from your account on the phone. "
+                             "Choose Pair a phone to pair again.") from None

@@ -1,6 +1,6 @@
-/// Pass at build time: flutter run --dart-define=API_BASE=https://deskpilot.example.com
+/// The public server by default; for a local backend: flutter run --dart-define=API_BASE=http://<ip>:8080
 class AppConfig {
-  static const apiBase = String.fromEnvironment('API_BASE', defaultValue: 'http://localhost:8080');
+  static const apiBase = String.fromEnvironment('API_BASE', defaultValue: 'https://deskpilot.duckdns.org');
 
   static Uri api(String path) => Uri.parse('$apiBase$path');
 

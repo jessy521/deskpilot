@@ -108,7 +108,7 @@ class _ChatViewState extends State<ChatView> {
       return;
     }
     if (!await _recorder.hasPermission()) {
-      _toast('Voice input needs microphone access: allow it for DeskPilot in Settings.');
+      _toast('Voice input needs microphone access: allow it for Lapwing in Settings.');
       return;
     }
     final stream = await _recorder.startStream(
@@ -304,7 +304,7 @@ class _ChatViewState extends State<ChatView> {
     if (!_speechReady) {
       _speechReady = await _speech.initialize(onStatus: _onSpeechStatus, onError: _onSpeechError);
       if (!_speechReady) {
-        _toast('Voice input needs microphone and speech recognition access: Settings → DeskPilot.');
+        _toast('Voice input needs microphone and speech recognition access: Settings → Lapwing.');
         return;
       }
     }

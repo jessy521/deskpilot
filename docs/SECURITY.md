@@ -21,28 +21,36 @@ You're exposing remote shell plus screen access to a laptop, so treat this as cr
 - Allowed working directories: `~` minus `~/Library`, `~/.ssh` and `~/.deskpilot`.
 - Audit log: `~/.deskpilot/audit.log` (JSON lines: time, tool, args, approved, result summary).
 
-## End-to-end encryption
+## Accounts
 
-Set up once per phone, **while at the Mac**, from the banner in the app ("Secure").
+Email + password (bcrypt). Sessions last 30 days; deleting the account (password required) revokes every
+laptop on it and invalidates its sessions. Sign-in is rate-limited per email and per IP, and unknown emails
+take as long as wrong passwords (no account probing). A laptop has no account of its own: it joins the
+account of the first phone that scans its QR code.
 
-1. Phone and Mac exchange fresh X25519 keys through the backend and each derive a 6-digit code
-   from the shared secret (HKDF-SHA256 over a transcript of both public keys and the device id).
-2. The Mac shows the code in a dialog; you click **Allow** only if the phone shows the same code.
-   A key swapped by anyone in the middle (including a compromised VM) produces different codes.
-3. The Mac sends its 32-byte device key **K** sealed for that phone (AES-256-GCM). Every approved phone
-   gets the same K. It is stored in the macOS Keychain and the iOS Keychain; the backend never sees it.
+## End-to-end encryption (from the first message)
 
-From K both sides derive: a message key per direction (`msg p2d` / `msg d2p`), input keys for take-over
-(`input p2d` / `input d2p`) and the LiveKit frame-encryption key (`media`). Every sealed message carries a
-random id and timestamp; the receiver rejects replays and anything older than 5 minutes, and uses the
-device id + direction as AES-GCM associated data so messages can't be reflected or moved between laptops.
+Pairing is the key exchange; there is no unencrypted mode.
 
-After the first phone is approved (`e2ee_enabled: true` in `~/.deskpilot/config.yaml`) the Mac accepts
-phone commands **only** when encrypted, and LiveKit relays video it cannot decode.
+1. The laptop has a long-term X25519 identity (macOS Keychain). `lapwing pair` / **Pair a phone** shows a
+   QR code: `lapwing://pair?u=<server>&o=<offer>&t=<claim token>&x=<secret>&k=<laptop key>&n=<name>`.
+   The laptop sends the backend only **hashes** of the claim token and of its future device token.
+2. The signed-in phone scans it, derives the pair key `K = HKDF(X25519(phone, laptop) ‖ x, salt =
+   SHA-256(transcript))` and claims the offer with its public key and `HMAC(x, transcript)`.
+3. The laptop long-polls the offer, receives the phone's key + MAC, and accepts only if the MAC verifies.
+   The backend never sees `x` or a private key, so it can neither read traffic nor swap in its own key.
 
-What stays visible to the backend: that a phone and laptop are talking, message sizes and timing, and the
-LiveKit room name. What the Mac still sees in plain text: everything (it's the endpoint).
+Each phone has its **own** pair key (removing a phone doesn't affect the others). From `K`: one AES-256-GCM
+key per direction for messages (`msg p2d` / `msg d2p`) and for take-over input (`input p2d` / `input d2p`).
+Messages are `e2ee.msg {from|to: phone_id, c}`; the associated data binds device id, phone id and
+direction; a random id + timestamp inside reject replays and anything older than 5 minutes. The backend
+relays only `e2ee.msg`. Live video uses a **new random key per streaming session**, sent to each phone over
+its own channel, so a removed phone can't watch later sessions.
 
-Lost phone or want to start over: `deskpilot e2ee-reset` on the Mac deletes K; every phone sets up again.
-Implementation: `desktop/deskpilot_agent/e2ee.py`, `connection/secure.py`, `mobile/lib/core/e2ee.dart`;
-shared test vectors in `desktop/tests/test_e2ee.py` and `mobile/test/e2ee_test.dart`.
+What the backend still sees: which account owns which laptop, laptop names (shown in the device list),
+that devices talk, message sizes and timing. The laptop and phone see everything (they're the endpoints).
+
+Manage: `lapwing phones` (list), `lapwing phones --remove <id>`, `lapwing unpair` (forget all keys).
+Implementation: `desktop/deskpilot_agent/e2ee.py`, `pair.py`, `connection/secure.py`,
+`mobile/lib/core/e2ee.dart`, `pairing.dart`, `backend/internal/pairing`; shared test vectors in
+`desktop/tests/test_e2ee.py` and `mobile/test/e2ee_test.dart`.

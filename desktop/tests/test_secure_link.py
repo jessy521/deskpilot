@@ -1,7 +1,11 @@
+import json
+import time
+
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from deskpilot_agent import e2ee
+from deskpilot_agent import e2ee, pair
 from deskpilot_agent.config import Settings
 from deskpilot_agent.connection.secure import SecureLink
 
@@ -13,90 +17,155 @@ class Wire:
     async def send(self, t, p=None, sid=None):
         self.out.append((t, p or {}))
 
-    def last(self, t):
-        return next(p for typ, p in reversed(self.out) if typ == t)
+
+def make_phone(device_id="dev-1"):
+    key = bytes(range(32))
+    pub = e2ee.raw_pub(X25519PrivateKey.generate())
+    pid = e2ee.phone_id(pub)
+    rec = e2ee.Phone(id=pid, name="iPhone", pub=e2ee.b64e(pub), key=e2ee.b64e(key), added=0)
+    return rec, e2ee.PairKeys(key, device_id, pid)
 
 
-@pytest.fixture
-def setup(monkeypatch):
-    monkeypatch.setattr(Settings, "save", lambda self: None)  # never touch the real config
-    store = {}
+async def test_only_paired_phones_get_through_and_each_gets_its_own_copy():
+    a, a_keys = make_phone()
+    b, b_keys = make_phone()
+    b_keys_laptop_view = e2ee.PairKeys(bytes(range(32)), "dev-1", b.id)
+    store = {a.id: a}
+    wire = Wire()
+    link = SecureLink(Settings(device_id="dev-1"), wire.send, phones_loader=lambda: dict(store))
 
-    def make(confirm_answer=True, enabled=False, shown=None):
-        wire = Wire()
-        settings = Settings(device_id="dev-1", e2ee_enabled=enabled)
+    # phone A → laptop
+    env = await link.receive({"type": "e2ee.msg", "payload": {"from": a.id, "c": a_keys.seal_json(
+        {"type": "chat.user", "payload": {"text": "hi"}, "session_id": "s"}, "p2d")}})
+    assert env == {"type": "chat.user", "payload": {"text": "hi"}, "session_id": "s", "phone": a.id}
 
-        async def confirm(code):
-            if shown is not None:
-                shown.append(code)
-            return confirm_answer
+    # phone B isn't paired: rejected, nothing decrypted
+    assert await link.receive({"type": "e2ee.msg", "payload": {"from": b.id, "c": b_keys.seal_json(
+        {"type": "chat.user"}, "p2d")}}) is None
+    assert wire.out[-1][0] == "e2ee.reject" and wire.out[-1][1]["to"] == b.id
 
-        link = SecureLink(settings, wire.send, confirm=confirm, key_loader=lambda: store.get("k"),
-                          key_creator=lambda: store.setdefault("k", bytes(range(32))))
-        return link, wire, settings
-    return make, store
+    # unencrypted commands are dropped outright
+    assert await link.receive({"type": "chat.user", "payload": {"text": "rm -rf ~"}}) is None
 
+    # B gets paired while the agent runs (e.g. `lapwing pair` in another process): picked up on demand
+    store[b.id] = b
+    env = await link.receive({"type": "e2ee.msg", "payload": {"from": b.id, "c": b_keys.seal_json(
+        {"type": "stream.start"}, "p2d")}})
+    assert env["phone"] == b.id
 
-async def phone_handshake(link, wire):
-    priv = X25519PrivateKey.generate()
-    pub = e2ee.raw_pub(priv)
-    await link.receive({"type": "e2ee.hello", "payload": {"pub": e2ee.b64e(pub), "hid": "h1"}})
-    offer = wire.last("e2ee.offer")
-    desk_pub = e2ee.b64d(offer["pub"])
-    hk = e2ee.handshake_keys(e2ee.x25519_shared(priv, desk_pub), "dev-1", pub, desk_pub)
-    return hk
-
-
-async def test_full_setup_then_everything_is_encrypted(setup):
-    make, store = setup
-    shown = []
-    link, wire, settings = make(shown=shown)
-    assert not link.enabled
-    hk = await phone_handshake(link, wire)
-    assert shown == [hk.code]  # the Mac dialog showed the same code the phone computed
-    key = e2ee.unseal(hk.wrap_key, e2ee.b64d(wire.last("e2ee.key")["box"]), hk.transcript)
-    assert key == store["k"] and link.enabled and settings.e2ee_enabled
-
-    phone = e2ee.DeviceKeys(key, "dev-1")
-    # laptop → phone is sealed
-    await link.send("chat.agent.done", {"text": "secret"}, "s1")
-    t, p = wire.out[-1]
-    assert t == "e2ee.msg" and "secret" not in p["c"]
-    assert phone.open_json(p["c"], "d2p") == {"type": "chat.agent.done", "payload": {"text": "secret"},
-                                              "session_id": "s1"}
-    # phone → laptop sealed message is opened
-    box = phone.seal_json({"type": "chat.user", "payload": {"text": "hi"}, "session_id": "s1"}, "p2d")
-    env = await link.receive({"type": "e2ee.msg", "payload": {"c": box}})
-    assert env == {"type": "chat.user", "payload": {"text": "hi"}, "session_id": "s1"}
-    # plaintext commands are refused now (a compromised backend can't inject them)
-    assert await link.receive({"type": "chat.user", "payload": {"text": "rm -rf"}}) is None
-    assert wire.last("error")["code"] == "e2ee_required"
-    assert await link.receive({"type": "ping", "payload": {}}) is not None
+    # laptop → phones: one sealed copy each; `to` restricts it
+    wire.out.clear()
+    await link.send("chat.agent.done", {"text": "secret"}, "s")
+    assert sorted(p["to"] for t, p in wire.out if t == "e2ee.msg") == sorted([a.id, b.id])
+    copy_for_a = next(p["c"] for t, p in wire.out if p.get("to") == a.id)
+    assert "secret" not in copy_for_a
+    assert e2ee.PairKeys(bytes(range(32)), "dev-1", a.id).open_json(copy_for_a, "d2p")["payload"]["text"] == "secret"
+    with pytest.raises(ValueError):  # B can't read A's copy
+        b_keys_laptop_view.open_json(copy_for_a, "d2p")
+    wire.out.clear()
+    await link.send("voice.text", {"text": "x"}, "s", to=[b.id])
+    assert [p["to"] for _, p in wire.out] == [b.id]
 
 
-async def test_denied_on_the_mac_sends_no_key(setup):
-    make, store = setup
-    link, wire, settings = make(confirm_answer=False)
-    await phone_handshake(link, wire)
-    assert wire.last("e2ee.denied")["reason"] == "denied on the Mac"
-    assert not any(t == "e2ee.key" for t, _ in wire.out)
-    assert not link.enabled and not settings.e2ee_enabled and "k" not in store
+async def test_qr_pairing_end_to_end_with_a_simulated_backend_and_phone(monkeypatch, tmp_path):
+    """The laptop offers; a 'phone' claims with a MAC made from the QR secret; the laptop verifies it."""
+    monkeypatch.setattr(Settings, "save", lambda self: None)
+    stored = {}
+    laptop_priv = X25519PrivateKey.generate()
+    monkeypatch.setattr(e2ee, "load_identity", lambda create=True: laptop_priv)
+    # a phone paired earlier: one laptop has one phone, so this pairing replaces it
+    phones = {"old": e2ee.Phone(id="old", name="Old phone", pub="", key=e2ee.b64e(bytes(32)), added=0)}
+    monkeypatch.setattr(e2ee, "load_phones", lambda: dict(phones))
+    monkeypatch.setattr(e2ee, "save_phones", lambda p: (phones.clear(), phones.update(p)))
+    monkeypatch.setattr(pair, "set_secret", lambda k, v: stored.__setitem__("secret:" + k, v))
+    monkeypatch.setattr(pair, "device_token", lambda: None)
+
+    phone_priv = X25519PrivateKey.generate()
+    phone_pub = e2ee.raw_pub(phone_priv)
+    qr = {}
+    state = {"claimed": False}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/pairing/offer":
+            body = json.loads(req.content)
+            assert "x=" not in str(body) and len(body["token_hash"]) == 64  # no secret reaches the backend
+            return httpx.Response(200, json={"offer_id": "off-1", "expires_at": "x"})
+        if req.url.path == "/api/pairing/offer/off-1":
+            if not state["claimed"]:  # the phone "scans" between polls
+                state["claimed"] = True
+                return httpx.Response(200, json={"status": "open"})
+            q = qr["params"]
+            secret, laptop_pub = e2ee.b64ud(q["x"]), e2ee.b64ud(q["k"])
+            mac = e2ee.claim_mac(secret, "off-1", laptop_pub, phone_pub)
+            return httpx.Response(200, json={"status": "claimed", "device_id": "dev-9", "phone": {
+                "pub": e2ee.b64e(phone_pub), "name": "Pixel", "mac": e2ee.b64e(mac)}})
+        return httpx.Response(404)
+
+    def on_qr(url, _exp):
+        from urllib.parse import parse_qs, urlparse
+        qr["params"] = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+
+    settings = Settings(server_url="https://backend.test")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        phone = await pair.pair(settings, on_qr, http=http)
+
+    assert phone.name == "Pixel" and settings.device_id == "dev-9" and "secret:device_token" in stored
+    # both sides derived the same key: the laptop's stored key opens what the phone seals
+    q = qr["params"]
+    phone_side_key = e2ee.pair_key(e2ee.x25519_shared(phone_priv, e2ee.b64ud(q["k"])), e2ee.b64ud(q["x"]),
+                                   "off-1", e2ee.b64ud(q["k"]), phone_pub)
+    assert e2ee.b64d(phones[phone.id].key) == phone_side_key
+    assert list(phones) == [phone.id]  # the old phone's key is gone
 
 
-async def test_second_phone_gets_the_same_device_key(setup):
-    make, _store = setup
-    link, wire, _ = make()
-    hk1 = await phone_handshake(link, wire)
-    k1 = e2ee.unseal(hk1.wrap_key, e2ee.b64d(wire.last("e2ee.key")["box"]), hk1.transcript)
-    hk2 = await phone_handshake(link, wire)
-    k2 = e2ee.unseal(hk2.wrap_key, e2ee.b64d(wire.last("e2ee.key")["box"]), hk2.transcript)
-    assert k1 == k2 and hk1.code != hk2.code
+async def test_pairing_refuses_a_swapped_phone_key(monkeypatch):
+    """A backend that replaces the phone's key can't produce the MAC: pairing must fail."""
+    monkeypatch.setattr(Settings, "save", lambda self: None)
+    monkeypatch.setattr(e2ee, "load_identity", lambda create=True: X25519PrivateKey.generate())
+    monkeypatch.setattr(e2ee, "load_phones", lambda: {})
+    monkeypatch.setattr(e2ee, "save_phones", lambda p: pytest.fail("must not save"))
+    monkeypatch.setattr(pair, "device_token", lambda: None)
+    mitm_pub = e2ee.raw_pub(X25519PrivateKey.generate())
+
+    def handler(req):
+        if req.url.path == "/api/pairing/offer":
+            return httpx.Response(200, json={"offer_id": "off-1", "expires_at": "x"})
+        return httpx.Response(200, json={"status": "claimed", "device_id": "d", "phone": {
+            "pub": e2ee.b64e(mitm_pub), "name": "evil", "mac": e2ee.b64e(b"\x00" * 32)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        with pytest.raises(pair.PairingError, match="proof"):
+            await pair.pair(Settings(server_url="https://backend.test"), lambda *_: None, http=http)
 
 
-async def test_restart_with_encryption_enabled_loads_key_and_requires_it(setup):
-    make, store = setup
-    store["k"] = bytes(range(32))
-    link, _wire, _ = make(enabled=True)
-    assert link.enabled
-    assert await link.receive({"type": "stream.start", "payload": {}}) is None
-    assert await link.receive({"type": "e2ee.msg", "payload": {"c": "garbage"}}) is None
+def test_phone_record_roundtrip():
+    rec, _ = make_phone()
+    assert e2ee.Phone(**json.loads(json.dumps(rec.__dict__))) == rec
+    assert time.time() > 0
+
+
+def test_forget_pairing_keeps_the_laptop_identity(monkeypatch):
+    import keyring
+
+    deleted = []
+    monkeypatch.setattr(Settings, "save", lambda self: None)
+    monkeypatch.setattr(keyring, "delete_password", lambda svc, name: deleted.append(name))
+    s = Settings(server_url="https://backend.test", device_id="dev-1")
+    pair.forget_pairing(s)
+    assert set(deleted) == {e2ee.PHONES, "device_token"} and s.device_id is None
+
+
+async def test_a_revoked_token_means_removed(monkeypatch):
+    """The backend answers 401 once the laptop was removed on the phone: stop, don't retry forever."""
+    import websockets
+    from websockets.http11 import Response
+
+    from deskpilot_agent.connection import ws_client
+
+    def refuse(*_a, **_k):
+        raise websockets.InvalidStatus(Response(401, "Unauthorized", websockets.Headers()))
+
+    monkeypatch.setattr(ws_client.websockets, "connect", refuse)
+    ch = ws_client.ControlChannel("https://backend.test", "old-token", lambda env: None)
+    with pytest.raises(ws_client.Removed):
+        await ch.run_forever()

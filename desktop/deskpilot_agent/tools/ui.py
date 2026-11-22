@@ -4,7 +4,7 @@ ui_snapshot lists the front window's controls with short ids (e1, e2, …) and t
 ui_press / ui_type / ui_key act on them. Ids are only valid until the next snapshot, because
 the window changes as you act — so the agent snapshots again after each step to check.
 
-Needs the Accessibility permission for DeskPilot (same one take-over mode uses).
+Needs the Accessibility permission for Lapwing (same one take-over mode uses).
 Electron/Chromium apps (Spotify, Slack, VS Code, Chrome) hide their tree until an assistive
 app asks for it, so we set AXManualAccessibility / AXEnhancedUserInterface on them first.
 """
@@ -208,9 +208,9 @@ def ax() -> AX:
 
 
 def _not_trusted() -> ToolResult:
-    return ToolResult(False, "macOS hasn't given DeskPilot Accessibility permission, so it can't read or press "
-                      "controls. Ask the user to allow DeskPilot in System Settings → Privacy & Security → "
-                      "Accessibility, then quit and reopen DeskPilot. Meanwhile, offer hand_over.", "no permission")
+    return ToolResult(False, "macOS hasn't given Lapwing Accessibility permission, so it can't read or press "
+                      "controls. Ask the user to allow Lapwing in System Settings → Privacy & Security → "
+                      "Accessibility, then quit and reopen Lapwing. Meanwhile, offer hand_over.", "no permission")
 
 
 def _filter(items: list[Item], query: str) -> list[tuple[str, Item]]:
@@ -284,7 +284,7 @@ class UIPress(_UITool):
         what = f'press "{it.label}"' if it else "press a control"
         if self.risk_for(args) == "high":
             return f"{what} in {SESSION.app_name}? This may send, delete or pay for something."
-        return f"Let DeskPilot control {SESSION.app_name} for this task (first step: {what})"
+        return f"Let Lapwing control {SESSION.app_name} for this task (first step: {what})"
 
     async def run(self, id: str) -> ToolResult:
         it = SESSION.get(id)
@@ -328,7 +328,7 @@ class UIType(_UITool):
 
     def approval_reason(self, args: dict) -> str:
         typed = _clean(args.get("text"), 40)
-        return f'Let DeskPilot control {SESSION.app_name} for this task (first step: type "{typed}")'
+        return f'Let Lapwing control {SESSION.app_name} for this task (first step: type "{typed}")'
 
     async def run(self, text: str, id: str | None = None, submit: bool = False,
                   replace: bool = True) -> ToolResult:
@@ -386,7 +386,7 @@ class UIKey(_UITool):
 
     def approval_reason(self, args: dict) -> str:
         combo = "+".join([*(args.get("mods") or []), str(args.get("key", ""))])
-        return f"Let DeskPilot control {SESSION.app_name or 'the front app'} for this task (press {combo})"
+        return f"Let Lapwing control {SESSION.app_name or 'the front app'} for this task (press {combo})"
 
     async def run(self, key: str, mods: list[str] | None = None) -> ToolResult:
         from ..stream.control import KEYCODES, MOD_FLAGS, QuartzBackend

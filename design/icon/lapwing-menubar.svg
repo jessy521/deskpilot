@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 16" width="44" height="32">
+  <!-- Menu bar icon, outline (macOS template image: drawn in black, the system tints it).
+       desktop/macos/main.swift draws the same shapes in code. -->
+  <g fill="none" stroke="#000000" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="1.2" y="3.2" width="14" height="9.6" rx="1.6"/>
+    <path d="M0.7 14.8 L15.7 14.8"/>
+    <path d="M8.4 9.6 L20.8 1.2 L17.6 11.2 L14.6 8.6 Z"/>
+    <path d="M14.6 8.6 L20.8 1.2"/>
+  </g>
+</svg>

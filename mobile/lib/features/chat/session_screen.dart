@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../models/models.dart';
 import '../approvals/approval_sheet.dart';
+import '../pairing/pair_sheet.dart';
 import '../screen/screen_view.dart';
 import 'chat_view.dart';
 import 'session_controller.dart';
@@ -46,6 +47,7 @@ class _SessionBodyState extends State<_SessionBody> {
         ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 3)));
     });
   }
+
   final _screenKey = GlobalKey<ScreenViewState>();
 
   void _takeControl() {
@@ -63,57 +65,78 @@ class _SessionBodyState extends State<_SessionBody> {
 
     return Scaffold(
       appBar: AppBar(
+        centerTitle: false, // iOS centres titles by default; keep name + status left like the list
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(widget.device.name),
           Text(_statusLine(s), style: Theme.of(context).textTheme.labelSmall),
         ]),
         actions: [
-          IconButton(
-            tooltip: _showScreen ? 'Hide screen' : 'Show screen',
-            icon: Icon(_showScreen ? Icons.videocam : Icons.videocam_off),
-            onPressed: () => setState(() => _showScreen = !_showScreen),
-          ),
+          if (s.secure != Secure.notPaired)
+            IconButton(
+              tooltip: _showScreen ? 'Hide screen' : 'Show screen',
+              icon: Icon(_showScreen ? Icons.videocam : Icons.videocam_off),
+              onPressed: () => setState(() => _showScreen = !_showScreen),
+            ),
           if (s.busy) IconButton(tooltip: 'Stop', icon: const Icon(Icons.stop_circle), onPressed: s.cancel),
-          PopupMenuButton<String>(
-            tooltip: 'Laptop',
-            onOpened: s.refreshLaptopState,
-            onSelected: (v) async {
-              if (v == 'wake') s.wakeLaptop();
-              if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
-            },
-            itemBuilder: (_) => [
-              // Wake only when it does something: locked, or display off
-              if (s.wakeNeeded.value)
-                const PopupMenuItem(
-                    value: 'wake', child: ListTile(leading: Icon(Icons.light_mode), title: Text('Wake screen'))),
-              if (s.laptopLocked == true)
-                const PopupMenuItem(
-                    enabled: false, child: ListTile(leading: Icon(Icons.lock), title: Text('Laptop is locked')))
-              else
-                const PopupMenuItem(
-                    value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
-            ],
-          ),
+          if (s.secure != Secure.notPaired) // Lock/Wake would be refused by the laptop anyway
+            PopupMenuButton<String>(
+              tooltip: 'Laptop',
+              onOpened: s.refreshLaptopState,
+              onSelected: (v) async {
+                if (v == 'wake') s.wakeLaptop();
+                if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
+              },
+              itemBuilder: (_) => [
+                // Asleep (or offline): a sleeping Mac can't be woken over the internet, so offer nothing
+                if (!s.deviceOnline || s.responding == false)
+                  const PopupMenuItem(
+                      enabled: false,
+                      child: ListTile(
+                          leading: Icon(Icons.bedtime),
+                          title: Text('Laptop isn\'t responding'),
+                          subtitle: Text('It\'s probably asleep. Wake it on the laptop itself.')))
+                else ...[
+                  // Wake only when it does something: locked, or display off
+                  if (s.wakeNeeded.value)
+                    const PopupMenuItem(
+                        value: 'wake', child: ListTile(leading: Icon(Icons.light_mode), title: Text('Wake screen'))),
+                  if (s.laptopLocked == true)
+                    const PopupMenuItem(
+                        enabled: false, child: ListTile(leading: Icon(Icons.lock), title: Text('Laptop is locked')))
+                  else
+                    const PopupMenuItem(
+                        value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
+                ],
+              ],
+            ),
         ],
       ),
-      body: Column(children: [
-        if (_showScreen)
-          AspectRatio(
-            aspectRatio: 16 / 10,
-            child: ScreenView(
-              key: _screenKey,
-              fetchToken: () => api.liveKitToken(widget.device.id),
-              onStart: s.startStream,
-              onStop: s.stopStream,
-              keys: s.keys,
-              onWake: s.wakeLaptop,
-              wakeNeeded: s.wakeNeeded,
-            ),
-          ),
-        _SecureBanner(s),
-        if (s.busy) const LinearProgressIndicator(minHeight: 2),
-        const Expanded(child: ChatView()),
-      ]),
+      body: s.secure == Secure.notPaired
+          ? _NotPaired(s)
+          : Column(children: [
+              if (_showScreen && s.secure != Secure.notPaired)
+                AspectRatio(
+                  aspectRatio: 16 / 10,
+                  child: ScreenView(
+                    key: _screenKey,
+                    fetchToken: () => api.liveKitToken(widget.device.id),
+                    onStart: s.startStream,
+                    onStop: s.stopStream,
+                    keys: s.keys,
+                    mediaKey: s.mediaKey,
+                    onWake: s.wakeLaptop,
+                    unreachable: !s.deviceOnline
+                        ? 'Your laptop is offline.'
+                        : s.responding == false
+                            ? 'Your laptop isn\'t responding. It\'s probably asleep: open the lid or press a key on '
+                                'it. The screen appears by itself once it\'s awake.'
+                            : null,
+                    wakeNeeded: s.wakeNeeded,
+                  ),
+                ),
+              if (s.busy) const LinearProgressIndicator(minHeight: 2),
+              const Expanded(child: ChatView()),
+            ]),
     );
   }
 
@@ -123,7 +146,7 @@ class _SessionBodyState extends State<_SessionBody> {
         builder: (c) => AlertDialog(
           title: const Text('Lock your laptop?'),
           content: const Text('To unlock it remotely you\'ll need to type your Mac password yourself in '
-              'Take control. DeskPilot never stores it.'),
+              'Take control. Lapwing never stores it.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
             FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lock')),
@@ -135,6 +158,8 @@ class _SessionBodyState extends State<_SessionBody> {
   String _statusLine(SessionController s) {
     if (!s.connected) return 'Connecting…';
     if (!s.deviceOnline) return 'Laptop offline';
+    if (s.secure == Secure.notPaired) return 'Not paired with this phone';
+    if (s.responding == false) return 'Not responding · it may be asleep';
     final lock = s.secure == Secure.ready ? '🔒 ' : '';
     return lock +
         switch (s.agentState) {
@@ -156,67 +181,44 @@ class _SessionBodyState extends State<_SessionBody> {
   }
 }
 
-/// Encryption status and the one-time setup (confirm the same code on the Mac).
-class _SecureBanner extends StatelessWidget {
+/// Shown only when this phone can't talk to the laptop: it needs the laptop's QR code first.
+/// Shown instead of the chat when the laptop doesn't know this phone (it was disconnected on the
+/// laptop): nothing can be sent until it's paired again, so there's no message box.
+class _NotPaired extends StatelessWidget {
   final SessionController s;
-  const _SecureBanner(this.s);
+  const _NotPaired(this.s);
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    Widget bar(IconData icon, String msg, {String? action, VoidCallback? onTap, Color? color}) => Material(
-          color: color ?? scheme.surfaceContainerHigh,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Row(children: [
-              Icon(icon, size: 18),
-              const SizedBox(width: 8),
-              Expanded(child: Text(msg, style: text.bodySmall)),
-              if (action != null) TextButton(onPressed: onTap, child: Text(action)),
-            ]),
-          ),
-        );
-
-    switch (s.secure) {
-      case Secure.loading:
-      case Secure.ready:
-        return const SizedBox.shrink();
-      case Secure.off:
-        return bar(Icons.lock_open, 'Not end-to-end encrypted. Set it up once while you\'re at your Mac.',
-            action: 'Secure', onTap: s.startSecureSetup);
-      case Secure.required:
-        return bar(Icons.lock, 'This laptop only accepts encrypted connections. At your Mac, tap Set up.',
-            action: 'Set up', onTap: s.startSecureSetup, color: scheme.errorContainer);
-      case Secure.denied:
-        return bar(Icons.gpp_bad, 'Your Mac didn\'t approve (${s.setupError ?? 'declined'}).',
-            action: 'Try again', onTap: s.startSecureSetup, color: scheme.errorContainer);
-      case Secure.settingUp:
-        final code = s.setupCode;
-        return Material(
-          color: scheme.primaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-            child: Row(children: [
-              Expanded(
-                child: code == null
-                    ? const Row(children: [
-                        SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                        SizedBox(width: 10),
-                        Text('Contacting your Mac…'),
-                      ])
-                    : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('On your Mac, click Allow only if it shows:', style: text.bodySmall),
-                        const SizedBox(height: 4),
-                        Text('${code.substring(0, 3)} ${code.substring(3)}',
-                            style: text.headlineMedium?.copyWith(fontWeight: FontWeight.bold, letterSpacing: 4)),
-                        Text('If the numbers differ, click Deny.', style: text.bodySmall),
-                      ]),
-              ),
-              TextButton(onPressed: s.cancelSecureSetup, child: const Text('Cancel')),
-            ]),
-          ),
-        );
-    }
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.link_off, size: 56, color: theme.colorScheme.error),
+            const SizedBox(height: 16),
+            Text('Not paired', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Text(
+              'This phone was disconnected from this laptop. To use it again, open the Lapwing menu on '
+              'the laptop, choose Pair a phone, and scan the code it shows.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Scan pairing code'),
+              onPressed: () async {
+                final name =
+                    await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const PairScreen()));
+                if (name != null) await s.reloadKeys();
+              },
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 }

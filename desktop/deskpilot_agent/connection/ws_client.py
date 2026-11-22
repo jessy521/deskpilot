@@ -15,6 +15,10 @@ log = logging.getLogger(__name__)
 Handler = Callable[[dict], Awaitable[None]]
 
 
+class Removed(Exception):
+    """The backend no longer accepts this laptop's token: it was removed from its account."""
+
+
 class ControlChannel:
     def __init__(self, server_url: str, token: str, on_message: Handler):
         ws_url = server_url.replace("https://", "wss://").replace("http://", "ws://")
@@ -57,6 +61,10 @@ class ControlChannel:
                             task = asyncio.create_task(self._dispatch(env))
                             self._tasks.add(task)
                             task.add_done_callback(self._tasks.discard)
+            except websockets.InvalidStatus as e:
+                if e.response.status_code == 401:
+                    raise Removed() from e
+                log.warning("connection refused: %s", e)
             except (OSError, websockets.WebSocketException) as e:
                 log.warning("connection lost: %s", e)
             finally:

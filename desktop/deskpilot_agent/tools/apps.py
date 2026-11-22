@@ -194,7 +194,7 @@ class Media(Tool):
             script = f'tell application "{app}" to {verb}'
         code, out = await osascript(script)
         if code != 0 and "-1743" in out:
-            out += ("\nmacOS blocked this: the user must allow DeskPilot to control "
+            out += ("\nmacOS blocked this: the user must allow Lapwing to control "
                     f"{app} (System Settings → Privacy & Security → Automation).")
         return ToolResult(code == 0, out or f"{action} ok", f"{app} {action}")
 
@@ -234,7 +234,7 @@ class RunAppleScript(Tool):
     def approval_reason(self, args: dict) -> str:
         targets = script_targets(str(args.get("script", "")))
         if self.risk_for(args) == "medium":
-            return f"Let DeskPilot use {targets[0]} for this task (via AppleScript)"
+            return f"Let Lapwing use {targets[0]} for this task (via AppleScript)"
         where = f" on {', '.join(targets)}" if targets else ""
         return f"Run this AppleScript{where}? It may delete, send, quit apps or run commands — check it below."
 
@@ -243,7 +243,7 @@ class RunAppleScript(Tool):
             return r
         code, out = await osascript(script, timeout=60)
         if code != 0 and "-1743" in out:
-            out += "\nmacOS blocked this: the user must allow DeskPilot under Privacy & Security → Automation."
+            out += "\nmacOS blocked this: the user must allow Lapwing under Privacy & Security → Automation."
         return ToolResult(code == 0, out or "ok", f"applescript exit {code}")
 
 
