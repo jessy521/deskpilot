@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let streamItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let phoneItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    // "Pair a phone…" when none is paired, "Disconnect <phone>…" when one is (one phone per Mac)
+    private let pairItem = NSMenuItem(title: "Pair a phone…", action: #selector(pairOrDisconnect), keyEquivalent: "")
     private var pairedPhone: String? { didSet { refresh() } }  // the phone paired with this Mac
     private var phoneOpen = false { didSet { refresh() } }  // its DeskPilot app is open right now
     private let pauseItem = NSMenuItem(title: "Pause agent", action: #selector(togglePause), keyEquivalent: "")
@@ -49,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(phoneItem)
         menu.addItem(streamItem)
         menu.addItem(.separator())
-        let pairItem = item("Pair a phone…", #selector(showPairing))
+        pairItem.target = self
         menu.addItem(pairItem)
         menu.addItem(.separator())
         for item in [pauseItem, item("Open log", #selector(openLog)), item("Open settings folder", #selector(openFolder))] {
@@ -262,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             phoneItem.title = phoneOpen && connected ? "📱 \(name) · connected now" : "📱 \(name) · paired (app not open)"
         }
         phoneItem.isHidden = pairedPhone == nil
+        pairItem.title = pairedPhone.map { "Disconnect \($0)…" } ?? "Pair a phone…"
         pauseItem.title = paused ? "Resume agent" : "Pause agent"
     }
 
@@ -275,6 +278,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let p = process, p.isRunning { p.terminate() } else { state = "Paused" }
         }
         refresh()
+    }
+
+    @objc private func pairOrDisconnect() {
+        if let name = pairedPhone { disconnectPhone(name) } else { showPairing() }
+    }
+
+    /// Forgets the phone's key on this Mac: it can't reach the Mac any more until it's paired again.
+    private func disconnectPhone(_ name: String) {
+        guard let path = agentPath() else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Disconnect \(name)?"
+        alert.informativeText = "\(name) will no longer be able to chat with or see this Mac. "
+            + "To use it again, choose Pair a phone and scan the new code."
+        alert.addButton(withTitle: "Disconnect")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = ["phones", "--remove", name]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run(); p.waitUntilExit() } catch { return }
+        guard p.terminationStatus == 0 else {
+            let err = NSAlert()
+            err.messageText = "Couldn't disconnect \(name)"
+            err.informativeText = "Open the log for details."
+            err.runModal()
+            return
+        }
+        pairedPhone = nil
+        phoneOpen = false
+        // restart so the running agent drops the phone's key right away
+        restartDelay = 2
+        if let p = process, p.isRunning { p.terminate() } else if !paused { startAgent() }
     }
 
     @objc private func showPairing() {
