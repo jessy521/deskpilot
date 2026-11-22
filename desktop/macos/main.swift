@@ -192,9 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let r = line.range(of: "paired phones: ") {
             let name = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             pairedPhone = name == "none yet" ? nil : name
-        } else if let r = line.range(of: "phone connected: ") {
-            pairedPhone = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            phoneOpen = true
+        } else if line.contains("phone connected: ") {
+            phoneOpen = true  // only logged for the paired phone (see runtime.py _presence)
         } else if line.contains("phone disconnected: ") {
             phoneOpen = false
         } else if line.contains("remote control: on") {

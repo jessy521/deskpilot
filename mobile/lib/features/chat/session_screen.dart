@@ -65,6 +65,7 @@ class _SessionBodyState extends State<_SessionBody> {
 
     return Scaffold(
       appBar: AppBar(
+        centerTitle: false, // iOS centres titles by default; keep name + status left like the list
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(widget.device.name),
           Text(_statusLine(s), style: Theme.of(context).textTheme.labelSmall),
@@ -110,31 +111,32 @@ class _SessionBodyState extends State<_SessionBody> {
             ),
         ],
       ),
-      body: Column(children: [
-        if (_showScreen && s.secure != Secure.notPaired)
-          AspectRatio(
-            aspectRatio: 16 / 10,
-            child: ScreenView(
-              key: _screenKey,
-              fetchToken: () => api.liveKitToken(widget.device.id),
-              onStart: s.startStream,
-              onStop: s.stopStream,
-              keys: s.keys,
-              mediaKey: s.mediaKey,
-              onWake: s.wakeLaptop,
-              unreachable: !s.deviceOnline
-                  ? 'Your laptop is offline.'
-                  : s.responding == false
-                      ? 'Your laptop isn\'t responding. It\'s probably asleep: open the lid or press a key on '
-                          'it. The screen appears by itself once it\'s awake.'
-                      : null,
-              wakeNeeded: s.wakeNeeded,
-            ),
-          ),
-        _SecureBanner(s),
-        if (s.busy) const LinearProgressIndicator(minHeight: 2),
-        const Expanded(child: ChatView()),
-      ]),
+      body: s.secure == Secure.notPaired
+          ? _NotPaired(s)
+          : Column(children: [
+              if (_showScreen && s.secure != Secure.notPaired)
+                AspectRatio(
+                  aspectRatio: 16 / 10,
+                  child: ScreenView(
+                    key: _screenKey,
+                    fetchToken: () => api.liveKitToken(widget.device.id),
+                    onStart: s.startStream,
+                    onStop: s.stopStream,
+                    keys: s.keys,
+                    mediaKey: s.mediaKey,
+                    onWake: s.wakeLaptop,
+                    unreachable: !s.deviceOnline
+                        ? 'Your laptop is offline.'
+                        : s.responding == false
+                            ? 'Your laptop isn\'t responding. It\'s probably asleep: open the lid or press a key on '
+                                'it. The screen appears by itself once it\'s awake.'
+                            : null,
+                    wakeNeeded: s.wakeNeeded,
+                  ),
+                ),
+              if (s.busy) const LinearProgressIndicator(minHeight: 2),
+              const Expanded(child: ChatView()),
+            ]),
     );
   }
 
@@ -180,36 +182,42 @@ class _SessionBodyState extends State<_SessionBody> {
 }
 
 /// Shown only when this phone can't talk to the laptop: it needs the laptop's QR code first.
-class _SecureBanner extends StatelessWidget {
+/// Shown instead of the chat when the laptop doesn't know this phone (it was disconnected on the
+/// laptop): nothing can be sent until it's paired again, so there's no message box.
+class _NotPaired extends StatelessWidget {
   final SessionController s;
-  const _SecureBanner(this.s);
+  const _NotPaired(this.s);
 
   @override
   Widget build(BuildContext context) {
-    if (s.secure != Secure.notPaired) return const SizedBox.shrink();
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(children: [
-          const Icon(Icons.lock, size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-                'This phone was disconnected from this laptop. To use it again, choose Pair a phone '
-                'on the laptop and scan the code.',
-                style: Theme.of(context).textTheme.bodySmall),
-          ),
-          TextButton(
-            onPressed: () async {
-              final name =
-                  await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const PairScreen()));
-              if (name != null) await s.reloadKeys();
-            },
-            child: const Text('Pair again'),
-          ),
-        ]),
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.link_off, size: 56, color: theme.colorScheme.error),
+            const SizedBox(height: 16),
+            Text('Not paired', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Text(
+              'This phone was disconnected from this laptop. To use it again, open the DeskPilot menu on '
+              'the laptop, choose Pair a phone, and scan the code it shows.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Scan pairing code'),
+              onPressed: () async {
+                final name =
+                    await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const PairScreen()));
+                if (name != null) await s.reloadKeys();
+              },
+            ),
+          ]),
+        ),
       ),
     );
   }

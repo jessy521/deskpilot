@@ -84,7 +84,10 @@ class Runtime:
     def _presence(self, count: int) -> None:
         """Logs which phone has the app open; the menu bar shows it (see macos/main.swift)."""
         self.link.reload()  # pairing may have replaced the phone since startup
-        name = next(iter(self.link.phones.values())).name if self.link.phones else "a phone"
+        if not self.link.phones:  # an unpaired phone's app being open isn't "connected": it's refused
+            self._phones_online = -1
+            return
+        name = next(iter(self.link.phones.values())).name
         if count != self._phones_online:
             self._phones_online = count
             log.info("phone connected: %s" if count else "phone disconnected: %s", name)
