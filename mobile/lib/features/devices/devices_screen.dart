@@ -16,19 +16,52 @@ class DevicesScreen extends StatefulWidget {
 
 class _DevicesScreenState extends State<DevicesScreen> {
   late Future<List<Device>> _future;
+  Set<String> _paired = {}; // laptops this phone holds a pair key for
 
   @override
   void initState() {
     super.initState();
-    _future = context.read<ApiClient>().devices();
+    _future = _load();
+  }
+
+  Future<List<Device>> _load() async {
+    final devices = await context.read<ApiClient>().devices();
+    final paired = <String>{};
+    for (final d in devices) {
+      if (await LaptopKeyStore.load(d.id) != null) paired.add(d.id);
+    }
+    _paired = paired;
+    return devices;
   }
 
   // Block body: an arrow would return the Future from setState's callback, which Flutter rejects.
   void _reload() {
-    final f = context.read<ApiClient>().devices();
+    final f = _load();
     setState(() {
       _future = f;
     });
+  }
+
+  /// A laptop on this account that this phone can't talk to (disconnected on the laptop, or paired from
+  /// another phone): explain, and offer to scan its code.
+  Future<void> _notPaired(Device d) async {
+    final scan = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.link_off),
+        title: Text('${d.name} isn\'t paired'),
+        content: const Text('This phone isn\'t paired with this laptop. On the laptop, open the DeskPilot '
+            'menu and choose Pair a phone, then scan the code it shows.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not now')),
+          FilledButton.icon(
+              onPressed: () => Navigator.pop(c, true),
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Scan code')),
+        ],
+      ),
+    );
+    if (scan == true) await _pair();
   }
 
   void _toast(String msg) =>
@@ -194,20 +227,34 @@ class _DevicesScreenState extends State<DevicesScreen> {
             child: ListView(
               children: [
                 for (final d in devices)
-                  ListTile(
-                    leading: const Icon(Icons.laptop_mac),
-                    title: Text(d.name),
-                    subtitle: Text(d.online ? 'Online' : 'Offline'),
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.circle, size: 12, color: d.online ? Colors.green : Colors.grey),
-                      IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _laptopMenu(d)),
-                    ]),
-                    onTap: () async {
-                      await Navigator.push(context, MaterialPageRoute(builder: (_) => SessionScreen(device: d)));
-                      _reload();
-                    },
-                    onLongPress: () => _laptopMenu(d),
-                  ),
+                  if (!_paired.contains(d.id))
+                    ListTile(
+                      leading: const Icon(Icons.laptop_mac),
+                      title: Text(d.name),
+                      subtitle: Text('Not paired · pair from the laptop',
+                          style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.link_off, size: 18, color: Theme.of(context).colorScheme.error),
+                        IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _laptopMenu(d)),
+                      ]),
+                      onTap: () => _notPaired(d),
+                      onLongPress: () => _laptopMenu(d),
+                    )
+                  else
+                    ListTile(
+                      leading: const Icon(Icons.laptop_mac),
+                      title: Text(d.name),
+                      subtitle: Text(d.online ? 'Online' : 'Offline'),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.circle, size: 12, color: d.online ? Colors.green : Colors.grey),
+                        IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _laptopMenu(d)),
+                      ]),
+                      onTap: () async {
+                        await Navigator.push(context, MaterialPageRoute(builder: (_) => SessionScreen(device: d)));
+                        _reload();
+                      },
+                      onLongPress: () => _laptopMenu(d),
+                    ),
               ],
             ),
           );

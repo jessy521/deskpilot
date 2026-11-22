@@ -162,6 +162,15 @@ class SessionController extends ChangeNotifier {
     }).catchError((Object e) => debugPrint('send failed: $e'));
   }
 
+  /// After pairing again from this screen: use the new key and pick up where the user left off.
+  Future<void> reloadKeys() async {
+    await _loadKeys();
+    if (secure == Secure.ready) {
+      refreshLaptopState();
+      if (_streamWanted) _send('stream.start', {});
+    }
+  }
+
   // ---- keys ----
   Future<void> _loadKeys() async {
     final me = await PhoneIdentity.load();
@@ -187,6 +196,9 @@ class SessionController extends ChangeNotifier {
       case 'e2ee.reject': // the laptop doesn't know this phone's key (e.g. removed on the laptop)
         if (p['to'] == phoneId) {
           secure = Secure.notPaired;
+          _heard(); // the laptop is awake and answering; it just doesn't know this phone
+          // it was disconnected on the laptop: drop the stale key so the laptop list shows "Not paired"
+          await LaptopKeyStore.forget(deviceId);
           notifyListeners();
         }
         return;

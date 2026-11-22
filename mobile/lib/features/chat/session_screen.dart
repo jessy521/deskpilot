@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../models/models.dart';
 import '../approvals/approval_sheet.dart';
+import '../pairing/pair_sheet.dart';
 import '../screen/screen_view.dart';
 import 'chat_view.dart';
 import 'session_controller.dart';
@@ -69,46 +70,48 @@ class _SessionBodyState extends State<_SessionBody> {
           Text(_statusLine(s), style: Theme.of(context).textTheme.labelSmall),
         ]),
         actions: [
-          IconButton(
-            tooltip: _showScreen ? 'Hide screen' : 'Show screen',
-            icon: Icon(_showScreen ? Icons.videocam : Icons.videocam_off),
-            onPressed: () => setState(() => _showScreen = !_showScreen),
-          ),
+          if (s.secure != Secure.notPaired)
+            IconButton(
+              tooltip: _showScreen ? 'Hide screen' : 'Show screen',
+              icon: Icon(_showScreen ? Icons.videocam : Icons.videocam_off),
+              onPressed: () => setState(() => _showScreen = !_showScreen),
+            ),
           if (s.busy) IconButton(tooltip: 'Stop', icon: const Icon(Icons.stop_circle), onPressed: s.cancel),
-          PopupMenuButton<String>(
-            tooltip: 'Laptop',
-            onOpened: s.refreshLaptopState,
-            onSelected: (v) async {
-              if (v == 'wake') s.wakeLaptop();
-              if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
-            },
-            itemBuilder: (_) => [
-              // Asleep (or offline): a sleeping Mac can't be woken over the internet, so offer nothing
-              if (!s.deviceOnline || s.responding == false)
-                const PopupMenuItem(
-                    enabled: false,
-                    child: ListTile(
-                        leading: Icon(Icons.bedtime),
-                        title: Text('Laptop isn\'t responding'),
-                        subtitle: Text('It\'s probably asleep. Wake it on the laptop itself.')))
-              else ...[
-                // Wake only when it does something: locked, or display off
-                if (s.wakeNeeded.value)
+          if (s.secure != Secure.notPaired) // Lock/Wake would be refused by the laptop anyway
+            PopupMenuButton<String>(
+              tooltip: 'Laptop',
+              onOpened: s.refreshLaptopState,
+              onSelected: (v) async {
+                if (v == 'wake') s.wakeLaptop();
+                if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
+              },
+              itemBuilder: (_) => [
+                // Asleep (or offline): a sleeping Mac can't be woken over the internet, so offer nothing
+                if (!s.deviceOnline || s.responding == false)
                   const PopupMenuItem(
-                      value: 'wake', child: ListTile(leading: Icon(Icons.light_mode), title: Text('Wake screen'))),
-                if (s.laptopLocked == true)
-                  const PopupMenuItem(
-                      enabled: false, child: ListTile(leading: Icon(Icons.lock), title: Text('Laptop is locked')))
-                else
-                  const PopupMenuItem(
-                      value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
+                      enabled: false,
+                      child: ListTile(
+                          leading: Icon(Icons.bedtime),
+                          title: Text('Laptop isn\'t responding'),
+                          subtitle: Text('It\'s probably asleep. Wake it on the laptop itself.')))
+                else ...[
+                  // Wake only when it does something: locked, or display off
+                  if (s.wakeNeeded.value)
+                    const PopupMenuItem(
+                        value: 'wake', child: ListTile(leading: Icon(Icons.light_mode), title: Text('Wake screen'))),
+                  if (s.laptopLocked == true)
+                    const PopupMenuItem(
+                        enabled: false, child: ListTile(leading: Icon(Icons.lock), title: Text('Laptop is locked')))
+                  else
+                    const PopupMenuItem(
+                        value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
+                ],
               ],
-            ],
-          ),
+            ),
         ],
       ),
       body: Column(children: [
-        if (_showScreen)
+        if (_showScreen && s.secure != Secure.notPaired)
           AspectRatio(
             aspectRatio: 16 / 10,
             child: ScreenView(
@@ -153,6 +156,7 @@ class _SessionBodyState extends State<_SessionBody> {
   String _statusLine(SessionController s) {
     if (!s.connected) return 'Connecting…';
     if (!s.deviceOnline) return 'Laptop offline';
+    if (s.secure == Secure.notPaired) return 'Not paired with this phone';
     if (s.responding == false) return 'Not responding · it may be asleep';
     final lock = s.secure == Secure.ready ? '🔒 ' : '';
     return lock +
@@ -193,9 +197,17 @@ class _SecureBanner extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-                'This phone isn\'t paired with this laptop. On the laptop choose Pair a phone '
-                '(or run `deskpilot pair`), then tap Pair laptop here and scan the code.',
+                'This phone was disconnected from this laptop. To use it again, choose Pair a phone '
+                'on the laptop and scan the code.',
                 style: Theme.of(context).textTheme.bodySmall),
+          ),
+          TextButton(
+            onPressed: () async {
+              final name =
+                  await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const PairScreen()));
+              if (name != null) await s.reloadKeys();
+            },
+            child: const Text('Pair again'),
           ),
         ]),
       ),
