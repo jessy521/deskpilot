@@ -184,9 +184,20 @@ func (h *Hub) broadcastStatus(deviceID string, online bool) {
 	}
 }
 
+// How often each connection is pinged, and how long it has to answer. A laptop that goes to sleep stops
+// answering without closing its socket; failing the ping closes it, so phones see "offline" within
+// ~PingEvery+PingTimeout instead of a laptop that looks online but never replies.
+var (
+	PingEvery   = 15 * time.Second
+	PingTimeout = 10 * time.Second
+)
+
 func (h *Hub) writeLoop(ctx context.Context, c *Conn) {
-	ticker := time.NewTicker(25 * time.Second)
+	ticker := time.NewTicker(PingEvery)
 	defer ticker.Stop()
+	// Whatever ends this loop (failed write, failed ping) must end the connection too: otherwise the read
+	// side keeps waiting on a dead socket and the laptop stays "online" forever.
+	defer c.ws.CloseNow()
 	for {
 		select {
 		case <-ctx.Done():
@@ -199,7 +210,7 @@ func (h *Hub) writeLoop(ctx context.Context, c *Conn) {
 				return
 			}
 		case <-ticker.C:
-			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			pctx, cancel := context.WithTimeout(ctx, PingTimeout)
 			err := c.ws.Ping(pctx)
 			cancel()
 			if err != nil {

@@ -95,3 +95,41 @@ func TestLaptopSeesPhonePresence(t *testing.T) {
 	phone.Close(websocket.StatusNormalClosure, "")
 	next(`"count":0`)
 }
+
+// A laptop that goes to sleep stops answering pings but never closes its socket. It must be marked
+// offline (and phones told) instead of looking online forever. Regression: a failed ping only stopped
+// the write loop, so the read side kept the laptop registered.
+func TestSilentLaptopGoesOffline(t *testing.T) {
+	PingEvery, PingTimeout = 100*time.Millisecond, 200*time.Millisecond
+	defer func() { PingEvery, PingTimeout = 15*time.Second, 10*time.Second }()
+	h := New(nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		h.Serve(r.Context(), ws, "dev-1", Desktop)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// never reads, so it never answers pings: like a sleeping Mac
+	laptop, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer laptop.CloseNow()
+	deadline := time.Now().Add(3 * time.Second)
+	for !h.Online("dev-1") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !h.Online("dev-1") {
+		t.Fatal("laptop never registered")
+	}
+	for h.Online("dev-1") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if h.Online("dev-1") {
+		t.Fatal("a laptop that stopped answering pings is still online")
+	}
+}

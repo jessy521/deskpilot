@@ -91,7 +91,34 @@ class SessionController extends ChangeNotifier {
 
   void lockLaptop() => _send('system.lock', {});
   void wakeLaptop() => _send('system.wake', {});
-  void refreshLaptopState() => _send('system.status', {});
+  void refreshLaptopState() {
+    _send('system.status', {});
+    _probe();
+  }
+
+  /// Whether the laptop actually answers. The backend can only say its socket is open; a Mac that just
+  /// went to sleep keeps looking online for a few seconds. null = not known yet.
+  bool? responding;
+  Timer? _probeTimer;
+
+  /// Expect an answer within a few seconds of asking; if none comes, the laptop is asleep or stuck.
+  void _probe() {
+    if (_probeTimer?.isActive == true) return;
+    _probeTimer = Timer(const Duration(seconds: 6), () {
+      if (_disposed) return;
+      responding = false;
+      notifyListeners();
+    });
+  }
+
+  void _heard() {
+    _probeTimer?.cancel();
+    if (responding != true) {
+      responding = true;
+      notifyListeners();
+    }
+  }
+
   bool? laptopLocked;
   bool? displayAsleep;
 
@@ -101,8 +128,17 @@ class SessionController extends ChangeNotifier {
   /// Short-lived confirmation for the UI (shown as a snackbar, not added to the chat).
   String? notice;
   int noticeSeq = 0;
-  void startStream() => _send('stream.start', {});
-  void stopStream() => _send('stream.stop', {});
+  bool _streamWanted = false;
+  void startStream() {
+    _streamWanted = true;
+    _send('stream.start', {});
+    _probe();
+  }
+
+  void stopStream() {
+    _streamWanted = false;
+    _send('stream.stop', {});
+  }
 
   void respondApproval(bool approved, {bool remember = false}) {
     final req = pendingApproval;
@@ -159,6 +195,7 @@ class SessionController extends ChangeNotifier {
         if (k == null || p['to'] != phoneId) return; // a copy sealed for another phone
         try {
           final inner = await k.openJson(p['c'] as String, 'd2p');
+          _heard();
           _apply(Envelope(
             type: inner['type'] as String,
             payload: ((inner['payload'] as Map?) ?? const {}).cast<String, dynamic>(),
@@ -175,7 +212,17 @@ class SessionController extends ChangeNotifier {
     final p = env.payload;
     switch (env.type) {
       case 'device.status':
+        final wasOnline = deviceOnline;
         deviceOnline = p['online'] == true;
+        if (!deviceOnline) {
+          responding = false;
+          _probeTimer?.cancel();
+        } else if (!wasOnline || responding == false) {
+          // the laptop is back (e.g. woke up): pick up where the user left off
+          responding = null;
+          refreshLaptopState();
+          if (_streamWanted) _send('stream.start', {});
+        }
       case 'chat.agent.delta':
         if (_streaming == null) {
           _streaming = ChatMessage(Sender.agent, '');
@@ -247,6 +294,7 @@ class SessionController extends ChangeNotifier {
   @override
   void dispose() {
     wakeNeeded.dispose();
+    _probeTimer?.cancel();
     mediaKey.dispose();
     _send('stream.stop', {});
     _disposed = true;

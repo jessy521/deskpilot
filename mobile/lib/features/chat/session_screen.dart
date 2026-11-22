@@ -83,16 +83,26 @@ class _SessionBodyState extends State<_SessionBody> {
               if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
             },
             itemBuilder: (_) => [
-              // Wake only when it does something: locked, or display off
-              if (s.wakeNeeded.value)
+              // Asleep (or offline): a sleeping Mac can't be woken over the internet, so offer nothing
+              if (!s.deviceOnline || s.responding == false)
                 const PopupMenuItem(
-                    value: 'wake', child: ListTile(leading: Icon(Icons.light_mode), title: Text('Wake screen'))),
-              if (s.laptopLocked == true)
-                const PopupMenuItem(
-                    enabled: false, child: ListTile(leading: Icon(Icons.lock), title: Text('Laptop is locked')))
-              else
-                const PopupMenuItem(
-                    value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
+                    enabled: false,
+                    child: ListTile(
+                        leading: Icon(Icons.bedtime),
+                        title: Text('Laptop isn\'t responding'),
+                        subtitle: Text('It\'s probably asleep. Wake it on the laptop itself.')))
+              else ...[
+                // Wake only when it does something: locked, or display off
+                if (s.wakeNeeded.value)
+                  const PopupMenuItem(
+                      value: 'wake', child: ListTile(leading: Icon(Icons.light_mode), title: Text('Wake screen'))),
+                if (s.laptopLocked == true)
+                  const PopupMenuItem(
+                      enabled: false, child: ListTile(leading: Icon(Icons.lock), title: Text('Laptop is locked')))
+                else
+                  const PopupMenuItem(
+                      value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
+              ],
             ],
           ),
         ],
@@ -109,6 +119,12 @@ class _SessionBodyState extends State<_SessionBody> {
               keys: s.keys,
               mediaKey: s.mediaKey,
               onWake: s.wakeLaptop,
+              unreachable: !s.deviceOnline
+                  ? 'Your laptop is offline.'
+                  : s.responding == false
+                      ? 'Your laptop isn\'t responding. It\'s probably asleep: open the lid or press a key on '
+                          'it. The screen appears by itself once it\'s awake.'
+                      : null,
               wakeNeeded: s.wakeNeeded,
             ),
           ),
@@ -137,6 +153,7 @@ class _SessionBodyState extends State<_SessionBody> {
   String _statusLine(SessionController s) {
     if (!s.connected) return 'Connecting…';
     if (!s.deviceOnline) return 'Laptop offline';
+    if (s.responding == false) return 'Not responding · it may be asleep';
     final lock = s.secure == Secure.ready ? '🔒 ' : '';
     return lock +
         switch (s.agentState) {

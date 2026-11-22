@@ -14,6 +14,7 @@ class ScreenView extends StatefulWidget {
   final VoidCallback onStop;
   final PairKeys? keys;
   final ValueListenable<String?> mediaKey;
+  final String? unreachable; // why the laptop can't stream right now (offline / asleep), if known
   final VoidCallback? onWake; // turn the laptop's display on (e.g. before typing the password)
   final ValueListenable<bool>? wakeNeeded;
 
@@ -24,6 +25,7 @@ class ScreenView extends StatefulWidget {
       required this.onStop,
       required this.keys,
       required this.mediaKey,
+      this.unreachable,
       this.onWake,
       this.wakeNeeded});
 
@@ -103,13 +105,18 @@ class ScreenViewState extends State<ScreenView> {
   Widget build(BuildContext context) {
     if (widget.keys == null) return _status('This phone isn\'t paired with this laptop.', spinner: false);
     final c = _c;
-    if (c == null) return _status('Starting a secure stream…');
+    if (c == null) {
+      final why = widget.unreachable;
+      return why != null ? _status(why, spinner: false) : _status('Starting a secure stream…');
+    }
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
         final Widget child;
         if (c.error != null) {
           child = Text(c.error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70));
+        } else if (c.track == null && widget.unreachable != null) {
+          child = Text(widget.unreachable!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70));
         } else if (c.track == null) {
           child = const Column(mainAxisSize: MainAxisSize.min, children: [
             CircularProgressIndicator(),
