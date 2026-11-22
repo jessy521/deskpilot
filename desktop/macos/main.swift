@@ -29,7 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let streamItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let phoneItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private var phone: String? { didSet { refresh() } }  // name of the phone with the app open right now
+    private var pairedPhone: String? { didSet { refresh() } }  // the phone paired with this Mac
+    private var phoneOpen = false { didSet { refresh() } }  // its DeskPilot app is open right now
     private let pauseItem = NSMenuItem(title: "Pause agent", action: #selector(togglePause), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Start at login", action: #selector(toggleLogin), keyEquivalent: "")
     private let awakeItem = NSMenuItem(title: "Keep Mac awake", action: #selector(toggleAwake), keyEquivalent: "")
@@ -186,10 +187,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Status comes from the agent's own log lines (see ws_client.py and stream/screen.py).
     private func parse(_ line: String) {
-        if let r = line.range(of: "phone connected: ") {
-            phone = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let r = line.range(of: "paired phones: ") {
+            let name = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            pairedPhone = name == "none yet" ? nil : name
+        } else if let r = line.range(of: "phone connected: ") {
+            pairedPhone = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            phoneOpen = true
         } else if line.contains("phone disconnected: ") {
-            phone = nil
+            phoneOpen = false
         } else if line.contains("remote control: on") {
             controlled = true
         } else if line.contains("remote control: off") {
@@ -206,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if line.contains("connection lost") || line.contains("reconnecting in") {
             connected = false
             streaming = false
-            phone = nil
+            phoneOpen = false
             state = "Reconnecting…"
         } else if line.contains("Not paired") {
             state = "Not paired — choose Pair a phone"
@@ -220,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func agentExited(_ code: Int32) {
         process = nil
         connected = false
-        phone = nil
+        phoneOpen = false
         streaming = false
         controlled = false
         if quitting {
@@ -253,8 +258,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stateItem.title = "DeskPilot: \(state)"
         streamItem.title = controlled ? "● Your Mac is being controlled from your phone" : "● Your screen is being viewed"
         streamItem.isHidden = !streaming
-        phoneItem.title = "📱 \(phone ?? "") connected"
-        phoneItem.isHidden = phone == nil || !connected
+        if let name = pairedPhone {
+            phoneItem.title = phoneOpen && connected ? "📱 \(name) · connected now" : "📱 \(name) · paired (app not open)"
+        }
+        phoneItem.isHidden = pairedPhone == nil
         pauseItem.title = paused ? "Resume agent" : "Pause agent"
     }
 
