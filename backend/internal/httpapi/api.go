@@ -299,6 +299,7 @@ func (api *API) revokeDevice(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
+	api.hub.Remove(r.PathValue("id")) // tell the laptop now, not whenever it next reconnects
 	w.WriteHeader(http.StatusNoContent)
 }
 

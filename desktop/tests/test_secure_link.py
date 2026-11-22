@@ -142,3 +142,30 @@ def test_phone_record_roundtrip():
     rec, _ = make_phone()
     assert e2ee.Phone(**json.loads(json.dumps(rec.__dict__))) == rec
     assert time.time() > 0
+
+
+def test_forget_pairing_keeps_the_laptop_identity(monkeypatch):
+    import keyring
+
+    deleted = []
+    monkeypatch.setattr(Settings, "save", lambda self: None)
+    monkeypatch.setattr(keyring, "delete_password", lambda svc, name: deleted.append(name))
+    s = Settings(server_url="https://backend.test", device_id="dev-1")
+    pair.forget_pairing(s)
+    assert set(deleted) == {e2ee.PHONES, "device_token"} and s.device_id is None
+
+
+async def test_a_revoked_token_means_removed(monkeypatch):
+    """The backend answers 401 once the laptop was removed on the phone: stop, don't retry forever."""
+    import websockets
+    from websockets.http11 import Response
+
+    from deskpilot_agent.connection import ws_client
+
+    def refuse(*_a, **_k):
+        raise websockets.InvalidStatus(Response(401, "Unauthorized", websockets.Headers()))
+
+    monkeypatch.setattr(ws_client.websockets, "connect", refuse)
+    ch = ws_client.ControlChannel("https://backend.test", "old-token", lambda env: None)
+    with pytest.raises(ws_client.Removed):
+        await ch.run_forever()

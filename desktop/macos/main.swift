@@ -216,6 +216,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             state = "Reconnecting…"
         } else if line.contains("Not paired") {
             state = "Not paired — choose Pair a phone"
+            pairedPhone = nil
+            phoneOpen = false
+            if line.contains("removed from your account") {
+                state = "Removed on your phone — choose Pair a phone"
+                shownPairingOnce = true  // the user removed it on purpose: don't pop the pairing window
+            }
             if !shownPairingOnce {  // first run: walk the user straight into pairing
                 shownPairingOnce = true
                 showPairing()

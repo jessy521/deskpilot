@@ -133,3 +133,35 @@ func TestSilentLaptopGoesOffline(t *testing.T) {
 		t.Fatal("a laptop that stopped answering pings is still online")
 	}
 }
+
+// Removing a laptop from the account drops its live connection with StatusRemoved.
+func TestRemoveClosesTheLaptop(t *testing.T) {
+	h := New(nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		h.Serve(r.Context(), ws, "dev-1", Desktop)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	laptop, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer laptop.CloseNow()
+	for !h.Online("dev-1") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.Remove("dev-1")
+	for {
+		if _, _, err := laptop.Read(ctx); err != nil {
+			if websocket.CloseStatus(err) != StatusRemoved {
+				t.Fatalf("closed with %v, want StatusRemoved", err)
+			}
+			return
+		}
+	}
+}

@@ -121,6 +121,20 @@ def _finish(settings: Settings, identity, laptop_pub: bytes, secret: bytes, offe
     return phones[pid]
 
 
+def forget_pairing(settings: Settings) -> None:
+    """This laptop is no longer on an account: forget its phones and device token (its own identity key
+    stays, so pairing again is just scanning a new code)."""
+    import keyring
+
+    for name in (e2ee.PHONES, "device_token"):
+        try:
+            keyring.delete_password("deskpilot", name)
+        except keyring.errors.PasswordDeleteError:
+            pass
+    settings.device_id = None
+    settings.save()
+
+
 def run_cli(settings: Settings, as_json: bool = False) -> None:
     import json
     import sys

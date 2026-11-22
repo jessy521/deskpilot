@@ -9,7 +9,7 @@ from .agent.loop import Agent
 from .approvals import ApprovalBroker
 from .config import Settings, device_token
 from .connection.secure import SecureLink
-from .connection.ws_client import ControlChannel
+from .connection.ws_client import ControlChannel, Removed
 from .stream.screen import ScreenPublisher
 from .tools import default_registry
 
@@ -149,4 +149,12 @@ class Runtime:
         log.info("DeskPilot agent running (device %s)", self.settings.device_id)
         # warm the app/PATH index in the background so the first "open X" is instant
         self._warm = asyncio.create_task(asyncio.to_thread(_warm_discovery))
-        await self.channel.run_forever()
+        try:
+            await self.channel.run_forever()
+        except Removed:
+            # removed on the phone (or the account was deleted): this pairing is useless now
+            from .pair import forget_pairing
+
+            forget_pairing(self.settings)
+            raise SystemExit("Not paired: this laptop was removed from your account on the phone. "
+                             "Choose Pair a phone to pair again.") from None

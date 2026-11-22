@@ -161,6 +161,27 @@ func (h *Hub) unregister(c *Conn) {
 	}
 }
 
+// StatusRemoved closes a laptop's connection when it was removed from its account; it then gets 401
+// on reconnect and knows it's no longer paired.
+const StatusRemoved websocket.StatusCode = 4001
+
+// Remove drops every connection for a device that was just removed from its account.
+func (h *Hub) Remove(deviceID string) {
+	h.mu.RLock()
+	conns := []*Conn{}
+	if d := h.desktops[deviceID]; d != nil {
+		conns = append(conns, d)
+	}
+	for p := range h.phones[deviceID] {
+		conns = append(conns, p)
+	}
+	h.mu.RUnlock()
+	for _, c := range conns {
+		// in the background: Close waits for the other side's reply, which the read loop handles
+		go func(c *Conn) { _ = c.ws.Close(StatusRemoved, "removed from account") }(c)
+	}
+}
+
 // phonePresence tells the laptop how many phone apps are connected to it right now (no content, just a
 // count) so it can show "iPhone connected" in its menu bar.
 func (h *Hub) phonePresence(deviceID string) {
