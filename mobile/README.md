@@ -1,4 +1,4 @@
-# DeskPilot mobile (Flutter)
+# Lapwing mobile (Flutter)
 
 ```bash
 flutter create . --project-name deskpilot --org com.cusmat --platforms ios,android   # generates ios/ android/ (keeps lib/)

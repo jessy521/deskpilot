@@ -19,9 +19,9 @@ desktop-test:
 	cd desktop && .venv/bin/pytest -q
 
 desktop-run:
-	cd desktop && .venv/bin/deskpilot run
+	cd desktop && .venv/bin/lapwing run
 
-# Menu bar app (runs the agent; macOS permissions are granted to DeskPilot). Installs to ~/Applications.
+# Menu bar app (runs the agent; macOS permissions are granted to Lapwing). Installs to ~/Applications.
 desktop-app:
 	desktop/macos/build.sh
 

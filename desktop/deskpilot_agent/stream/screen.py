@@ -140,7 +140,7 @@ class ScreenPublisher:
             await grabber.open()
         except TimeoutError:
             log.warning("screen stream: screen capture isn't responding — is Screen Recording allowed for "
-                        "DeskPilot (System Settings → Privacy & Security → Screen Recording)?")
+                        "Lapwing (System Settings → Privacy & Security → Screen Recording)?")
             grabber.close()
             return
         mon, w, h = grabber.mon, grabber.w, grabber.h
@@ -215,7 +215,7 @@ class ScreenPublisher:
                     buf = await grabber.frame()
                 except TimeoutError:
                     if not stalled:
-                        log.warning("screen stream: capture stalled; is Screen Recording allowed for DeskPilot?")
+                        log.warning("screen stream: capture stalled; is Screen Recording allowed for Lapwing?")
                     stalled = True
                     continue
                 stalled = False

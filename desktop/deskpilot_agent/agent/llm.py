@@ -41,7 +41,7 @@ def build_router(settings: Settings) -> Router:
                            "model_info": {"id": p.name}})
 
     if not model_list:
-        raise RuntimeError("No usable LLM provider. Run `deskpilot setup` first.")
+        raise RuntimeError("No usable LLM provider. Run `lapwing setup` first.")
 
     return Router(
         model_list=model_list,

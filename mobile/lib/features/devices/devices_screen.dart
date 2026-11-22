@@ -50,7 +50,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       builder: (c) => AlertDialog(
         icon: const Icon(Icons.link_off),
         title: Text('${d.name} isn\'t paired'),
-        content: const Text('This phone isn\'t paired with this laptop. On the laptop, open the DeskPilot '
+        content: const Text('This phone isn\'t paired with this laptop. On the laptop, open the Lapwing '
             'menu and choose Pair a phone, then scan the code it shows.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not now')),
@@ -135,7 +135,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.link_off),
+              leading: const Icon(Icons.delete),
               title: const Text('Remove'),
               onTap: () {
                 Navigator.pop(c);
@@ -216,7 +216,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
               child: Padding(
                 padding: EdgeInsets.all(32),
                 child: Text(
-                    'No laptops yet.\n\nInstall DeskPilot on your laptop, choose Pair a phone, '
+                    'No laptops yet.\n\nInstall Lapwing on your laptop, choose Pair a phone, '
                     'then tap "Pair laptop" here and scan the code.',
                     textAlign: TextAlign.center),
               ),
@@ -234,7 +234,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                       subtitle: Text('Not paired · pair from the laptop',
                           style: TextStyle(color: Theme.of(context).colorScheme.error)),
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.link_off, size: 18, color: Theme.of(context).colorScheme.error),
+                        // Icon(Icons.link_off, size: 18, color: Theme.of(context).colorScheme.error),
                         IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _laptopMenu(d)),
                       ]),
                       onTap: () => _notPaired(d),

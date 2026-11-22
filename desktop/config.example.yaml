@@ -1,5 +1,5 @@
-# Copied to ~/.deskpilot/config.yaml by `deskpilot setup`. API keys are NOT stored here (Keychain).
-server_url: https://deskpilot.example.com
+# Copied to ~/.deskpilot/config.yaml by `lapwing setup`. API keys are NOT stored here (Keychain).
+server_url: https://lapwing.example.com
 providers:              # tried in this order; falls back on errors / rate limits
   - name: gemini
     model: gemini/gemini-2.5-flash

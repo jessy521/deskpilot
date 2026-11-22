@@ -7,7 +7,7 @@
 - **Exit:** a phone message round-trips through the laptop over mobile data ✅ (2026-11-20, real iPhone)
 
 ## Phase 1: Agent (weeks 2–3)
-- [x] LiteLLM router with Gemini → Groq → Ollama fallback; `deskpilot setup` wizard
+- [x] LiteLLM router with Gemini → Groq → Ollama fallback; `lapwing setup` wizard
 - [x] Tools: `run_shell`, `read_file`, `write_file`, `list_dir`, `open_app`, `open_url`, `screenshot`
 - [x] Approval flow end to end; audit log
 - [x] Streaming deltas + cancel
@@ -20,7 +20,7 @@
 - **Exit:** watch the agent work live from outside the home network
 
 ## Phase 3: Hardening (weeks 5–6)
-- [x] macOS menu bar app (`desktop/macos`, Swift wrapper so permissions belong to DeskPilot) + start at login
+- [x] macOS menu bar app (`desktop/macos`, Swift wrapper so permissions belong to Lapwing) + start at login
 - [ ] Reconnect/backoff everywhere; offline queue
 - [x] End-to-end encryption: chat, commands, approvals, live video and take-over input (safety code confirmed on the Mac)
 - [ ] Biometric lock in app; device revoke

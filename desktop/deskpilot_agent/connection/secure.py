@@ -29,7 +29,7 @@ class SecureLink:
         self.reload()
 
     def reload(self) -> None:
-        """Re-read paired phones (e.g. after `deskpilot pair` added one while the agent was running)."""
+        """Re-read paired phones (e.g. after `lapwing pair` added one while the agent was running)."""
         self.phones = self._load()
         for pid, ph in self.phones.items():
             if pid not in self.keys:

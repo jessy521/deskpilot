@@ -12,7 +12,7 @@ import 'e2ee.dart';
 Future<String> pairWithLink(ApiClient api, PairingLink link) async {
   String norm(String u) => u.replaceAll(RegExp(r'/+$'), '').toLowerCase();
   if (link.server.isNotEmpty && norm(link.server) != norm(AppConfig.apiBase)) {
-    throw Exception('That laptop uses a different DeskPilot server (${link.server}).');
+    throw Exception('That laptop uses a different Lapwing server (${link.server}).');
   }
   final me = await PhoneIdentity.load();
   final mac = await claimMac(link.secret, link.offerId, link.laptopPub, me.pub);

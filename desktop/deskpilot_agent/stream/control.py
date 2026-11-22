@@ -12,7 +12,7 @@ display, so they don't depend on the phone's screen size or zoom.
   {"t":"text","s":"hello"}                       type unicode text
   {"t":"key","k":"enter","mods":["cmd"]}         special key or shortcut
 
-macOS needs Accessibility permission for the app running the agent (DeskPilot.app);
+macOS needs Accessibility permission for the app running the agent (Lapwing.app);
 without it, posted events are silently dropped.
 """
 from __future__ import annotations
@@ -153,7 +153,7 @@ class QuartzBackend(InputBackend):
         return bool(self.AS.AXIsProcessTrusted())
 
     def request_trust(self) -> None:
-        # Shows the macOS "allow DeskPilot to control this computer" prompt once if not yet granted
+        # Shows the macOS "allow Lapwing to control this computer" prompt once if not yet granted
         if not self.trusted():
             self.AS.AXIsProcessTrustedWithOptions({self.AS.kAXTrustedCheckOptionPrompt: True})
 

@@ -29,7 +29,7 @@ class ScreenController extends ChangeNotifier {
   // Take-over state, as reported by the laptop
   bool controlOn = false;
   bool controlAllowed = true;
-  bool trusted = true; // macOS Accessibility permission granted to DeskPilot
+  bool trusted = true; // macOS Accessibility permission granted to Lapwing
   double screenW = 16, screenH = 10;
 
   ScreenController({required this.fetchToken, required this.mediaKey, required this.keys}) {

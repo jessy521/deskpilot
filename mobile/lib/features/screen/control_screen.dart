@@ -354,9 +354,9 @@ class _ControlScreenState extends State<ControlScreen> {
     final warn = !c.controlAllowed
         ? 'Remote control is turned off in the laptop settings (remote_control in ~/.deskpilot/config.yaml).'
         : (_control && !c.trusted)
-            ? 'Clicks and typing are blocked until you allow DeskPilot on your Mac: System Settings → '
-                'Privacy & Security → Accessibility → switch on DeskPilot. If it is already on, quit and '
-                'reopen DeskPilot from its menu bar icon.'
+            ? 'Clicks and typing are blocked until you allow Lapwing on your Mac: System Settings → '
+                'Privacy & Security → Accessibility → switch on Lapwing. If it is already on, quit and '
+                'reopen Lapwing from its menu bar icon.'
             : null;
     return SizedBox(
       width: 60,

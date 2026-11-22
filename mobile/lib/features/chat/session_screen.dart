@@ -146,7 +146,7 @@ class _SessionBodyState extends State<_SessionBody> {
         builder: (c) => AlertDialog(
           title: const Text('Lock your laptop?'),
           content: const Text('To unlock it remotely you\'ll need to type your Mac password yourself in '
-              'Take control. DeskPilot never stores it.'),
+              'Take control. Lapwing never stores it.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
             FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lock')),
@@ -201,7 +201,7 @@ class _NotPaired extends StatelessWidget {
             Text('Not paired', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(
-              'This phone was disconnected from this laptop. To use it again, open the DeskPilot menu on '
+              'This phone was disconnected from this laptop. To use it again, open the Lapwing menu on '
               'the laptop, choose Pair a phone, and scan the code it shows.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium,

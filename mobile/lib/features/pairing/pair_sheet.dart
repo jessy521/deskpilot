@@ -33,7 +33,7 @@ class _PairScreenState extends State<PairScreen> {
     if (_busy) return;
     final link = PairingLink.parse(raw);
     if (link == null) {
-      setState(() => _error = "That isn't a DeskPilot pairing code.");
+      setState(() => _error = "That isn't a Lapwing pairing code.");
       return;
     }
     setState(() {
@@ -64,7 +64,7 @@ class _PairScreenState extends State<PairScreen> {
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(20), children: [
           Text(
-              'On your laptop, open DeskPilot and choose Pair a phone (or run `deskpilot pair`). '
+              'On your laptop, open Lapwing and choose Pair a phone (or run `lapwing pair`). '
               'Then scan the QR code it shows.',
               style: text.bodyMedium),
           const SizedBox(height: 16),
@@ -98,7 +98,7 @@ class _PairScreenState extends State<PairScreen> {
               minLines: 2,
               maxLines: 4,
               decoration: InputDecoration(
-                labelText: 'Pairing link (deskpilot://pair?…)',
+                labelText: 'Pairing link (lapwing://pair?…)',
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
                   tooltip: 'Paste',

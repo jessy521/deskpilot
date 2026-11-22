@@ -1,4 +1,4 @@
-# DeskPilot
+# Lapwing
 
 Chat with your laptop from your phone. An AI agent on the laptop runs what you ask, and you watch it happen live on screen. It works from anywhere, not only on the same Wi-Fi.
 
@@ -30,10 +30,10 @@ make backend-run                # :8080
 # 2. Desktop agent (on your Mac)
 cd desktop && python -m venv .venv && source .venv/bin/activate
 pip install -e .
-deskpilot setup                 # pick free LLM provider(s), store keys in Keychain
+lapwing setup                 # pick free LLM provider(s), store keys in Keychain
 # in the mobile app: Devices → "Pair new laptop" → shows a 6-digit code
-deskpilot pair --server http://localhost:8080 --code 123456
-deskpilot run
+lapwing pair --server http://localhost:8080 --code 123456
+lapwing run
 
 # 3. Mobile app
 cd mobile && flutter pub get && flutter run --dart-define=API_BASE=http://<your-ip>:8080

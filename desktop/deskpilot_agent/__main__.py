@@ -1,4 +1,4 @@
-"""CLI: deskpilot setup | pair | phones | run | status | unpair"""
+"""CLI: lapwing setup | pair | phones | run | status | unpair"""
 from __future__ import annotations
 
 import argparse
@@ -26,13 +26,13 @@ def cmd_phones(args: argparse.Namespace) -> None:
         want = args.remove.lower()
         match = [p for p in phones.values() if p.id.lower().startswith(want) or p.name.lower() == want]
         if len(match) != 1:
-            raise SystemExit(f"No single phone matches {args.remove!r}. Run `deskpilot phones` to list them.")
+            raise SystemExit(f"No single phone matches {args.remove!r}. Run `lapwing phones` to list them.")
         del phones[match[0].id]
         e2ee.save_phones(phones)
-        print(f"Removed {match[0].name}. It can no longer reach this laptop (restart DeskPilot to apply now).")
+        print(f"Removed {match[0].name}. It can no longer reach this laptop (restart Lapwing to apply now).")
         return
     if not phones:
-        print("No phones paired. Run `deskpilot pair`.")
+        print("No phones paired. Run `lapwing pair`.")
     for p in phones.values():
         print(f"{p.id}  {p.name}")
 
@@ -68,11 +68,11 @@ def cmd_unpair(_: argparse.Namespace) -> None:
     s.device_id = None
     s.save()
     print("Unpaired. Also remove this laptop in the phone app (long-press it → Remove). "
-          "Run `deskpilot pair` to pair again.")
+          "Run `lapwing pair` to pair again.")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="deskpilot")
+    ap = argparse.ArgumentParser(prog="lapwing")
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup", help="configure free LLM providers").set_defaults(fn=cmd_setup)

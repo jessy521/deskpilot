@@ -1,4 +1,4 @@
-"""`deskpilot setup`: pick free LLM providers, store keys in Keychain, test a tool call."""
+"""`lapwing setup`: pick free LLM providers, store keys in Keychain, test a tool call."""
 from __future__ import annotations
 
 import asyncio
@@ -33,8 +33,8 @@ def ollama_running() -> bool:
 
 def run_wizard() -> None:
     s = Settings.load()
-    console.rule("[bold]DeskPilot setup")
-    console.print("DeskPilot uses free LLM tiers by default. You can add several — "
+    console.rule("[bold]Lapwing setup")
+    console.print("Lapwing uses free LLM tiers by default. You can add several — "
                   "if one hits its rate limit, the next one is used.\n")
     console.print("[yellow]Note:[/] free API tiers may log prompts. Use Private mode (Ollama only) "
                   "for sensitive work.\n")
@@ -57,7 +57,7 @@ def run_wizard() -> None:
                 chosen.append(p)
 
     if not chosen:
-        console.print("[red]No provider configured.[/] Re-run `deskpilot setup`.")
+        console.print("[red]No provider configured.[/] Re-run `lapwing setup`.")
         return
 
     s.providers = chosen

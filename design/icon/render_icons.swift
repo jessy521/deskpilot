@@ -1,10 +1,10 @@
-// Renders every DeskPilot app icon from one vector drawing (concept "B · Taking off": a paper plane
+// Renders every Lapwing app icon from one vector drawing (concept "B · Taking off": a paper plane
 // leaving a laptop screen on a dashed flight path). Run from the repo root:
 //
 //   swift design/icon/render_icons.swift
 //
 // Writes the iPhone, Android (legacy + adaptive) and Mac (.icns) icons in place. The same geometry is
-// in deskpilot-icon.svg for design tools. Coordinates are on a 128 × 128 grid.
+// in lapwing-icon.svg for design tools. Coordinates are on a 128 × 128 grid.
 import AppKit
 import ImageIO
 

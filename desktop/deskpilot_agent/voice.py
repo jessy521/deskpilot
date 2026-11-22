@@ -91,7 +91,7 @@ async def transcribe(settings: Settings, audio: bytes, mime: str = "audio/mp4",
 
     gemini_key = get_secret("llm_key:gemini")
     if not gemini_key:
-        raise VoiceError("no AI key for voice: add a Gemini or Groq key with `deskpilot setup`")
+        raise VoiceError("no AI key for voice: add a Gemini or Groq key with `lapwing setup`")
     model = next((p.model for p in settings.providers if p.name == "gemini"), "gemini/gemini-2.5-flash")
     data = base64.b64encode(audio).decode()
     follow = f' This clip continues right after: "{context}". Transcribe only the new words.' if context else ""

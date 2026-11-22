@@ -1,6 +1,6 @@
 """Lock the Mac, wake its display, and report whether it's locked.
 
-Unlocking is deliberately not automated: DeskPilot never stores the login password. To unlock remotely,
+Unlocking is deliberately not automated: Lapwing never stores the login password. To unlock remotely,
 wake the screen and type the password yourself with the take-over keyboard (end-to-end encrypted).
 """
 from __future__ import annotations
@@ -83,7 +83,7 @@ class ScreenLock(Tool):
         if action == "lock":
             ok = await asyncio.to_thread(lock_screen)
             msg = "the Mac is now locked" if ok else ("tried to lock, but the Mac doesn't report locked "
-                                                      "(check Accessibility permission for DeskPilot)")
+                                                      "(check Accessibility permission for Lapwing)")
             return ToolResult(ok, msg, "locked" if ok else "lock failed")
         if action == "wake":
             await asyncio.to_thread(wake_display)

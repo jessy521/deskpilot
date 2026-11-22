@@ -49,7 +49,7 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Icon(Icons.laptop_mac, size: 64),
                 const SizedBox(height: 12),
-                Text('DeskPilot', textAlign: TextAlign.center, style: text.headlineMedium),
+                Text('Lapwing', textAlign: TextAlign.center, style: text.headlineMedium),
                 const SizedBox(height: 4),
                 Text('Your laptop, from your phone. End-to-end encrypted.',
                     textAlign: TextAlign.center, style: text.bodySmall),

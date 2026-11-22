@@ -47,7 +47,7 @@ async def test_only_paired_phones_get_through_and_each_gets_its_own_copy():
     # unencrypted commands are dropped outright
     assert await link.receive({"type": "chat.user", "payload": {"text": "rm -rf ~"}}) is None
 
-    # B gets paired while the agent runs (e.g. `deskpilot pair` in another process): picked up on demand
+    # B gets paired while the agent runs (e.g. `lapwing pair` in another process): picked up on demand
     store[b.id] = b
     env = await link.receive({"type": "e2ee.msg", "payload": {"from": b.id, "c": b_keys.seal_json(
         {"type": "stream.start"}, "p2d")}})

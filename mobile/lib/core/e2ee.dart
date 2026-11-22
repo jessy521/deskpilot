@@ -141,7 +141,7 @@ class PairKeys {
   }
 }
 
-/// The pairing link a laptop shows as a QR code: deskpilot://pair?v=1&u=&o=&t=&x=&k=&n=
+/// The pairing link a laptop shows as a QR code: lapwing://pair?v=1&u=&o=&t=&x=&k=&n=
 class PairingLink {
   final String server, offerId, claimToken, laptopName;
   final List<int> secret, laptopPub;
@@ -149,7 +149,7 @@ class PairingLink {
 
   static PairingLink? parse(String raw) {
     final uri = Uri.tryParse(raw.trim());
-    if (uri == null || uri.scheme != 'deskpilot' || uri.host != 'pair') return null;
+    if (uri == null || uri.scheme != 'lapwing' || uri.host != 'pair') return null;
     final q = uri.queryParameters;
     try {
       final secret = b64ud(q['x'] ?? ''), pub = b64ud(q['k'] ?? '');

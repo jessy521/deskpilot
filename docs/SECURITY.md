@@ -32,8 +32,8 @@ account of the first phone that scans its QR code.
 
 Pairing is the key exchange; there is no unencrypted mode.
 
-1. The laptop has a long-term X25519 identity (macOS Keychain). `deskpilot pair` / **Pair a phone** shows a
-   QR code: `deskpilot://pair?u=<server>&o=<offer>&t=<claim token>&x=<secret>&k=<laptop key>&n=<name>`.
+1. The laptop has a long-term X25519 identity (macOS Keychain). `lapwing pair` / **Pair a phone** shows a
+   QR code: `lapwing://pair?u=<server>&o=<offer>&t=<claim token>&x=<secret>&k=<laptop key>&n=<name>`.
    The laptop sends the backend only **hashes** of the claim token and of its future device token.
 2. The signed-in phone scans it, derives the pair key `K = HKDF(X25519(phone, laptop) ‖ x, salt =
    SHA-256(transcript))` and claims the offer with its public key and `HMAC(x, transcript)`.
@@ -50,7 +50,7 @@ its own channel, so a removed phone can't watch later sessions.
 What the backend still sees: which account owns which laptop, laptop names (shown in the device list),
 that devices talk, message sizes and timing. The laptop and phone see everything (they're the endpoints).
 
-Manage: `deskpilot phones` (list), `deskpilot phones --remove <id>`, `deskpilot unpair` (forget all keys).
+Manage: `lapwing phones` (list), `lapwing phones --remove <id>`, `lapwing unpair` (forget all keys).
 Implementation: `desktop/deskpilot_agent/e2ee.py`, `pair.py`, `connection/secure.py`,
 `mobile/lib/core/e2ee.dart`, `pairing.dart`, `backend/internal/pairing`; shared test vectors in
 `desktop/tests/test_e2ee.py` and `mobile/test/e2ee_test.dart`.

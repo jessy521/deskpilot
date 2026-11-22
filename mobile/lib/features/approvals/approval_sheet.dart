@@ -33,7 +33,7 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
     final detail = r.name == 'run_shell'
         ? (r.args['command'] as String? ?? '')
         : const JsonEncoder.withIndent('  ').convert(r.args);
-    // Tools that explain themselves (e.g. "Let DeskPilot control Spotify for this task") get a plain title.
+    // Tools that explain themselves (e.g. "Let Lapwing control Spotify for this task") get a plain title.
     final explained = r.reason.isNotEmpty && !r.reason.startsWith('Agent wants to run');
     final isUi = r.name.startsWith('ui_');
 

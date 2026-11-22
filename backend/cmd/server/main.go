@@ -36,7 +36,7 @@ func main() {
 	srv := &http.Server{Addr: cfg.Addr, Handler: api.Routes(), ReadHeaderTimeout: 10 * time.Second}
 
 	go func() {
-		slog.Info("deskpilot backend listening", "addr", cfg.Addr)
+		slog.Info("lapwing backend listening", "addr", cfg.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
 		}

@@ -1,7 +1,7 @@
 """Pair this laptop with a phone via a QR code (see e2ee.py for why this is safe against the backend).
 
-  deskpilot pair           → shows a QR code in the terminal; scan it with the DeskPilot app
-  deskpilot pair --json    → the same as JSON lines, for the menu bar app to draw its own QR window
+  lapwing pair           → shows a QR code in the terminal; scan it with the Lapwing app
+  lapwing pair --json    → the same as JSON lines, for the menu bar app to draw its own QR window
 
 Used for the first phone (which also puts this laptop on that phone's account) and for adding more phones.
 """
@@ -75,7 +75,7 @@ async def pair(settings: Settings, on_qr: Callable[[str, float], None],
         offer = r.json()
         offer_id = offer["offer_id"]
         # Everything the phone needs. The secret (x) and laptop key (k) never go to the backend.
-        url = "deskpilot://pair?" + urlencode({
+        url = "lapwing://pair?" + urlencode({
             "v": 1, "u": server, "o": offer_id, "t": claim_token,
             "x": e2ee.b64ue(secret), "k": e2ee.b64ue(laptop_pub), "n": name}, quote_via=quote)
         expires = time.time() + 600
@@ -149,7 +149,7 @@ def run_cli(settings: Settings, as_json: bool = False) -> None:
             segno.make(url, error="m").terminal(compact=True)
         except ImportError:
             pass
-        print("\nScan this with the DeskPilot app (Pair laptop → Scan). It expires in 10 minutes.")
+        print("\nScan this with the Lapwing app (Pair laptop → Scan). It expires in 10 minutes.")
         print(f"No camera? Paste this link in the app instead:\n{url}\n", flush=True)
 
     try:

@@ -28,7 +28,7 @@ class Runtime:
     def __init__(self, settings: Settings):
         token = device_token()
         if not token or not settings.device_id:
-            raise SystemExit("Not paired. Run `deskpilot pair` and scan the QR code with the DeskPilot app.")
+            raise SystemExit("Not paired. Run `lapwing pair` and scan the QR code with the Lapwing app.")
         self.settings = settings
         self.channel = ControlChannel(settings.server_url, token, self.on_message)
         # everything to/from phones is end-to-end encrypted, one key per paired phone
@@ -146,7 +146,7 @@ class Runtime:
         await self.link.send("system.status", {"action": action, "locked": locked, "display_asleep": asleep}, sid)
 
     async def run(self) -> None:
-        log.info("DeskPilot agent running (device %s)", self.settings.device_id)
+        log.info("Lapwing agent running (device %s)", self.settings.device_id)
         # warm the app/PATH index in the background so the first "open X" is instant
         self._warm = asyncio.create_task(asyncio.to_thread(_warm_discovery))
         try:

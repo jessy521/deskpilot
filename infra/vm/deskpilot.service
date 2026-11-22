@@ -1,5 +1,5 @@
 [Unit]
-Description=DeskPilot backend
+Description=Lapwing backend
 After=network-online.target
 Wants=network-online.target
 

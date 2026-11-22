@@ -1,8 +1,8 @@
-// DeskPilot menu bar app.
+// Lapwing menu bar app.
 //
-// Runs the Python agent (`deskpilot run`) as a child process. Because this signed .app is the
+// Runs the Python agent (`lapwing run`) as a child process. Because this signed .app is the
 // "responsible process", macOS permission prompts (Screen Recording, Automation, files) name
-// DeskPilot, and grants belong to DeskPilot rather than to Terminal or whichever app launched it.
+// Lapwing, and grants belong to Lapwing rather than to Terminal or whichever app launched it.
 import AppKit
 import CoreImage
 import ServiceManagement
@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // "Pair a phone…" when none is paired, "Disconnect <phone>…" when one is (one phone per Mac)
     private let pairItem = NSMenuItem(title: "Pair a phone…", action: #selector(pairOrDisconnect), keyEquivalent: "")
     private var pairedPhone: String? { didSet { refresh() } }  // the phone paired with this Mac
-    private var phoneOpen = false { didSet { refresh() } }  // its DeskPilot app is open right now
+    private var phoneOpen = false { didSet { refresh() } }  // its Lapwing app is open right now
     private let pauseItem = NSMenuItem(title: "Pause agent", action: #selector(togglePause), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Start at login", action: #selector(toggleLogin), keyEquivalent: "")
     private let awakeItem = NSMenuItem(title: "Keep Mac awake", action: #selector(toggleAwake), keyEquivalent: "")
@@ -62,11 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loginItem.target = self
         menu.addItem(loginItem)
         awakeItem.target = self
-        awakeItem.toolTip = "Stops the Mac sleeping while DeskPilot runs, so your phone can always reach it. "
+        awakeItem.toolTip = "Stops the Mac sleeping while Lapwing runs, so your phone can always reach it. "
             + "The display can still turn off. Closing the lid on battery still sleeps."
         menu.addItem(awakeItem)
         menu.addItem(.separator())
-        let quit = item("Quit DeskPilot", #selector(quitApp))
+        let quit = item("Quit Lapwing", #selector(quitApp))
         quit.keyEquivalent = "q"
         menu.addItem(quit)
         statusItem.menu = menu
@@ -256,15 +256,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refresh() {
         guard let button = statusItem?.button else { return }
-        // idle: DeskPilot's own outline mark; while someone watches or controls the Mac, a status sign
-        let image = controlled ? NSImage(systemSymbolName: "hand.tap.fill", accessibilityDescription: "DeskPilot")
-            : streaming ? NSImage(systemSymbolName: "eye.circle.fill", accessibilityDescription: "DeskPilot")
+        // idle: Lapwing's own outline mark; while someone watches or controls the Mac, a status sign
+        let image = controlled ? NSImage(systemSymbolName: "hand.tap.fill", accessibilityDescription: "Lapwing")
+            : streaming ? NSImage(systemSymbolName: "eye.circle.fill", accessibilityDescription: "Lapwing")
             : Self.menuBarMark
         image?.isTemplate = true
         button.image = image
         button.appearsDisabled = !connected
-        button.toolTip = "DeskPilot: \(state)"
-        stateItem.title = "DeskPilot: \(state)"
+        button.toolTip = "Lapwing: \(state)"
+        stateItem.title = "Lapwing: \(state)"
         streamItem.title = controlled ? "● Your Mac is being controlled from your phone" : "● Your screen is being viewed"
         streamItem.isHidden = !streaming
         if let name = pairedPhone {
@@ -275,8 +275,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pauseItem.title = paused ? "Resume agent" : "Pause agent"
     }
 
-    /// The DeskPilot mark as a menu bar template image: a paper plane taking off from a laptop, in
-    /// outline (design/icon/deskpilot-menubar.svg). Drawn as vectors so it's sharp on every display.
+    /// The Lapwing mark as a menu bar template image: a paper plane taking off from a laptop, in
+    /// outline (design/icon/lapwing-menubar.svg). Drawn as vectors so it's sharp on every display.
     static let menuBarMark: NSImage = {
         let img = NSImage(size: NSSize(width: 22, height: 16), flipped: true) { _ in
             NSColor.black.setStroke()
@@ -309,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return true
         }
         img.isTemplate = true
-        img.accessibilityDescription = "DeskPilot"
+        img.accessibilityDescription = "Lapwing"
         return img
     }()
 
@@ -415,7 +415,7 @@ app.setActivationPolicy(.accessory)  // menu bar only, no Dock icon
 app.run()
 
 
-/// "Pair a phone" window: runs `deskpilot pair --json`, draws the QR code it returns, and reports success.
+/// "Pair a phone" window: runs `lapwing pair --json`, draws the QR code it returns, and reports success.
 /// The QR carries a one-time secret and this Mac's public key, so the phone that scans it is end-to-end
 /// encrypted with this Mac from its first message.
 final class PairWindow: NSObject, NSWindowDelegate {
@@ -436,7 +436,7 @@ final class PairWindow: NSObject, NSWindowDelegate {
         super.init()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 520),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "DeskPilot"
+        window.title = "Lapwing"
         window.isReleasedWhenClosed = false
         window.delegate = self
         title.font = .boldSystemFont(ofSize: 18)
@@ -501,7 +501,7 @@ final class PairWindow: NSObject, NSWindowDelegate {
                 link = obj["url"] as? String ?? ""
                 image.image = qrImage(link)
                 copyButton.isHidden = false
-                status.stringValue = "In the DeskPilot app on your phone, tap Pair laptop and scan this code.\n" +
+                status.stringValue = "In the Lapwing app on your phone, tap Pair laptop and scan this code.\n" +
                     "It works once and expires in 10 minutes.\n" +
                     "This Mac works with one phone: a new phone replaces the one paired now."
             case "paired":

@@ -60,12 +60,12 @@ void main() {
   test('pairing links are parsed and validated', () {
     final x = b64u(secret), kk = b64u(List.filled(32, 9));
     final link =
-        PairingLink.parse('deskpilot://pair?v=1&u=https%3A%2F%2Fs.example&o=off&t=tok&x=$x&k=$kk&n=Jess%27s%20Mac');
+        PairingLink.parse('lapwing://pair?v=1&u=https%3A%2F%2Fs.example&o=off&t=tok&x=$x&k=$kk&n=Jess%27s%20Mac');
     expect(link, isNotNull);
     expect(link!.server, 'https://s.example');
     expect(link.laptopName, "Jess's Mac");
     expect(link.secret, secret);
     expect(PairingLink.parse('https://evil.example/pair?o=1'), isNull);
-    expect(PairingLink.parse('deskpilot://pair?o=off&t=tok&x=short&k=$kk'), isNull);
+    expect(PairingLink.parse('lapwing://pair?o=off&t=tok&x=short&k=$kk'), isNull);
   });
 }

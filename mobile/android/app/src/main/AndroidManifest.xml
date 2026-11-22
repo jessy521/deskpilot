@@ -11,7 +11,7 @@
     <!-- Voice input (asked for only when you tap the mic) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <application
-        android:label="DeskPilot"
+        android:label="Lapwing"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

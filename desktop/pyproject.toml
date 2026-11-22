@@ -1,7 +1,7 @@
 [project]
 name = "deskpilot-agent"
 version = "0.1.0"
-description = "DeskPilot desktop agent: runs tasks from your phone and streams your screen"
+description = "Lapwing desktop agent: runs tasks from your phone and streams your screen"
 requires-python = ">=3.11"
 dependencies = [
   # Pin exact versions + use hash-locked installs before shipping (see docs/SECURITY.md)
@@ -26,7 +26,7 @@ dependencies = [
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
 
 [project.scripts]
-deskpilot = "deskpilot_agent.__main__:main"
+lapwing = "deskpilot_agent.__main__:main"
 
 [build-system]
 requires = ["hatchling"]
