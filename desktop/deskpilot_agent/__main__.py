@@ -38,7 +38,11 @@ def cmd_phones(args: argparse.Namespace) -> None:
 
 
 def cmd_run(_: argparse.Namespace) -> None:
+    import faulthandler
+
     from .runtime import Runtime
+
+    faulthandler.enable()  # if a system call ever crashes the process, print where instead of exiting silently
 
     asyncio.run(Runtime(Settings.load()).run())
 

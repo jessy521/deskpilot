@@ -16,12 +16,34 @@ DESKTOP_SWITCHDESKTOP = 0x0100
 CREATE_NO_WINDOW = 0x08000000  # don't flash a console window when running PowerShell
 
 
+_dlls: dict[str, ctypes.CDLL] = {}
+
+
 def _user32():
-    return ctypes.windll.user32  # type: ignore[attr-defined]
+    """user32 with every function we call declared. Without argtypes/restype, ctypes treats handles and
+    pointers as 32-bit ints, which corrupts them on 64-bit Windows and can crash the process silently."""
+    if "user32" not in _dlls:
+        from ctypes import wintypes as w
+
+        u = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
+        u.LockWorkStation.argtypes, u.LockWorkStation.restype = [], w.BOOL
+        u.OpenInputDesktop.argtypes, u.OpenInputDesktop.restype = [w.DWORD, w.BOOL, w.DWORD], w.HANDLE
+        u.CloseDesktop.argtypes, u.CloseDesktop.restype = [w.HANDLE], w.BOOL
+        u.SendInput.argtypes, u.SendInput.restype = [w.UINT, ctypes.c_void_p, ctypes.c_int], w.UINT
+        u.SetCursorPos.argtypes, u.SetCursorPos.restype = [ctypes.c_int, ctypes.c_int], w.BOOL
+        u.SetProcessDPIAware.argtypes, u.SetProcessDPIAware.restype = [], w.BOOL
+        _dlls["user32"] = u
+    return _dlls["user32"]
 
 
 def _kernel32():
-    return ctypes.windll.kernel32  # type: ignore[attr-defined]
+    if "kernel32" not in _dlls:
+        from ctypes import wintypes as w
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        k.SetThreadExecutionState.argtypes, k.SetThreadExecutionState.restype = [w.DWORD], w.DWORD
+        _dlls["kernel32"] = k
+    return _dlls["kernel32"]
 
 
 def lock() -> bool:
@@ -79,7 +101,7 @@ VK_MODS = {"cmd": 0x11, "ctrl": 0x11, "shift": 0x10, "alt": 0x12}
 
 def _send(*inputs: _Input) -> None:
     arr = (_Input * len(inputs))(*inputs)
-    _user32().SendInput(len(inputs), arr, ctypes.sizeof(_Input))
+    _user32().SendInput(len(inputs), ctypes.byref(arr), ctypes.sizeof(_Input))
 
 
 def _mouse(flag: str, data: int = 0) -> _Input:
@@ -181,7 +203,9 @@ def set_brightness(percent: int) -> int | None:
 def dpi_aware() -> None:
     """Work in real pixels, so screen capture and pointer positions agree on scaled (125 %, 150 %) displays."""
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # type: ignore[attr-defined]  # per-monitor aware
+        shcore = ctypes.WinDLL("shcore")  # type: ignore[attr-defined]
+        shcore.SetProcessDpiAwareness.argtypes, shcore.SetProcessDpiAwareness.restype = [ctypes.c_int], ctypes.c_long
+        shcore.SetProcessDpiAwareness(2)  # per-monitor aware
     except (AttributeError, OSError):
         try:
             _user32().SetProcessDPIAware()

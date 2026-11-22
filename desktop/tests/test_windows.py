@@ -76,3 +76,12 @@ def test_mac_only_tools_are_not_offered_on_windows(monkeypatch):
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows struct layout")
 def test_input_struct_matches_windows():
     assert ctypes.sizeof(win._Input) == (40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real Windows calls")
+def test_windows_calls_run_without_crashing():
+    assert win.is_locked() in (True, False)  # CI may have no interactive desktop; it must just not crash
+    win.keep_awake(True)
+    win.keep_awake(False)
+    win.dpi_aware()
+    win.wake_display()
