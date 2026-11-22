@@ -1,0 +1,65 @@
+# Lapwing on Windows (preview)
+
+The laptop agent runs on Windows 10 and 11. For now you start it from a terminal; a tray icon and a
+one-click installer come next.
+
+## What works
+
+| Feature | Windows |
+|---|---|
+| Chat with the AI agent, approvals, voice input | Yes |
+| QR pairing, end-to-end encryption | Yes |
+| Live screen on the phone | Yes |
+| Take control (tap, drag, scroll, type, shortcuts) | Yes: the phone's ⌘ acts as Ctrl |
+| Open apps (Start menu) and websites (any browser) | Yes |
+| PowerShell commands (read-only ones run without asking) | Yes |
+| Lock, wake screen, laptop brightness | Yes |
+| Keeps the PC from idle-sleeping while running | Yes |
+| Clicking inside apps for you, media control, volume | Not yet: the agent hands over to Take control |
+
+Windows doesn't let a normal app control windows running as administrator (UAC prompts, admin tools).
+Take control can't click those, by design.
+
+## Set up
+
+1. Install **Python 3.12** from [python.org](https://www.python.org/downloads/windows/) and tick
+   **"Add python.exe to PATH"** in the installer. Install **Git** from [git-scm.com](https://git-scm.com).
+2. Open **PowerShell** and run:
+
+   ```powershell
+   git clone https://github.com/jessy521/deskpilot.git lapwing
+   cd lapwing\desktop
+   py -3.12 -m venv .venv
+   .venv\Scripts\pip install -e .
+   ```
+
+3. Add the free AI keys (Gemini, Groq…), the same way as on the Mac:
+
+   ```powershell
+   .venv\Scripts\lapwing setup
+   ```
+
+4. Pair your phone: this shows a QR code in the terminal (use **Windows Terminal** for a crisp code).
+   In the Lapwing app tap **Pair laptop** and scan it.
+
+   ```powershell
+   .venv\Scripts\lapwing pair --server https://deskpilot.duckdns.org
+   ```
+
+5. Start the agent and keep the window open:
+
+   ```powershell
+   .venv\Scripts\lapwing run
+   ```
+
+The first time, Windows Firewall may ask about Python: allow it on private networks.
+
+Settings and the log live in `%USERPROFILE%\.deskpilot\`; keys are stored in Windows Credential Manager.
+
+## Updating
+
+```powershell
+cd lapwing
+git pull
+desktop\.venv\Scripts\pip install -e desktop
+```

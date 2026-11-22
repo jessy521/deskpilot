@@ -5,18 +5,18 @@ Opening things is low risk; quitting apps, raw AppleScript and Terminal commands
 from __future__ import annotations
 
 import asyncio
-import platform
+import os
 import re
 import shlex
 import time
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
+from .. import win
 from ..config import HOME
+from ..osinfo import IS_MAC, IS_WINDOWS
 from . import discovery
 from .base import Risk, Tool, ToolResult
-
-IS_MAC = platform.system() == "Darwin"
 
 
 async def _run(*args: str, timeout: float = 30) -> tuple[int, str]:
@@ -70,11 +70,17 @@ class OpenApp(Tool):
     risk = "low"
 
     async def run(self, name: str) -> ToolResult:
-        if r := _mac_only():
-            return r
+        if not (IS_MAC or IS_WINDOWS):
+            return ToolResult(False, "only implemented for macOS and Windows", "unsupported")
         app = await asyncio.to_thread(discovery.exact_app, name)
         if app is None:
             return ToolResult(False, await _suggestions(name), "not found")
+        if IS_WINDOWS:  # the Start-menu shortcut launches it (or focuses it, for single-instance apps)
+            try:
+                await asyncio.to_thread(os.startfile, app.path)  # type: ignore[attr-defined]
+            except OSError as e:
+                return ToolResult(False, f"couldn't open {app.name}: {e}", "open failed")
+            return ToolResult(True, f"opened {app.name}", f"open {app.name}")
         code, out = await _run("open", "-a", app.path)
         return ToolResult(code == 0, out or f"opened {app.name}", f"open {app.name}")
 
@@ -92,6 +98,21 @@ class OpenURL(Tool):
     async def run(self, url: str, browser: str | None = None) -> ToolResult:
         if urlparse(url).scheme not in ("http", "https"):
             return ToolResult(False, "only http(s) URLs are allowed", "blocked")
+        if IS_WINDOWS:
+            if browser:
+                app = await asyncio.to_thread(discovery.exact_app, browser)
+                if app is None:
+                    return ToolResult(False, await _suggestions(browser), "browser not found")
+                # the browser's shortcut, with the URL as its argument (single quotes: no shell expansion)
+                q = lambda v: "'" + v.replace("'", "''") + "'"  # noqa: E731
+                code, out = await asyncio.to_thread(
+                    win.powershell, f"Start-Process -FilePath {q(app.path)} -ArgumentList {q(url)}")
+                return ToolResult(code == 0, out or f"opened {url}", f"opened {urlparse(url).netloc}")
+            try:
+                await asyncio.to_thread(os.startfile, url)  # type: ignore[attr-defined]  # default browser
+            except OSError as e:
+                return ToolResult(False, f"couldn't open {url}: {e}", "open failed")
+            return ToolResult(True, f"opened {url}", f"opened {urlparse(url).netloc}")
         if not IS_MAC:
             code, out = await _run("xdg-open", url)
             return ToolResult(code == 0, out or f"opened {url}", "opened url")

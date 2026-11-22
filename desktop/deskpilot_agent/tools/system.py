@@ -1,4 +1,4 @@
-"""Lock the Mac, wake its display, and report whether it's locked.
+"""Lock the computer, wake its display, and report whether it's locked (macOS and Windows).
 
 Unlocking is deliberately not automated: Lapwing never stores the login password. To unlock remotely,
 wake the screen and type the password yourself with the take-over keyboard (end-to-end encrypted).
@@ -6,17 +6,18 @@ wake the screen and type the password yourself with the take-over keyboard (end-
 from __future__ import annotations
 
 import asyncio
-import platform
 import subprocess
 import time
 
+from .. import win
+from ..osinfo import COMPUTER, IS_MAC, IS_WINDOWS
 from .base import Risk, Tool, ToolResult
-
-IS_MAC = platform.system() == "Darwin"
 
 
 def is_locked() -> bool | None:
-    """True/False on macOS (the session dict only carries the flag while locked), None elsewhere."""
+    """True/False on macOS (the session dict only carries the flag while locked) and Windows, else None."""
+    if IS_WINDOWS:
+        return win.is_locked()
     if not IS_MAC:
         return None
     import Quartz
@@ -34,6 +35,9 @@ def display_asleep() -> bool | None:
 
 
 def wake_display() -> None:
+    if IS_WINDOWS:
+        win.wake_display()
+        return
     # declares user activity for 2 s: turns the display on (doesn't unlock)
     subprocess.run(["caffeinate", "-u", "-t", "2"], timeout=10, check=False)
 
@@ -41,6 +45,14 @@ def wake_display() -> None:
 def lock_screen() -> bool:
     """Lock now with the system shortcut ⌃⌘Q; fall back to sleeping the display (locks when
     'require password after sleep' is immediate). Returns whether the Mac reports locked."""
+    if IS_WINDOWS:
+        if not win.lock():
+            return False
+        for _ in range(15):
+            time.sleep(0.2)
+            if win.is_locked():
+                return True
+        return bool(win.is_locked())
     from ..stream.control import KEYCODES, QuartzBackend
 
     QuartzBackend().key(KEYCODES["q"], ["ctrl", "cmd"])
@@ -60,7 +72,7 @@ def status_text() -> str:
 
 class ScreenLock(Tool):
     name = "screen_lock"
-    description = ("Lock the Mac's screen ('lock'), turn its display on ('wake'), or check whether it's locked "
+    description = (f"Lock the {COMPUTER}'s screen ('lock'), turn its display on ('wake'), or check whether it's locked "
                    "('status'). Unlocking needs the user's password: never ask for it — tell the user to wake the "
                    "screen and type it themselves with Take control (offer hand_over).")
     parameters = {"type": "object",
@@ -74,16 +86,17 @@ class ScreenLock(Tool):
 
     def approval_reason(self, args: dict) -> str | None:
         if args.get("action") == "lock":
-            return "Lock your Mac? You'll need your password to unlock it."
+            return f"Lock your {COMPUTER}? You'll need your password to unlock it."
         return None
 
     async def run(self, action: str) -> ToolResult:
-        if not IS_MAC:
-            return ToolResult(False, "only implemented for macOS", "unsupported")
+        if not (IS_MAC or IS_WINDOWS):
+            return ToolResult(False, "only implemented for macOS and Windows", "unsupported")
         if action == "lock":
             ok = await asyncio.to_thread(lock_screen)
-            msg = "the Mac is now locked" if ok else ("tried to lock, but the Mac doesn't report locked "
-                                                      "(check Accessibility permission for Lapwing)")
+            hint = "(check Accessibility permission for Lapwing)" if IS_MAC else ""
+            msg = (f"the {COMPUTER} is now locked" if ok
+                   else f"tried to lock, but it doesn't report locked {hint}")
             return ToolResult(ok, msg, "locked" if ok else "lock failed")
         if action == "wake":
             await asyncio.to_thread(wake_display)
@@ -110,6 +123,8 @@ def _display_services():
 
 def get_brightness() -> int | None:
     """0-100, or None if the main display doesn't support it."""
+    if IS_WINDOWS:
+        return win.get_brightness()
     import ctypes
 
     import Quartz
@@ -121,6 +136,8 @@ def get_brightness() -> int | None:
 
 
 def set_brightness(percent: int) -> int | None:
+    if IS_WINDOWS:
+        return win.set_brightness(percent)
     import Quartz
 
     ds, did = _display_services(), Quartz.CGMainDisplayID()
@@ -132,8 +149,8 @@ def set_brightness(percent: int) -> int | None:
 
 class DisplayBrightness(Tool):
     name = "display_brightness"
-    description = ("Read or change the Mac's screen brightness: 'get'; 'set' to `level` 0-100; 'up' / 'down' by "
-                   "`step` (default 10). For the built-in display. (Volume is media → set_volume.)")
+    description = (f"Read or change the {COMPUTER}'s screen brightness: 'get'; 'set' to `level` 0-100; "
+                   "'up' / 'down' by `step` (default 10). For the built-in display. (Volume is media → set_volume.)")
     parameters = {"type": "object",
                   "properties": {"action": {"type": "string", "enum": ["get", "set", "up", "down"]},
                                  "level": {"type": "integer"}, "step": {"type": "integer"}},
@@ -141,8 +158,8 @@ class DisplayBrightness(Tool):
     risk = "low"
 
     async def run(self, action: str, level: int | None = None, step: int = 10) -> ToolResult:
-        if not IS_MAC:
-            return ToolResult(False, "only implemented for macOS", "unsupported")
+        if not (IS_MAC or IS_WINDOWS):
+            return ToolResult(False, "only implemented for macOS and Windows", "unsupported")
         now = await asyncio.to_thread(get_brightness)
         if now is None:
             return ToolResult(False, "this display's brightness can't be changed from software (likely an "

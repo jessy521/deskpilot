@@ -1,4 +1,4 @@
-"""Take-over mode: turn phone input events into real mouse/keyboard events on the Mac.
+"""Take-over mode: turn phone input events into real mouse/keyboard events (macOS and Windows).
 
 Events arrive as JSON over the LiveKit data channel (topic "input"), only from phone
 participants in this device's room. Coordinates are normalized (0..1) to the streamed
@@ -13,7 +13,8 @@ display, so they don't depend on the phone's screen size or zoom.
   {"t":"key","k":"enter","mods":["cmd"]}         special key or shortcut
 
 macOS needs Accessibility permission for the app running the agent (Lapwing.app);
-without it, posted events are silently dropped.
+without it, posted events are silently dropped. Windows needs no permission, but it won't let a normal
+app control windows that run as administrator (UAC prompts, admin tools).
 """
 from __future__ import annotations
 
@@ -210,7 +211,43 @@ class QuartzBackend(InputBackend):
             self._post(ev)
 
 
+KEYNAMES = {code: name for name, code in KEYCODES.items()}  # backends that work with names (Windows)
+
+
+class WindowsBackend(InputBackend):
+    """SendInput: the same path as a real mouse and keyboard."""
+
+    def __init__(self):
+        from .. import win
+        self.win = win
+
+    def move(self, p, dragging: bool) -> None:
+        self.win.cursor_to(*p)
+
+    def click(self, p, button: str, count: int) -> None:
+        # The phone sends a double-click as two clicks (n=1, n=2); Windows times them into a double-click
+        self.win.cursor_to(*p)
+        self.win.click(button)
+
+    def button(self, p, button: str, down: bool) -> None:
+        self.win.cursor_to(*p)
+        self.win.mouse_button(button, down)
+
+    def scroll(self, dx: int, dy: int) -> None:
+        self.win.scroll(dx, dy)
+
+    def text(self, s: str) -> None:
+        self.win.type_text(s)
+
+    def key(self, code: int, mods: list[str]) -> None:
+        name = KEYNAMES.get(code)
+        if name:
+            self.win.press(name, mods)
+
+
 def default_backend() -> InputBackend:
+    if platform.system() == "Windows":
+        return WindowsBackend()
     if platform.system() == "Darwin":
         try:
             return QuartzBackend()

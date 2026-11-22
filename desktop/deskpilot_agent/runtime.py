@@ -147,6 +147,13 @@ class Runtime:
 
     async def run(self) -> None:
         log.info("Lapwing agent running (device %s)", self.settings.device_id)
+        from .osinfo import IS_WINDOWS
+
+        if IS_WINDOWS:
+            from . import win
+
+            win.dpi_aware()  # before any capture or pointer work
+            win.keep_awake(True)  # like "Keep Mac awake": idle sleep would cut the phone off
         # warm the app/PATH index in the background so the first "open X" is instant
         self._warm = asyncio.create_task(asyncio.to_thread(_warm_discovery))
         try:
