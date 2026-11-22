@@ -256,8 +256,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refresh() {
         guard let button = statusItem?.button else { return }
-        let symbol = controlled ? "hand.tap.fill" : streaming ? "eye.circle.fill" : "macbook.and.iphone"
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "DeskPilot")
+        // idle: DeskPilot's own outline mark; while someone watches or controls the Mac, a status sign
+        let image = controlled ? NSImage(systemSymbolName: "hand.tap.fill", accessibilityDescription: "DeskPilot")
+            : streaming ? NSImage(systemSymbolName: "eye.circle.fill", accessibilityDescription: "DeskPilot")
+            : Self.menuBarMark
         image?.isTemplate = true
         button.image = image
         button.appearsDisabled = !connected
@@ -272,6 +274,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pairItem.title = pairedPhone.map { "Disconnect \($0)…" } ?? "Pair a phone…"
         pauseItem.title = paused ? "Resume agent" : "Pause agent"
     }
+
+    /// The DeskPilot mark as a menu bar template image: a paper plane taking off from a laptop, in
+    /// outline (design/icon/deskpilot-menubar.svg). Drawn as vectors so it's sharp on every display.
+    static let menuBarMark: NSImage = {
+        let img = NSImage(size: NSSize(width: 22, height: 16), flipped: true) { _ in
+            NSColor.black.setStroke()
+            func stroke(_ p: NSBezierPath) {
+                p.lineWidth = 1.4
+                p.lineCapStyle = .round
+                p.lineJoinStyle = .round
+                p.stroke()
+            }
+            stroke(NSBezierPath(roundedRect: NSRect(x: 1.2, y: 3.2, width: 14, height: 9.6), xRadius: 1.6, yRadius: 1.6))
+            let base = NSBezierPath()
+            base.move(to: NSPoint(x: 0.7, y: 14.8))
+            base.line(to: NSPoint(x: 15.7, y: 14.8))
+            stroke(base)
+            let plane = NSBezierPath()
+            plane.move(to: NSPoint(x: 8.4, y: 9.6))
+            plane.line(to: NSPoint(x: 20.8, y: 1.2))
+            plane.line(to: NSPoint(x: 17.6, y: 11.2))
+            plane.line(to: NSPoint(x: 14.6, y: 8.6))
+            plane.close()
+            // the plane sits in front of the screen: clear the screen's outline under it first
+            NSGraphicsContext.current?.compositingOperation = .clear
+            plane.fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            stroke(plane)
+            let fold = NSBezierPath()
+            fold.move(to: NSPoint(x: 14.6, y: 8.6))
+            fold.line(to: NSPoint(x: 20.8, y: 1.2))
+            stroke(fold)
+            return true
+        }
+        img.isTemplate = true
+        img.accessibilityDescription = "DeskPilot"
+        return img
+    }()
 
     @objc private func togglePause() {
         if paused {

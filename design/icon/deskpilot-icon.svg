@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024">
+  <!-- DeskPilot app icon, "Taking off". Master artwork; render_icons.swift draws the same shapes. -->
+  <rect width="128" height="128" rx="28" fill="#1E2230"/>
+  <g transform="translate(64 64) scale(0.86) translate(-63 -61)" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="16" y="44" width="70" height="48" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="4"/>
+    <path d="M10 100 L92 100" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="4"/>
+    <path d="M44 74 Q62 60 72 48" fill="none" stroke="#F2B544" stroke-width="3" stroke-dasharray="4 5"/>
+    <path d="M66 44 L116 22 L102 60 L92 50 Z" fill="#F2B544"/>
+    <path d="M92 50 L116 22 L88 44 Z" fill="#C98A1E"/>
+  </g>
+</svg>
