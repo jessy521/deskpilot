@@ -47,6 +47,82 @@ def cmd_run(_: argparse.Namespace) -> None:
     asyncio.run(Runtime(Settings.load()).run())
 
 
+def cmd_check(_: argparse.Namespace) -> None:
+    """Try each part of the live screen on its own and print each step before it runs, so if one crashes
+    the process, the last line printed names it."""
+    import faulthandler
+    import os
+    import platform
+
+    faulthandler.enable()
+
+    def step(name: str) -> None:
+        print(f"... {name}", flush=True)
+
+    print(f"Python {platform.python_version()} on {platform.platform()}", flush=True)
+    from .osinfo import IS_WINDOWS
+
+    if IS_WINDOWS:
+        from . import win
+
+        step("screen scaling")
+        win.dpi_aware()
+        step("lock status")
+        print(f"    locked: {win.is_locked()}", flush=True)
+        step("keep awake")
+        win.keep_awake(True)
+
+    step("screen capture")
+    import mss
+    import numpy as np
+
+    with mss.mss() as sct:
+        mon = sct.monitors[1]
+        frame = np.asarray(sct.grab(mon))
+    print(f"    screen {mon['width']}x{mon['height']}, frame {frame.shape}", flush=True)
+
+    step("LiveKit library")
+    from livekit import rtc
+
+    print(f"    livekit {rtc.__version__}", flush=True)
+
+    async def live() -> None:
+        from .stream.screen import ScreenPublisher
+
+        s = Settings.load()
+        token = device_token()
+        if not token:
+            print("    not paired: skipping the LiveKit connection", flush=True)
+            return
+        step("LiveKit token from the server")
+        url, lk_token = await ScreenPublisher(s.server_url, token)._token()
+        step("LiveKit room")
+        room = rtc.Room()
+        key = os.urandom(32).hex().encode()
+        opts = rtc.RoomOptions(encryption=rtc.E2EEOptions(key_provider_options=rtc.KeyProviderOptions(shared_key=key)))
+        step("LiveKit connect (end-to-end encrypted)")
+        await room.connect(url, lk_token, opts)
+        try:
+            w, h = 640, 360
+            step("video track")
+            source = rtc.VideoSource(w, h)
+            track = rtc.LocalVideoTrack.create_video_track("screen", source)
+            step("publish track")
+            pub = await room.local_participant.publish_track(
+                track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE))
+            step("send frames")
+            for _ in range(20):
+                source.capture_frame(rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, bytes(w * h * 4)))
+                await asyncio.sleep(0.05)
+            await room.local_participant.unpublish_track(pub.sid)
+        finally:
+            step("LiveKit disconnect")
+            await room.disconnect()
+
+    asyncio.run(live())
+    print("All checks passed.", flush=True)
+
+
 def cmd_setup(_: argparse.Namespace) -> None:
     from .setup.wizard import run_wizard
 
@@ -89,6 +165,7 @@ def main() -> None:
     p.set_defaults(fn=cmd_phones)
     sub.add_parser("run", help="start the agent").set_defaults(fn=cmd_run)
     sub.add_parser("status").set_defaults(fn=cmd_status)
+    sub.add_parser("check", help="test screen capture and the live screen step by step").set_defaults(fn=cmd_check)
     sub.add_parser("unpair", help="forget this laptop's pairing and keys").set_defaults(fn=cmd_unpair)
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
