@@ -1,4 +1,8 @@
-"""Layer 3: work inside apps through the macOS Accessibility tree (no screenshots, no pixel guessing).
+"""Layer 3: work inside apps through the accessibility tree (no screenshots, no pixel guessing).
+
+macOS uses the Accessibility API (below); Windows uses UI Automation (tools/ui_win.py). Both produce the
+same Items (roles use the macOS names, e.g. AXButton, on both), so the tools and their safety rules are
+shared.
 
 ui_snapshot lists the front window's controls with short ids (e1, e2, …) and their labels;
 ui_press / ui_type / ui_key act on them. Ids are only valid until the next snapshot, because
@@ -18,6 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..osinfo import IS_WINDOWS
 from . import discovery
 from .base import Risk, Tool, ToolResult
 
@@ -196,6 +201,60 @@ class AX:
             app.activateWithOptions_(0)
             time.sleep(0.25)
 
+    # ---- the interface the tools use (ui_win.UIA has the same) ----
+    async def call(self, fn: Callable, *args: Any) -> Any:
+        return await asyncio.to_thread(fn, *args)
+
+    def press(self, it: Item) -> str:
+        """Returns how it was pressed, or "" if it couldn't be."""
+        for action in ("AXPress", "AXConfirm", "AXPick", "AXOpen", "AXShowDefaultUI"):
+            if action in it.actions and self.perform(it.ref, action):
+                return action
+        if it.role in ("AXRow", "AXCell") and self.set(it.ref, "AXSelected", True):
+            return "select"
+        frame = self.frame(it.ref)  # last resort: a real click in the middle of the control
+        if frame:
+            from ..stream.control import QuartzBackend
+
+            self.activate(SESSION.pid)
+            x, y, w, h = frame
+            QuartzBackend().click((x + w / 2, y + h / 2), "left", 1)
+            return "click"
+        return ""
+
+    def type(self, it: Item | None, text: str, submit: bool, replace: bool) -> None:
+        from ..stream.control import KEYCODES, QuartzBackend
+
+        keys = QuartzBackend()
+        if SESSION.pid:
+            self.activate(SESSION.pid)  # typed keys go to the frontmost app
+        if it is not None:
+            if not self.set(it.ref, "AXFocused", True):
+                frame = self.frame(it.ref)
+                if frame:
+                    x, y, w, h = frame
+                    keys.click((x + w / 2, y + h / 2), "left", 1)
+            time.sleep(0.15)
+            if replace:
+                keys.key(KEYCODES["a"], ["cmd"])
+                keys.key(KEYCODES["backspace"], [])
+        keys.text(text)
+        if submit:
+            time.sleep(0.1)
+            keys.key(KEYCODES["enter"], [])
+
+    def valid_keys(self) -> set[str]:
+        from ..stream.control import KEYCODES
+
+        return set(KEYCODES)
+
+    def key(self, k: str, mods: list[str]) -> None:
+        from ..stream.control import KEYCODES, MOD_FLAGS, QuartzBackend
+
+        if SESSION.pid:
+            self.activate(SESSION.pid)
+        QuartzBackend().key(KEYCODES[k], [m for m in mods if m in MOD_FLAGS])
+
 
 _ax: AX | None = None
 
@@ -205,6 +264,15 @@ def ax() -> AX:
     if _ax is None:
         _ax = AX()
     return _ax
+
+
+def backend() -> Any:
+    """AX on macOS, UI Automation on Windows. Raises ImportError where neither is available."""
+    if IS_WINDOWS:
+        from .ui_win import uia
+
+        return uia()
+    return ax()
 
 
 def _not_trusted() -> ToolResult:
@@ -233,7 +301,8 @@ class UISnapshot(Tool):
     name = "ui_snapshot"
     description = ("Read the controls (buttons, fields, links, menu items, rows, text) of the frontmost app's window, "
                    "or of `app` if given, as lines like 'e12 button \"Play\"'. Use `query` to filter by words "
-                   "(e.g. 'play', 'search'). Ids are valid until the next snapshot. Snapshot again after acting.")
+                   "(e.g. 'play', 'search'). Ids are valid until the next snapshot. Snapshot again after acting."
+                   + (" On Windows `app` can also be part of a window's title." if IS_WINDOWS else ""))
     parameters = {"type": "object",
                   "properties": {"app": {"type": "string", "description": "app name; default = frontmost app"},
                                  "query": {"type": "string"},
@@ -242,15 +311,17 @@ class UISnapshot(Tool):
 
     async def run(self, app: str | None = None, query: str = "", limit: int = 120) -> ToolResult:
         try:
-            backend = ax()
+            b = backend()
         except ImportError:
-            return ToolResult(False, "UI automation is only available on macOS", "unsupported")
-        if not backend.trusted():
+            return ToolResult(False, "UI automation isn't available on this computer", "unsupported")
+        if not b.trusted():
             return _not_trusted()
         try:
-            name, pid, title, items = await asyncio.to_thread(backend.snapshot, app)
+            name, pid, title, items = await b.call(b.snapshot, app)
         except LookupError as e:
             return ToolResult(False, str(e), "not available")
+        except OSError as e:  # COM errors on Windows (the app is hung or closed mid-read)
+            return ToolResult(False, f"couldn't read {app or 'the window'}: {e}", "read failed")
         SESSION.app_name, SESSION.pid, SESSION.taken_at = name, pid, time.time()
         SESSION.items = {f"e{i + 1}": it for i, it in enumerate(items)}
         shown = _filter(items, query)
@@ -290,25 +361,11 @@ class UIPress(_UITool):
         it = SESSION.get(id)
         if it is None:
             return ToolResult(False, f"unknown id {id!r}; take a new ui_snapshot", "stale id")
-        backend = ax()
-
-        def press() -> str:
-            for action in ("AXPress", "AXConfirm", "AXPick", "AXOpen", "AXShowDefaultUI"):
-                if action in it.actions and backend.perform(it.ref, action):
-                    return action
-            if it.role in ("AXRow", "AXCell") and backend.set(it.ref, "AXSelected", True):
-                return "select"
-            frame = backend.frame(it.ref)  # last resort: a real click in the middle of the control
-            if frame:
-                from ..stream.control import QuartzBackend
-
-                backend.activate(SESSION.pid)
-                x, y, w, h = frame
-                QuartzBackend().click((x + w / 2, y + h / 2), "left", 1)
-                return "click"
-            return ""
-
-        how = await asyncio.to_thread(press)
+        b = backend()
+        try:
+            how = await b.call(b.press, it)
+        except OSError as e:
+            return ToolResult(False, f'could not press "{it.label}": {e}', "press failed")
         if not how:
             return ToolResult(False, f'could not press "{it.label}"', "press failed")
         await asyncio.sleep(0.4)  # let the app react before the next snapshot
@@ -321,8 +378,9 @@ class UIType(_UITool):
                    "if no id is given. Set submit=true to press Return afterwards (e.g. to run a search).")
     parameters = {"type": "object",
                   "properties": {"id": {"type": "string"}, "text": {"type": "string"},
-                                 "submit": {"type": "boolean"}, "replace": {"type": "boolean",
-                                                                            "description": "clear the field first"}},
+                                 "submit": {"type": "boolean"},
+                                 "replace": {"type": "boolean", "description": "clear the field first (default); "
+                                             "false adds to the end"}},
                   "required": ["text"]}
     risk = "medium"
 
@@ -332,32 +390,14 @@ class UIType(_UITool):
 
     async def run(self, text: str, id: str | None = None, submit: bool = False,
                   replace: bool = True) -> ToolResult:
-        from ..stream.control import KEYCODES, QuartzBackend
-
-        backend, keys = ax(), QuartzBackend()
         it = SESSION.get(id) if id else None
         if id and it is None:
             return ToolResult(False, f"unknown id {id!r}; take a new ui_snapshot", "stale id")
-
-        def do() -> None:
-            if SESSION.pid:
-                backend.activate(SESSION.pid)  # typed keys go to the frontmost app
-            if it is not None:
-                if not backend.set(it.ref, "AXFocused", True):
-                    frame = backend.frame(it.ref)
-                    if frame:
-                        x, y, w, h = frame
-                        keys.click((x + w / 2, y + h / 2), "left", 1)
-                time.sleep(0.15)
-                if replace:
-                    keys.key(KEYCODES["a"], ["cmd"])
-                    keys.key(KEYCODES["backspace"], [])
-            keys.text(text)
-            if submit:
-                time.sleep(0.1)
-                keys.key(KEYCODES["enter"], [])
-
-        await asyncio.to_thread(do)
+        b = backend()
+        try:
+            await b.call(b.type, it, text, submit, replace)
+        except OSError as e:
+            return ToolResult(False, f"could not type: {e}", "type failed")
         await asyncio.sleep(0.5)
         where = f' into "{it.label}"' if it else ""
         return ToolResult(True, f"typed {len(text)} chars{where}" + (" and pressed Return" if submit else ""),
@@ -368,7 +408,8 @@ class UIKey(_UITool):
     name = "ui_key"
     description = ("Press a key or shortcut in the app from the latest snapshot (or the frontmost app), e.g. "
                    "key='space', key='enter', key='l' with mods=['cmd'], key='down'. Keys: letters, digits, enter, "
-                   "tab, space, escape, backspace, delete, up, down, left, right, home, end, pageup, pagedown.")
+                   "tab, space, escape, backspace, delete, up, down, left, right, home, end, pageup, pagedown."
+                   + (" On Windows cmd means Ctrl (cmd+c = Ctrl+C)." if IS_WINDOWS else ""))
     parameters = {"type": "object",
                   "properties": {"key": {"type": "string"},
                                  "mods": {"type": "array", "items": {"type": "string",
@@ -377,9 +418,9 @@ class UIKey(_UITool):
     risk = "medium"
 
     def risk_for(self, args: dict) -> Risk:
-        # cmd+q / cmd+w / cmd+delete can close or delete things
+        # cmd+q / cmd+w / cmd+delete can close or delete things (on Windows cmd and ctrl are both Ctrl)
         mods, key = set(args.get("mods") or []), str(args.get("key", "")).lower()
-        return "high" if "cmd" in mods and key in ("q", "w", "backspace", "delete") else "medium"
+        return "high" if mods & {"cmd", "ctrl"} and key in ("q", "w", "backspace", "delete") else "medium"
 
     def approval_scope(self, args: dict) -> str | None:
         return None if self.risk_for(args) == "high" else super().approval_scope(args)
@@ -389,20 +430,16 @@ class UIKey(_UITool):
         return f"Let Lapwing control {SESSION.app_name or 'the front app'} for this task (press {combo})"
 
     async def run(self, key: str, mods: list[str] | None = None) -> ToolResult:
-        from ..stream.control import KEYCODES, MOD_FLAGS, QuartzBackend
-
-        k = key.lower()
-        if k not in KEYCODES:
-            return ToolResult(False, f"unknown key {key!r}. Valid keys: {', '.join(sorted(KEYCODES))}. "
+        b = backend()
+        k, valid = key.lower(), b.valid_keys()
+        if k not in valid:
+            return ToolResult(False, f"unknown key {key!r}. Valid keys: {', '.join(sorted(valid))}. "
                               "Brightness and volume aren't keys here: use display_brightness or media set_volume.",
                               "bad key")
-        mods = [m for m in (mods or []) if m in MOD_FLAGS]
-
-        def do() -> None:
-            if SESSION.pid:
-                ax().activate(SESSION.pid)
-            QuartzBackend().key(KEYCODES[k], mods)
-
-        await asyncio.to_thread(do)
+        mods = [m for m in (mods or []) if m in ("cmd", "shift", "alt", "ctrl")]
+        try:
+            await b.call(b.key, k, mods)
+        except OSError as e:
+            return ToolResult(False, f"could not press {key}: {e}", "key failed")
         await asyncio.sleep(0.4)
         return ToolResult(True, f"pressed {'+'.join([*mods, k])}", f"key {'+'.join([*mods, k])}")

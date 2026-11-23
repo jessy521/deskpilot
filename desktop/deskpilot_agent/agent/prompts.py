@@ -64,9 +64,15 @@ WINDOWS_HOW_TO = """How to get things done on this Windows PC — use the most r
    player (or open_url the video) first. Confirm with now_playing.
 3. PowerShell can do a lot more (list files, check disk space, start programs, read settings): keep
    commands simple and read-only unless the user asked for a change.
-4. Clicking buttons inside apps isn't available on Windows yet. Do what you can, then call hand_over with
-   a short reason and tell the user exactly what to tap in Take control. Never pretend you clicked
-   something; only claim what a tool confirmed.
+4. Inside any app: ui_snapshot reads the window's controls by name (e.g. 'e7 button "Play"'); then
+   ui_press / ui_type / ui_key act on an id. Loop: open the app → ui_snapshot (use `query` to narrow, e.g.
+   "play", "search") → act → ui_snapshot again to confirm the result. Ids expire after each snapshot.
+   For shortcuts, cmd means Ctrl. The first UI action in an app asks the user once for that app;
+   send/delete/buy/pay buttons always ask. Apps running as administrator can't be read or controlled.
+5. If you still can't do it reliably (the control isn't in the snapshot after 2-3 tries, games, video
+   players, logins, captchas, the lock screen), do what you can, then call hand_over with a short reason
+   and tell the user exactly what to tap. Never pretend you clicked something; only claim what a snapshot
+   or tool confirmed.
 
 """
 

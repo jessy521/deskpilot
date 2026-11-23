@@ -33,6 +33,15 @@ def _user32():
         u.SendInput.argtypes, u.SendInput.restype = [w.UINT, ctypes.c_void_p, ctypes.c_int], w.UINT
         u.SetCursorPos.argtypes, u.SetCursorPos.restype = [ctypes.c_int, ctypes.c_int], w.BOOL
         u.SetProcessDPIAware.argtypes, u.SetProcessDPIAware.restype = [], w.BOOL
+        u.IsIconic.argtypes, u.IsIconic.restype = [w.HWND], w.BOOL
+        u.ShowWindow.argtypes, u.ShowWindow.restype = [w.HWND, ctypes.c_int], w.BOOL
+        u.GetForegroundWindow.argtypes, u.GetForegroundWindow.restype = [], w.HWND
+        u.SetForegroundWindow.argtypes, u.SetForegroundWindow.restype = [w.HWND], w.BOOL
+        u.BringWindowToTop.argtypes, u.BringWindowToTop.restype = [w.HWND], w.BOOL
+        u.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
+        u.GetWindowThreadProcessId.restype = w.DWORD
+        u.AttachThreadInput.argtypes, u.AttachThreadInput.restype = [w.DWORD, w.DWORD, w.BOOL], w.BOOL
+        u.GetAncestor.argtypes, u.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
         _dlls["user32"] = u
     return _dlls["user32"]
 
@@ -43,8 +52,120 @@ def _kernel32():
 
         k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
         k.SetThreadExecutionState.argtypes, k.SetThreadExecutionState.restype = [w.DWORD], w.DWORD
+        k.OpenProcess.argtypes, k.OpenProcess.restype = [w.DWORD, w.BOOL, w.DWORD], w.HANDLE
+        k.CloseHandle.argtypes, k.CloseHandle.restype = [w.HANDLE], w.BOOL
+        k.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+        k.QueryFullProcessImageNameW.restype = w.BOOL
+        k.GetCurrentThreadId.argtypes, k.GetCurrentThreadId.restype = [], w.DWORD
         _dlls["kernel32"] = k
     return _dlls["kernel32"]
+
+
+def _advapi32():
+    if "advapi32" not in _dlls:
+        from ctypes import wintypes as w
+
+        a = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+        a.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+        a.OpenProcessToken.restype = w.BOOL
+        a.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
+        a.GetTokenInformation.restype = w.BOOL
+        _dlls["advapi32"] = a
+    return _dlls["advapi32"]
+
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+TOKEN_QUERY, TOKEN_ELEVATION = 0x0008, 20
+SW_RESTORE = 9
+
+
+def process_name(pid: int) -> str:
+    """'C:\\Windows\\notepad.exe' → 'notepad' ('' if the process can't be opened)."""
+    from ctypes import wintypes as w
+
+    k = _kernel32()
+    h = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return ""
+    try:
+        buf, size = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
+        if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return ""
+        name = buf.value.rsplit("\\", 1)[-1]
+        return name[:-4] if name.lower().endswith(".exe") else name
+    finally:
+        k.CloseHandle(h)
+
+
+def is_elevated_window(pid: int) -> bool:
+    """Whether that process runs as administrator (a normal app can't read or drive its windows)."""
+    from ctypes import wintypes as w
+
+    k, a = _kernel32(), _advapi32()
+    h = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return False
+    token = w.HANDLE()
+    try:
+        if not a.OpenProcessToken(h, TOKEN_QUERY, ctypes.byref(token)):
+            return True  # access denied: it's more privileged than us
+        elevated, size = w.DWORD(), w.DWORD()
+        ok = a.GetTokenInformation(token, TOKEN_ELEVATION, ctypes.byref(elevated), ctypes.sizeof(elevated),
+                                   ctypes.byref(size))
+        k.CloseHandle(token)
+        return bool(ok and elevated.value)
+    finally:
+        k.CloseHandle(h)
+
+
+GA_ROOT = 2
+# Shell pop-ups (Search, Start, notifications, quick settings) hold the focus and make Windows refuse to
+# bring any other window forward until they close.
+SHELL_POPUPS = {"searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost"}
+
+
+def foreground_window() -> int:
+    """The top-level window in front (0 if none)."""
+    u = _user32()
+    fg = u.GetForegroundWindow()
+    return int((u.GetAncestor(fg, GA_ROOT) if fg else 0) or fg or 0)
+
+
+def window_process(hwnd: int) -> str:
+    from ctypes import wintypes as w
+
+    pid = w.DWORD()
+    _user32().GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return process_name(pid.value)
+
+
+def bring_to_front(hwnd: int) -> bool:
+    """Restore and focus a window; True only if it really is in front afterwards. Windows only lets the app
+    the user is using change the foreground window, so briefly share input with that app's thread (the usual
+    way automation tools do it), after closing a shell pop-up that would block it."""
+    import time
+
+    u, k = _user32(), _kernel32()
+    if u.IsIconic(hwnd):
+        u.ShowWindow(hwnd, SW_RESTORE)
+    for _ in range(2):
+        fg = foreground_window()
+        if fg == hwnd:
+            return True
+        if fg and window_process(fg).lower() in SHELL_POPUPS:
+            press("escape", [])  # goes to the pop-up, which closes
+            time.sleep(0.3)
+            fg = foreground_window()
+        me, theirs = k.GetCurrentThreadId(), u.GetWindowThreadProcessId(fg, None) if fg else 0
+        attached = bool(theirs and theirs != me and u.AttachThreadInput(me, theirs, True))
+        try:
+            u.BringWindowToTop(hwnd)
+            u.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                u.AttachThreadInput(me, theirs, False)
+        time.sleep(0.15)
+    return foreground_window() == hwnd
 
 
 def lock() -> bool:
@@ -144,15 +265,21 @@ def scroll(dx: int, dy: int) -> None:
         _send(*events)
 
 
-def type_text(s: str) -> None:
-    """Unicode typing, independent of the keyboard layout (one UTF-16 unit per event)."""
-    units = s.encode("utf-16-le")
-    events = []
-    for i in range(0, len(units), 2):
-        code = int.from_bytes(units[i:i + 2], "little")
-        events += [_key(scan=code, unicode=True), _key(scan=code, unicode=True, up=True)]
-    for i in range(0, len(events), 64):
-        _send(*events[i:i + 64])
+TYPE_GAP_S = 0.03
+
+
+def type_text(s: str, gap: float = TYPE_GAP_S) -> None:
+    """Unicode typing, independent of the keyboard layout (one UTF-16 unit per event). Paced: apps that read
+    typed characters asynchronously (Windows 11 Notepad, for one) turn a fast burst into repeats of later
+    characters ("Lapwing" → "iiiiing"); 30 ms apart was exact in testing. Blocks for len(s) * gap."""
+    import time
+
+    b = s.encode("utf-16-le")
+    for i in range(0, len(b), 2):
+        code = int.from_bytes(b[i:i + 2], "little")
+        _send(_key(scan=code, unicode=True), _key(scan=code, unicode=True, up=True))
+        if gap and i + 2 < len(b):
+            time.sleep(gap)
 
 
 def press(name: str, mods: list[str]) -> bool:

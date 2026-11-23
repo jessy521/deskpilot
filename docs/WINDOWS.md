@@ -17,10 +17,15 @@ one-click installer come next.
 | Keeps the PC from idle-sleeping while running | Yes |
 | Media: play, pause, next, previous, what's playing (Spotify, YouTube in a browser, Media Player…) | Yes |
 | Volume and mute | Yes |
-| Clicking inside apps for you | Not yet: the agent hands over to Take control |
+| Clicking and typing inside apps for you (buttons, fields, menus, web pages) | Yes, via UI Automation |
 
 Windows doesn't let a normal app control windows running as administrator (UAC prompts, admin tools).
-Take control can't click those, by design.
+Neither the agent nor Take control can read or click those, by design.
+
+**Working inside apps:** the agent reads a window's buttons and fields by name with Windows UI
+Automation (what Narrator uses), then presses or types into them. The first action in each app asks you
+once; buttons like Send, Delete, Buy or Pay always ask. It only types once the right window is in front:
+if Windows won't bring it forward, nothing is typed and the agent offers Take control instead.
 
 **Locking:** you can lock the PC from the phone, but you unlock it at the PC itself. Windows runs the
 lock screen on a protected desktop that no normal app can see or type into. While it's locked, the live

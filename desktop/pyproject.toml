@@ -18,6 +18,8 @@ dependencies = [
   # Remote control (take-over mode): Quartz events + Accessibility trust check on macOS
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
   "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
+  # Windows: UI Automation (reading and pressing controls inside apps) through COM
+  "comtypes>=1.4; sys_platform == 'win32'",
   "rich>=13",
   "cryptography>=43",     # end-to-end encryption between phone and laptop (X25519, HKDF, AES-GCM)
   "segno>=1.6",           # QR code for pairing (terminal)

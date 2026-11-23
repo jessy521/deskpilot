@@ -49,6 +49,7 @@ def test_windows_backend_maps_phone_keys(monkeypatch):
     b = control.WindowsBackend()
     b.key(control.KEYCODES["v"], ["cmd"])
     b.key(control.KEYCODES["enter"], [])
+    b.drain()  # events go through an ordered queue
     assert calls == [("v", ["cmd"]), ("enter", [])]
 
 
@@ -70,8 +71,9 @@ def test_mac_only_tools_are_not_offered_on_windows(monkeypatch):
 
     monkeypatch.setattr(osinfo, "IS_MAC", False)
     names = {s["function"]["name"] if "function" in s else s["name"] for s in default_registry(Settings()).schemas()}
-    assert {"open_app", "open_url", "run_shell", "screen_lock", "display_brightness", "media"} <= names
-    assert not names & {"run_applescript", "ui_snapshot", "app_control", "open_in_terminal"}
+    assert {"open_app", "open_url", "run_shell", "screen_lock", "display_brightness", "media", "ui_snapshot",
+            "ui_press", "ui_type", "ui_key"} <= names
+    assert not names & {"run_applescript", "app_control", "open_in_terminal"}
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows struct layout")
@@ -228,3 +230,52 @@ async def test_windows_spotify_search_needs_spotify(win_media, monkeypatch):
     monkeypatch.setattr(winmedia, "handles_links", lambda scheme: False)
     r = await tool.run("search", query="Tum Hi Ho")
     assert not r.ok and "isn't installed" in r.output
+
+
+# ---------------- UI Automation (the parts that don't need Windows) ----------------
+
+def uia_props(**kw):
+    from deskpilot_agent.tools import ui_win as u
+
+    ids = {"name": u.P_NAME, "type": u.P_CONTROL_TYPE, "enabled": u.P_ENABLED, "offscreen": u.P_OFFSCREEN,
+           "help": u.P_HELP, "value": u.P_VALUE, "invoke": u.P_HAS_INVOKE, "toggle": u.P_HAS_TOGGLE,
+           "select": u.P_HAS_SELECT, "expand": u.P_HAS_EXPAND, "has_value": u.P_HAS_VALUE}
+    d = {ids[k]: v for k, v in kw.items()}
+    d.setdefault(u.P_ENABLED, True)
+    return d.get
+
+
+def test_uia_elements_become_the_same_lines_as_on_mac():
+    from deskpilot_agent.tools.ui_win import to_item
+
+    play = to_item(None, uia_props(name="Play", type=50000, invoke=True))
+    assert play.line("e1") == 'e1 button "Play"' and play.actions == ["invoke"]
+    field = to_item(None, uia_props(name="Search", type=50004, has_value=True, value="tum hi ho"))
+    assert field.is_text and field.line("e2") == 'e2 textfield "Search" value="tum hi ho"'
+    assert to_item(None, uia_props(type=50004, has_value=True)).is_text  # unnamed field: still typeable
+    assert to_item(None, uia_props(name="Arijit Singh", type=50020)).line("e3") == 'e3 text "Arijit Singh"'
+    assert to_item(None, uia_props(name="far below", type=50020, offscreen=True)) is None
+    assert to_item(None, uia_props(name="layout", type=50026)) is None  # a plain group isn't a control
+    tile = to_item(None, uia_props(name="Liked Songs", type=50025, invoke=True))
+    assert tile.role == "AXButton"  # clickable custom control reads as a button
+    off = to_item(None, uia_props(name="Delete", type=50000, invoke=True, enabled=False))
+    assert off.line("e4") == 'e4 button "Delete" (disabled)'
+
+
+def test_uia_window_names_and_matching(monkeypatch):
+    from deskpilot_agent.tools import ui_win
+
+    assert ui_win.UIA.app_label("Untitled - Notepad", "notepad") == "Notepad"
+    assert ui_win.UIA.app_label("Calculator", "ApplicationFrameHost") == "Calculator"
+    assert ui_win.UIA.app_label("YouTube - Personal - Microsoft\u200b Edge", "msedge") == "Microsoft Edge"
+    u = object.__new__(ui_win.UIA)
+    wins = [(1, "Untitled - Notepad", "notepad", 10), (2, "Calculator", "ApplicationFrameHost", 11),
+            (3, "Tum Hi Ho - YouTube - Google Chrome", "chrome", 12)]
+    monkeypatch.setattr(u, "windows", lambda: wins)
+    monkeypatch.setattr(win, "foreground_window", lambda: 3)
+    assert u.find_window("notepad")[0] == 1
+    assert u.find_window("calculator")[0] == 2
+    assert u.find_window("chrome")[0] == 3
+    assert u.find_window("youtube")[0] == 3  # part of the title
+    assert u.find_window("photoshop") is None
+    assert u.find_window(None)[0] == 3  # no app: the window in front

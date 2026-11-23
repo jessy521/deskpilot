@@ -77,7 +77,8 @@ def default_registry(settings: Settings) -> Registry:
 
     # work on macOS and Windows
     tools: tuple[type[Tool], ...] = (RunShell, ListDir, ReadFile, WriteFile, FindApp, OpenApp, OpenURL, ScreenLock,
-                                     DisplayBrightness, Media, Screenshot, SuggestReplies, HandOver)
-    if IS_MAC:  # AppleScript and the Accessibility API (Windows versions come later)
-        tools += (AppControl, RunAppleScript, OpenInTerminal, UISnapshot, UIPress, UIType, UIKey)
+                                     DisplayBrightness, Media, Screenshot, SuggestReplies, HandOver,
+                                     UISnapshot, UIPress, UIType, UIKey)  # Accessibility / UI Automation
+    if IS_MAC:  # AppleScript and Terminal
+        tools += (AppControl, RunAppleScript, OpenInTerminal)
     return Registry([cls(settings) for cls in tools])
