@@ -25,6 +25,8 @@ _STOPPED = {0, 0xC000013A, -2, -15, 130}
 
 
 def worker_argv() -> list[str]:
+    if getattr(sys, "frozen", False):  # installed app: lapwing-cli.exe has the worker built in
+        return [sys.executable, "screen-worker"]
     return [sys.executable, "-m", "deskpilot_agent.stream.worker"]
 
 

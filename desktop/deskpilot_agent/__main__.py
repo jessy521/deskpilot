@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import sys
 
 from .config import Settings, device_token
 
@@ -120,6 +121,21 @@ def cmd_check(_: argparse.Namespace) -> None:
             await room.disconnect()
 
     asyncio.run(live())
+
+    async def ai() -> None:
+        from .agent.llm import MODEL_GROUP, build_router
+
+        step("AI model (one short request)")
+        try:
+            router = build_router(Settings.load())
+        except RuntimeError as e:  # no keys yet
+            print(f"    skipped: {e}", flush=True)
+            return
+        r = await router.acompletion(model=MODEL_GROUP, max_tokens=400,
+                                     messages=[{"role": "user", "content": "Reply with the single word: ok"}])
+        print(f"    {getattr(r, 'model', '?')}: {(r.choices[0].message.content or '').strip()[:40]!r}", flush=True)
+
+    asyncio.run(ai())
     print("All checks passed.", flush=True)
 
 
@@ -151,7 +167,22 @@ def cmd_unpair(_: argparse.Namespace) -> None:
           "Run `lapwing pair` to pair again.")
 
 
+def cmd_tray(_: argparse.Namespace) -> None:
+    from .osinfo import IS_WINDOWS
+
+    if not IS_WINDOWS:
+        raise SystemExit("The tray app is for Windows; on a Mac use the menu bar app (desktop/macos).")
+    from .tray import main as tray_main
+
+    tray_main()
+
+
 def main() -> None:
+    if sys.argv[1:2] == ["screen-worker"]:  # the live screen's own process (see stream/process.py)
+        from .stream.worker import main as worker_main
+
+        worker_main()
+        return
     ap = argparse.ArgumentParser(prog="lapwing")
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -167,6 +198,7 @@ def main() -> None:
     sub.add_parser("status").set_defaults(fn=cmd_status)
     sub.add_parser("check", help="test screen capture and the live screen step by step").set_defaults(fn=cmd_check)
     sub.add_parser("unpair", help="forget this laptop's pairing and keys").set_defaults(fn=cmd_unpair)
+    sub.add_parser("tray", help="Windows: run as an icon by the clock (starts the agent)").set_defaults(fn=cmd_tray)
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")

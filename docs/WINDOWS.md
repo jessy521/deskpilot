@@ -1,7 +1,7 @@
 # Lapwing on Windows (preview)
 
-The laptop agent runs on Windows 10 and 11. For now you start it from a terminal; a tray icon and a
-one-click installer come next.
+The laptop agent runs on Windows 10 and 11 (64-bit; Windows on ARM works too). Install it with
+**LapwingSetup.exe**: it lives as an icon by the clock and starts when you sign in. Nothing else to install.
 
 ## What works
 
@@ -31,7 +31,46 @@ if Windows won't bring it forward, nothing is typed and the agent offers Take co
 lock screen on a protected desktop that no normal app can see or type into. While it's locked, the live
 screen shows a dark placeholder; the real screen comes back as soon as the PC is unlocked.
 
-## Set up
+## Install
+
+1. Run **LapwingSetup-<version>.exe**. It installs for your account only (no admin prompt) to
+   `%LOCALAPPDATA%\Programs\Lapwing`. Leave **"Start Lapwing when I sign in"** ticked so your phone can
+   always reach the PC.
+   Windows may show "Windows protected your PC" because the installer isn't code-signed yet: choose
+   **More info → Run anyway**.
+2. The Lapwing icon appears by the clock (click **^** if it's hidden; drag it onto the taskbar to keep it
+   visible). The first time, it opens what's missing:
+   - **Set up AI keys** opens a window that asks for your free keys (Gemini, Groq…). Close it when done.
+   - **Pair a phone** shows a QR code: in the Lapwing app tap **Pair laptop** and scan it.
+3. Done: the icon turns green when it's connected.
+
+The first time, Windows Firewall may ask about Lapwing: allow it on private networks.
+
+### The tray menu
+
+Right-click (or click) the icon:
+
+| Item | What it does |
+|---|---|
+| Status, phone, "watching" lines | Connected / Reconnecting…, whether the phone app is open, and whether your phone is watching or controlling the screen |
+| Pair a phone… / Disconnect *phone*… | Shows the pairing QR code, or forgets the paired phone |
+| Set up AI keys… | Adds or changes your AI keys |
+| Pause agent / Resume agent | Takes the PC offline for your phone without quitting |
+| Open log / Open settings folder | `%USERPROFILE%\.deskpilot\agent.log` and that folder |
+| Start at login | Starts Lapwing when you sign in |
+| Quit Lapwing | Stops everything |
+
+The icon's dot: **green** connected, **amber** connecting, **grey** paused or waiting for you, **blue** your
+phone is watching or controlling the screen.
+
+`lapwing-cli.exe` in the install folder is the same agent as a command line (`lapwing-cli status`,
+`lapwing-cli check`…).
+
+**Uninstall:** Settings → Apps → Lapwing → Uninstall. Your settings and pairing stay in
+`%USERPROFILE%\.deskpilot` (keys in Credential Manager), so reinstalling keeps working with the same phone;
+delete that folder to remove them too.
+
+## Run from source (developers)
 
 1. Install **Python 3.12** from [python.org](https://www.python.org/downloads/windows/) and tick
    **"Add python.exe to PATH"** in the installer. Install **Git** from [git-scm.com](https://git-scm.com).
@@ -51,16 +90,21 @@ screen shows a dark placeholder; the real screen comes back as soon as the PC is
    ```
 
 4. Pair your phone: this shows a QR code in the terminal (use **Windows Terminal** for a crisp code).
-   In the Lapwing app tap **Pair laptop** and scan it.
+   In the Lapwing app tap **Pair laptop** and scan it. (From source the default server is a local backend,
+   so name the public one once; it's saved.)
 
    ```powershell
    .venv\Scripts\lapwing pair --server https://deskpilot.duckdns.org
    ```
 
-5. Start the agent and keep the window open:
+5. Start the agent and keep the window open, or run the tray app instead:
 
    ```powershell
    .venv\Scripts\lapwing run
+   ```
+
+   ```powershell
+   .venv\Scripts\lapwing tray
    ```
 
 The first time, Windows Firewall may ask about Python: allow it on private networks.
@@ -74,3 +118,20 @@ cd lapwing
 git pull
 desktop\.venv\Scripts\pip install -e desktop
 ```
+
+## Build the installer
+
+On Windows (64-bit Python 3.12, so the app runs on any 64-bit PC), with
+[Inno Setup 6](https://jrsoftware.org/isdl.php) installed:
+
+```powershell
+cd lapwing\desktop
+py -3.12 -m venv .venv
+.venv\Scripts\pip install -e . pyinstaller
+powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+```
+
+It writes `packaging\windows\output\LapwingSetup-<version>.exe` (the version comes from `pyproject.toml`).
+`dist\Lapwing\` holds the unpacked app: `Lapwing.exe` (tray) and `lapwing-cli.exe` (command line) share
+one bundled Python, so users need nothing else. The installed app talks to `https://deskpilot.duckdns.org`
+by default.

@@ -23,8 +23,19 @@ class ProviderConfig(BaseModel):
     supports_vision: bool = False
 
 
+PUBLIC_SERVER = "https://deskpilot.duckdns.org"
+
+
+def default_server() -> str:
+    """The installed app (a PyInstaller bundle) talks to the public server; a source checkout defaults to a
+    backend on this machine for development. A saved server_url always wins."""
+    import sys
+
+    return PUBLIC_SERVER if getattr(sys, "frozen", False) else "http://localhost:8080"
+
+
 class Settings(BaseModel):
-    server_url: str = "http://localhost:8080"
+    server_url: str = Field(default_factory=default_server)
     device_id: str | None = None
     providers: list[ProviderConfig] = Field(default_factory=list)
     private_mode: bool = False     # True => only local (Ollama) providers are used
