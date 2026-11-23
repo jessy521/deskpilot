@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import mss
+import mss.exception
 import numpy as np
 from livekit import rtc
 
@@ -31,6 +32,12 @@ log = logging.getLogger(__name__)
 INPUT_TOPIC = "input"
 STATE_TOPIC = "input_state"
 CONTROL_FPS = 20  # capture rate while the phone is driving, for responsive feedback
+UNAVAILABLE_FPS = 1  # while the screen can't be captured (Windows lock screen): placeholder rate
+
+
+class ScreenUnavailable(Exception):
+    """The screen can't be captured right now. On Windows this is the lock screen (and UAC prompts): they
+    run on a protected desktop that normal programs can't read."""
 
 
 class _Grabber:
@@ -56,7 +63,14 @@ class _Grabber:
         self.w, self.h = (self.mon["width"] // self.step) & ~1, (self.mon["height"] // self.step) & ~1
 
     def _grab(self) -> bytes:
-        raw = np.asarray(self.sct.grab(self.mon))                               # BGRA, HxWx4
+        if self.sct is None:  # reopened after a failure: the old one may hold a dead screen handle
+            self.sct = mss.mss()
+        try:
+            raw = np.asarray(self.sct.grab(self.mon))                           # BGRA, HxWx4
+        except mss.exception.ScreenShotError as e:
+            self.sct.close()
+            self.sct = None
+            raise ScreenUnavailable(str(e)) from e
         frame = raw[::self.step, ::self.step][:self.h, :self.w][..., [2, 1, 0, 3]]  # downscale + BGRA→RGBA
         return np.ascontiguousarray(frame).tobytes()
 
@@ -144,6 +158,7 @@ class ScreenPublisher:
             grabber.close()
             return
         mon, w, h = grabber.mon, grabber.w, grabber.h
+        placeholder = np.full((h, w, 4), (24, 24, 28, 255), np.uint8).tobytes()  # dark grey
 
         def publish_state(state: dict, only: str | None = None) -> None:
             # one sealed copy per phone; each phone opens only the one addressed to it
@@ -207,7 +222,7 @@ class ScreenPublisher:
 
             last: bytes | None = None
             idle = 0
-            stalled = False
+            stalled = unavailable = False
             while True:
                 fps = CONTROL_FPS if control.active else self.fps
                 t0 = asyncio.get_running_loop().time()
@@ -218,7 +233,19 @@ class ScreenPublisher:
                         log.warning("screen stream: capture stalled; is Screen Recording allowed for Lapwing?")
                     stalled = True
                     continue
-                stalled = False
+                except ScreenUnavailable as e:
+                    # Keep the stream (and the phone's view) alive with a placeholder; the real screen
+                    # comes back by itself once it's readable again (e.g. after unlocking at the PC).
+                    if not unavailable:
+                        log.info("screen stream: screen can't be captured (locked?), sending a placeholder "
+                                 "until it's back (%s)", e)
+                    unavailable, last = True, None
+                    source.capture_frame(rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, placeholder))
+                    await asyncio.sleep(1 / UNAVAILABLE_FPS)
+                    continue
+                if unavailable:
+                    log.info("screen stream: screen is readable again")
+                stalled = unavailable = False
 
                 # Adaptive: when the screen is static, send ~2 fps instead of full rate
                 if buf == last:

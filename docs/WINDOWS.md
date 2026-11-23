@@ -13,12 +13,16 @@ one-click installer come next.
 | Take control (tap, drag, scroll, type, shortcuts) | Yes: the phone's ⌘ acts as Ctrl |
 | Open apps (Start menu) and websites (any browser) | Yes |
 | PowerShell commands (read-only ones run without asking) | Yes |
-| Lock, wake screen, laptop brightness | Yes |
+| Lock, wake screen, laptop brightness | Yes (unlock at the PC, see below) |
 | Keeps the PC from idle-sleeping while running | Yes |
 | Clicking inside apps for you, media control, volume | Not yet: the agent hands over to Take control |
 
 Windows doesn't let a normal app control windows running as administrator (UAC prompts, admin tools).
 Take control can't click those, by design.
+
+**Locking:** you can lock the PC from the phone, but you unlock it at the PC itself. Windows runs the
+lock screen on a protected desktop that no normal app can see or type into. While it's locked, the live
+screen shows a dark placeholder; the real screen comes back as soon as the PC is unlocked.
 
 ## Set up
 

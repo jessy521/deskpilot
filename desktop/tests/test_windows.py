@@ -100,3 +100,37 @@ def test_trust_bundled_certs_keeps_users_setting(monkeypatch):
     monkeypatch.setenv("SSL_CERT_FILE", "C:/corp/roots.pem")
     win.trust_bundled_certs()
     assert os.environ["SSL_CERT_FILE"] == "C:/corp/roots.pem"
+
+
+def test_grabber_reports_locked_screen_then_recovers(monkeypatch):
+    """Windows' lock screen makes every capture fail (BitBlt); the grabber must say so and reopen mss."""
+    import mss.exception
+    import numpy as np
+
+    from deskpilot_agent.stream import screen
+
+    class FakeMSS:
+        made = 0
+        fail = True
+        monitors = [None, {"left": 0, "top": 0, "width": 8, "height": 4}]
+
+        def __init__(self):
+            FakeMSS.made += 1
+
+        def grab(self, _mon):
+            if FakeMSS.fail:
+                raise mss.exception.ScreenShotError("BitBlt")
+            return np.zeros((4, 8, 4), np.uint8)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(screen.mss, "mss", FakeMSS)
+    g = screen._Grabber(max_width=8)
+    g.sct, g.mon, g.step, g.w, g.h = FakeMSS(), FakeMSS.monitors[1], 1, 8, 4
+    with pytest.raises(screen.ScreenUnavailable):
+        g._grab()
+    assert g.sct is None
+    FakeMSS.fail = False
+    assert len(g._grab()) == 8 * 4 * 4
+    assert FakeMSS.made == 2  # a fresh mss after the failure

@@ -1,7 +1,9 @@
 """Lock the computer, wake its display, and report whether it's locked (macOS and Windows).
 
-Unlocking is deliberately not automated: Lapwing never stores the login password. To unlock remotely,
-wake the screen and type the password yourself with the take-over keyboard (end-to-end encrypted).
+Unlocking is deliberately not automated: Lapwing never stores the login password. On a Mac you unlock
+remotely by waking the screen and typing the password yourself with the take-over keyboard (end-to-end
+encrypted). Windows runs its lock screen on a protected desktop that normal programs can't see or type
+into, so there you unlock at the PC itself.
 """
 from __future__ import annotations
 
@@ -73,8 +75,11 @@ def status_text() -> str:
 class ScreenLock(Tool):
     name = "screen_lock"
     description = (f"Lock the {COMPUTER}'s screen ('lock'), turn its display on ('wake'), or check whether it's locked "
-                   "('status'). Unlocking needs the user's password: never ask for it — tell the user to wake the "
-                   "screen and type it themselves with Take control (offer hand_over).")
+                   "('status'). Unlocking needs the user's password: never ask for it — " + (
+                       "Windows doesn't let any app see or type into its lock screen, so tell the user to unlock "
+                       "it at the PC itself (Take control and the live screen work again once it's unlocked)."
+                       if IS_WINDOWS else
+                       "tell the user to wake the screen and type it themselves with Take control (offer hand_over)."))
     parameters = {"type": "object",
                   "properties": {"action": {"type": "string", "enum": ["lock", "wake", "status"]}},
                   "required": ["action"]}
@@ -100,7 +105,9 @@ class ScreenLock(Tool):
             return ToolResult(ok, msg, "locked" if ok else "lock failed")
         if action == "wake":
             await asyncio.to_thread(wake_display)
-            return ToolResult(True, f"display woken; screen is {status_text()}", "screen woken")
+            note = (" (unlock it at the PC: Windows doesn't allow remote typing on the lock screen)"
+                    if IS_WINDOWS and is_locked() else "")
+            return ToolResult(True, f"display woken; screen is {status_text()}{note}", "screen woken")
         return ToolResult(True, f"screen is {status_text()}", status_text())
 
 
