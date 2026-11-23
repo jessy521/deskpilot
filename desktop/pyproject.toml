@@ -8,6 +8,7 @@ dependencies = [
   "litellm>=1.60",
   "websockets>=13",
   "httpx>=0.27",
+  "certifi>=2024.2.2",     # root certificates for fresh Windows installs (see win.trust_bundled_certs)
   "pyyaml>=6",
   "keyring>=25",
   "pydantic>=2.7",

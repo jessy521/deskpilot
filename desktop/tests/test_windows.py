@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 
 import pytest
@@ -85,3 +86,17 @@ def test_windows_calls_run_without_crashing():
     win.keep_awake(False)
     win.dpi_aware()
     win.wake_display()
+
+
+def test_trust_bundled_certs_points_at_certifi(monkeypatch):
+    import certifi
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    win.trust_bundled_certs()
+    assert os.environ["SSL_CERT_FILE"] == certifi.where()
+
+
+def test_trust_bundled_certs_keeps_users_setting(monkeypatch):
+    monkeypatch.setenv("SSL_CERT_FILE", "C:/corp/roots.pem")
+    win.trust_bundled_certs()
+    assert os.environ["SSL_CERT_FILE"] == "C:/corp/roots.pem"

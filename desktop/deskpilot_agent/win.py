@@ -6,6 +6,7 @@ systems; they're only called on Windows.
 from __future__ import annotations
 
 import ctypes
+import os
 import subprocess
 
 # SetThreadExecutionState flags
@@ -198,6 +199,25 @@ def set_brightness(percent: int) -> int | None:
                          f"-ErrorAction Stop | Invoke-CimMethod -MethodName WmiSetBrightness "
                          f"-Arguments @{{Timeout=1; Brightness={p}}} | Out-Null")
     return get_brightness() if code == 0 else None
+
+
+def trust_bundled_certs() -> None:
+    """Also trust certifi's root certificates for HTTPS and WebSocket connections.
+
+    A fresh Windows keeps only a few roots and downloads the rest the first time Edge or Windows' own
+    networking needs one. Python's ssl and LiveKit's networking only read the store, so they reject
+    certificates from roots Windows hasn't fetched yet (e.g. LiveKit Cloud's Sectigo/USERTrust) with
+    "unable to get local issuer certificate" / "UnknownIssuer". Both also load the file named by
+    SSL_CERT_FILE; Python still trusts the Windows store too (company or antivirus certificates keep
+    working). A value the user has set is left alone.
+    """
+    if os.environ.get("SSL_CERT_FILE"):
+        return
+    try:
+        import certifi
+    except ImportError:
+        return
+    os.environ["SSL_CERT_FILE"] = certifi.where()
 
 
 def dpi_aware() -> None:

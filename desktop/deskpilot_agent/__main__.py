@@ -170,6 +170,12 @@ def main() -> None:
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from .osinfo import IS_WINDOWS
+
+    if IS_WINDOWS:  # before anything opens a connection
+        from . import win
+
+        win.trust_bundled_certs()
     args.fn(args)
 
 
