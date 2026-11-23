@@ -165,32 +165,53 @@ class AppControl(Tool):
 
 
 MEDIA_ACTIONS = ["play", "pause", "playpause", "next", "previous", "now_playing", "play_uri", "search",
-                 "set_volume"]
+                 "set_volume", "get_volume", "mute", "unmute"]
+VOLUME_ACTIONS = ("set_volume", "get_volume", "mute", "unmute")
+
+_MAC_MEDIA = ("Control music in Spotify (default) or Apple Music: play, pause, playpause, next, previous, "
+              "now_playing; play_uri plays a Spotify URI/link; search opens Spotify's search for `query` "
+              "(the user or a UI step then picks a result). Volume: set_volume (0-100), get_volume, mute, unmute.")
+_WIN_MEDIA = ("Control whatever is playing on this PC (Spotify, YouTube in a browser, Media Player…): play, "
+              "pause, playpause, next, previous, now_playing. `app` picks one app (e.g. Spotify, Chrome, Edge, "
+              "Media Player); leave it out for whatever is playing now. Nothing playing? open_app the player "
+              "first. search opens Spotify's search for `query`; play_uri opens a Spotify link (the user may "
+              "need to press Play). Volume: set_volume (0-100), get_volume, mute, unmute.")
 
 
 class Media(Tool):
     name = "media"
-    description = ("Control music in Spotify (default) or Apple Music: play, pause, playpause, next, previous, "
-                   "now_playing; play_uri plays a Spotify URI/link; search opens Spotify's search for `query` "
-                   "(the user or a UI step then picks a result); set_volume sets the Mac's volume 0-100.")
+    description = _WIN_MEDIA if IS_WINDOWS else _MAC_MEDIA
     parameters = {"type": "object",
                   "properties": {"action": {"type": "string", "enum": MEDIA_ACTIONS},
-                                 "app": {"type": "string", "enum": ["Spotify", "Music"]},
+                                 "app": ({"type": "string"} if IS_WINDOWS
+                                         else {"type": "string", "enum": ["Spotify", "Music"]}),
                                  "query": {"type": "string"},
                                  "uri": {"type": "string"},
                                  "volume": {"type": "integer"}},
                   "required": ["action"]}
     risk = "low"
 
-    async def run(self, action: str, app: str = "Spotify", query: str = "", uri: str = "",
+    async def run(self, action: str, app: str = "", query: str = "", uri: str = "",
                   volume: int | None = None) -> ToolResult:
+        if action not in MEDIA_ACTIONS:
+            return ToolResult(False, f"unknown action {action!r}", "bad action")
+        if IS_WINDOWS:
+            return await _windows_media(action, app, query, uri, volume)
         if r := _mac_only():
             return r
         app = "Music" if app == "Music" else "Spotify"
-        if action == "set_volume":
-            v = max(0, min(100, int(volume if volume is not None else 50)))
-            code, out = await osascript(f"set volume output volume {v}")
-            return ToolResult(code == 0, out or f"volume {v}", f"volume {v}")
+        if action in VOLUME_ACTIONS:
+            if action == "set_volume":
+                v = max(0, min(100, int(volume if volume is not None else 50)))
+                script = f"set volume output volume {v}"
+            elif action in ("mute", "unmute"):
+                script = f"set volume output muted {'true' if action == 'mute' else 'false'}"
+            else:
+                script = "get volume settings"
+            code, out = await osascript(script + '\nset s to get volume settings\n'
+                                        'return "volume " & (output volume of s) & "%" & '
+                                        '(item (((output muted of s) as integer) + 1) of {"", " (muted)"})')
+            return ToolResult(code == 0, out, out if code == 0 else "volume failed")
         if action == "search":
             if app != "Spotify":
                 return ToolResult(False, "search is only supported for Spotify", "unsupported")
@@ -218,6 +239,67 @@ class Media(Tool):
             out += ("\nmacOS blocked this: the user must allow Lapwing to control "
                     f"{app} (System Settings → Privacy & Security → Automation).")
         return ToolResult(code == 0, out or f"{action} ok", f"{app} {action}")
+
+
+async def _windows_media(action: str, app: str, query: str, uri: str, volume: int | None) -> ToolResult:
+    from .. import winmedia
+
+    if action in VOLUME_ACTIONS:
+        level = max(0, min(100, int(volume if volume is not None else 50))) if action == "set_volume" else None
+        mute = {"mute": True, "unmute": False}.get(action)
+        try:
+            v, muted = await asyncio.to_thread(winmedia.volume, level, mute)
+        except winmedia.NoAudioDevice as e:
+            return ToolResult(False, f"{e}; plug in or turn on speakers/headphones", "no sound device")
+        except OSError as e:
+            return ToolResult(False, f"couldn't change the volume: {e}", "volume failed")
+        text = f"volume {v}%" + (" (muted)" if muted else "")
+        return ToolResult(True, text, text)
+    if action in ("search", "play_uri"):
+        if action == "search" and not query:
+            return ToolResult(False, "search needs a query", "bad args")
+        if action == "play_uri" and not uri:
+            return ToolResult(False, "play_uri needs a Spotify uri", "bad args")
+        target = f"spotify:search:{quote(query)}" if action == "search" else uri
+        if target.startswith("https://open.spotify.com/"):
+            kind, ident = urlparse(target).path.strip("/").split("/")[:2]
+            target = f"spotify:{kind}:{ident}"
+        if not target.startswith("spotify:"):
+            return ToolResult(False, "play_uri takes a spotify: URI or an open.spotify.com link", "bad args")
+        if not winmedia.handles_links("spotify"):  # otherwise Windows just asks which app to use
+            return ToolResult(False, "Spotify isn't installed on this PC (nothing opens spotify: links). "
+                              "For YouTube, use open_url instead.", "no Spotify")
+        try:
+            await asyncio.to_thread(os.startfile, target)  # type: ignore[attr-defined]
+        except OSError as e:
+            return ToolResult(False, f"couldn't open Spotify: {e}", "no Spotify")
+        what = (f"opened Spotify's search for {query!r}; results are on screen" if action == "search"
+                else "opened it in Spotify; it may need a press of Play (offer hand_over if so)")
+        return ToolResult(True, what, f"Spotify {action}")
+
+    r = await asyncio.to_thread(winmedia.media_session, action, app)
+    if r is None:  # PowerShell/WinRT unavailable: the media keys still work for the basics
+        if action in ("playpause", "next", "previous"):
+            await asyncio.to_thread(winmedia.media_key, action)
+            return ToolResult(True, f"sent the {action} media key (couldn't read what's playing)", action)
+        return ToolResult(False, "couldn't reach Windows' media controls", "media failed")
+    if not r.get("found"):
+        playing = ", ".join(sorted({winmedia.app_name(a) for a in r.get("sessions") or []}))
+        if app:
+            return ToolResult(False, f"{app} isn't playing anything" + (f"; media apps open: {playing}"
+                              if playing else "; no app is playing media"), "not playing")
+        if action in ("playpause", "next", "previous"):
+            await asyncio.to_thread(winmedia.media_key, action)
+            return ToolResult(True, f"no app reports media; sent the {action} media key", action)
+        return ToolResult(action == "now_playing" or False,
+                          "nothing is playing (no media app is open). Open one first, e.g. open_app Spotify",
+                          "nothing playing")
+    who = winmedia.app_name(str(r.get("app", "")))
+    track = " — ".join(x for x in (r.get("title"), r.get("artist")) if x) or "unknown track"
+    state = str(r.get("status") or "").lower()
+    ok = bool(r.get("ok", True))
+    text = f"{who}: {track} ({state})" if ok else f"{who} didn't accept {action}; it's {state}: {track}"
+    return ToolResult(ok, text, f"{who} {state}")
 
 
 # Scripts that can destroy, send, or escape the target app always need their own approval.

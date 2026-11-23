@@ -70,8 +70,8 @@ def test_mac_only_tools_are_not_offered_on_windows(monkeypatch):
 
     monkeypatch.setattr(osinfo, "IS_MAC", False)
     names = {s["function"]["name"] if "function" in s else s["name"] for s in default_registry(Settings()).schemas()}
-    assert {"open_app", "open_url", "run_shell", "screen_lock", "display_brightness"} <= names
-    assert not names & {"run_applescript", "media", "ui_snapshot", "app_control", "open_in_terminal"}
+    assert {"open_app", "open_url", "run_shell", "screen_lock", "display_brightness", "media"} <= names
+    assert not names & {"run_applescript", "ui_snapshot", "app_control", "open_in_terminal"}
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows struct layout")
@@ -134,3 +134,97 @@ def test_grabber_reports_locked_screen_then_recovers(monkeypatch):
     FakeMSS.fail = False
     assert len(g._grab()) == 8 * 4 * 4
     assert FakeMSS.made == 2  # a fresh mss after the failure
+
+
+# ---------------- media and volume (Windows paths, with the system calls faked) ----------------
+
+@pytest.fixture
+def win_media(monkeypatch):
+    from deskpilot_agent import winmedia
+    from deskpilot_agent.tools import apps
+
+    monkeypatch.setattr(apps, "IS_WINDOWS", True)
+    calls: dict = {"keys": [], "sessions": [], "volume": []}
+    state = {"session": None, "vol": (40, False)}
+
+    def media_session(action, app=""):
+        calls["sessions"].append((action, app))
+        return state["session"]
+
+    def volume(level=None, mute=None):
+        calls["volume"].append((level, mute))
+        v, m = state["vol"]
+        state["vol"] = (v if level is None else level, m if mute is None else mute)
+        return state["vol"]
+
+    monkeypatch.setattr(winmedia, "media_session", media_session)
+    monkeypatch.setattr(winmedia, "media_key", lambda k: calls["keys"].append(k))
+    monkeypatch.setattr(winmedia, "volume", volume)
+    return apps.Media(None), state, calls
+
+
+async def test_windows_media_reports_the_track(win_media):
+    tool, state, calls = win_media
+    state["session"] = {"found": True, "ok": True, "app": "Spotify.exe", "status": "Paused",
+                        "title": "Tum Hi Ho", "artist": "Arijit Singh", "sessions": ["Spotify.exe"]}
+    r = await tool.run("pause", app="Spotify")
+    assert r.ok and r.output == "Spotify: Tum Hi Ho — Arijit Singh (paused)"
+    assert calls["sessions"] == [("pause", "Spotify")]
+
+
+async def test_windows_media_named_app_not_playing(win_media):
+    tool, state, calls = win_media
+    state["session"] = {"found": False, "sessions": ["Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"]}
+    r = await tool.run("pause", app="Spotify")
+    assert not r.ok and "Spotify isn't playing" in r.output and "Media Player" in r.output
+    assert not calls["keys"]  # never pauses some other app instead
+
+
+async def test_windows_media_falls_back_to_media_keys(win_media):
+    tool, state, calls = win_media
+    state["session"] = {"found": False, "sessions": []}
+    r = await tool.run("next")
+    assert r.ok and calls["keys"] == ["next"]
+    r = await tool.run("play")  # can't "play" nothing: say what to do instead
+    assert not r.ok and "open_app" in r.output and calls["keys"] == ["next"]
+    state["session"] = None  # PowerShell itself failed
+    r = await tool.run("playpause")
+    assert r.ok and calls["keys"] == ["next", "playpause"]
+
+
+async def test_windows_volume(win_media):
+    tool, _state, calls = win_media
+    assert (await tool.run("set_volume", volume=150)).output == "volume 100%"
+    assert (await tool.run("mute")).output == "volume 100% (muted)"
+    assert (await tool.run("unmute")).output == "volume 100%"
+    assert (await tool.run("get_volume")).ok
+    assert calls["volume"] == [(100, None), (None, True), (None, False), (None, None)]
+
+
+def test_media_app_names():
+    from deskpilot_agent import winmedia
+
+    assert winmedia.app_name("Spotify.exe") == "Spotify"
+    assert winmedia.app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic") == "Media Player"
+    assert winmedia.app_name("MSEdge") == "Edge"
+    assert winmedia.app_name(r"C:\Program Files\Foo\foo.exe") == "foo"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real Windows calls")
+def test_real_volume_round_trip():
+    from deskpilot_agent import winmedia
+
+    try:
+        before, muted = winmedia.volume()
+    except winmedia.NoAudioDevice:
+        pytest.skip("no sound device")
+    assert winmedia.volume(before, muted) == (before, muted)
+
+
+async def test_windows_spotify_search_needs_spotify(win_media, monkeypatch):
+    from deskpilot_agent import winmedia
+
+    tool, _state, _calls = win_media
+    monkeypatch.setattr(winmedia, "handles_links", lambda scheme: False)
+    r = await tool.run("search", query="Tum Hi Ho")
+    assert not r.ok and "isn't installed" in r.output

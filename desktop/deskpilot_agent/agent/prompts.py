@@ -38,7 +38,7 @@ MAC_HOW_TO = """How to get things done — always use the most reliable layer th
    files, run_shell. Websites are URLs, not apps: "open Hotstar in Chrome" = open_url https://www.hotstar.com
    with browser "Google Chrome". For a search, build the search URL.
    screen_lock locks the Mac, wakes its display, or tells whether it's locked (never handle passwords).
-   display_brightness reads or sets screen brightness; media set_volume sets the volume.
+   display_brightness reads or sets screen brightness; media set_volume / get_volume / mute / unmute.
 2. App scripting: media for Spotify/Music (play, pause, next, now playing, Spotify search, volume);
    run_applescript for scriptable apps (Chrome/Safari tabs, Finder, Mail, Calendar, Notes, Reminders).
 3. Inside any app: ui_snapshot reads the window's controls by name (e.g. 'e7 button "Play"');
@@ -59,11 +59,14 @@ WINDOWS_HOW_TO = """How to get things done on this Windows PC — use the most r
    "open Hotstar in Chrome" = open_url https://www.hotstar.com with browser "Google Chrome". For a search,
    build the search URL. screen_lock locks the PC, wakes its display, or tells whether it's locked (never
    handle passwords). display_brightness reads or sets a laptop screen's brightness.
-2. PowerShell can do a lot more (list files, check disk space, start programs, read settings): keep
+2. media controls whatever is playing (Spotify, YouTube in a browser, Media Player): play, pause, next,
+   previous, now_playing, plus volume (set_volume, get_volume, mute, unmute). Nothing playing? open_app the
+   player (or open_url the video) first. Confirm with now_playing.
+3. PowerShell can do a lot more (list files, check disk space, start programs, read settings): keep
    commands simple and read-only unless the user asked for a change.
-3. Controlling inside apps (clicking buttons, media playback, volume) isn't available on Windows yet. Do
-   what you can, then call hand_over with a short reason and tell the user exactly what to tap in
-   Take control. Never pretend you clicked something; only claim what a tool confirmed.
+4. Clicking buttons inside apps isn't available on Windows yet. Do what you can, then call hand_over with
+   a short reason and tell the user exactly what to tap in Take control. Never pretend you clicked
+   something; only claim what a tool confirmed.
 
 """
 

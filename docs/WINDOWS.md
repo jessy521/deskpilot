@@ -15,7 +15,9 @@ one-click installer come next.
 | PowerShell commands (read-only ones run without asking) | Yes |
 | Lock, wake screen, laptop brightness | Yes (unlock at the PC, see below) |
 | Keeps the PC from idle-sleeping while running | Yes |
-| Clicking inside apps for you, media control, volume | Not yet: the agent hands over to Take control |
+| Media: play, pause, next, previous, what's playing (Spotify, YouTube in a browser, Media Player…) | Yes |
+| Volume and mute | Yes |
+| Clicking inside apps for you | Not yet: the agent hands over to Take control |
 
 Windows doesn't let a normal app control windows running as administrator (UAC prompts, admin tools).
 Take control can't click those, by design.

@@ -86,7 +86,7 @@ class _Input(ctypes.Structure):
 INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
 MOUSEEVENTF = {"move": 0x0001, "left_down": 0x0002, "left_up": 0x0004, "right_down": 0x0008, "right_up": 0x0010,
                "wheel": 0x0800, "hwheel": 0x1000}
-KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0002, 0x0004
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0001, 0x0002, 0x0004
 # virtual-key codes for the key names the phone sends (see stream/control.py KEYCODES)
 VK: dict[str, int] = {
     "enter": 0x0D, "tab": 0x09, "space": 0x20, "backspace": 0x08, "escape": 0x1B, "delete": 0x2E,
@@ -112,10 +112,11 @@ def _mouse(flag: str, data: int = 0) -> _Input:
     return i
 
 
-def _key(vk: int = 0, up: bool = False, scan: int = 0, unicode: bool = False) -> _Input:
+def _key(vk: int = 0, up: bool = False, scan: int = 0, unicode: bool = False, extended: bool = False) -> _Input:
     i = _Input(type=INPUT_KEYBOARD)
     i.ki.wVk, i.ki.wScan = vk, scan
-    i.ki.dwFlags = (KEYEVENTF_KEYUP if up else 0) | (KEYEVENTF_UNICODE if unicode else 0)
+    i.ki.dwFlags = ((KEYEVENTF_KEYUP if up else 0) | (KEYEVENTF_UNICODE if unicode else 0)
+                    | (KEYEVENTF_EXTENDEDKEY if extended else 0))
     return i
 
 
