@@ -50,7 +50,9 @@ deskpilot_agent/
   agent/prompts.py   system prompt
   tools/             shell, files, apps, screenshot; each declares risk level
   approvals.py       asks phone, awaits approve/deny with timeout
-  stream/screen.py   mss capture → LiveKit VideoSource (screenshare track)
+  stream/screen.py   mss capture → LiveKit VideoSource (screenshare track), take-over input
+  stream/worker.py   runs screen.py in its own process (JSON lines over stdin/stdout)
+  stream/process.py  starts/stops that process; restarts it if it crashes, so chat stays up
   setup/wizard.py    first-run: detect Ollama, collect free keys, test tool call
 ```
 

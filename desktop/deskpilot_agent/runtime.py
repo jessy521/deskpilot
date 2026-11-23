@@ -10,7 +10,7 @@ from .approvals import ApprovalBroker
 from .config import Settings, device_token
 from .connection.secure import SecureLink
 from .connection.ws_client import ControlChannel, Removed
-from .stream.screen import ScreenPublisher
+from .stream.process import ScreenProcess
 from .tools import default_registry
 
 log = logging.getLogger(__name__)
@@ -38,11 +38,11 @@ class Runtime:
         self._phones_online = -1
         self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
         self.agent = Agent(settings, build_router(settings), default_registry(settings), send, self.approvals)
-        self.screen = ScreenPublisher(
-            settings.server_url, token, settings.stream_fps, settings.stream_max_width, settings.remote_control,
-            phone_keys=self.link.keys_for,
+        # The live screen runs in its own process, so a crash in capture/LiveKit/input can't stop chat.
+        self.screen = ScreenProcess(
             # each streaming session gets a new video key; every paired phone receives it encrypted
-            on_media_key=lambda key: self._bg_task(self.link.send("stream.key", {"key": key})))
+            on_media_key=lambda key: self._bg_task(self.link.send("stream.key", {"key": key})),
+            on_failed=lambda msg: self._bg_task(self.link.send("error", {"code": "screen", "message": msg})))
         log.info("paired phones: %s", ", ".join(p.name for p in self.link.phones.values()) or "none yet")
 
     async def on_message(self, env: dict) -> None:
@@ -165,3 +165,5 @@ class Runtime:
             forget_pairing(self.settings)
             raise SystemExit("Not paired: this laptop was removed from your account on the phone. "
                              "Choose Pair a phone to pair again.") from None
+        finally:
+            await self.screen.close()
