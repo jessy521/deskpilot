@@ -58,7 +58,9 @@ def to_item(ref: Any, get: Callable[[int], Any]) -> Item | None:
     value = _clean(get(P_VALUE)) if get(P_HAS_VALUE) else ""
     acts = [name for pid, name in _PATTERN_FLAGS if get(pid)]
     if role == "AXStaticText":
-        if not label or get(P_OFFSCREEN):  # off-screen text is mostly noise (long web pages)
+        # Keep off-screen text: browsers mark text inside scroll areas off-screen (e.g. a program's output).
+        # Off-screen bare numbers are line-number gutters in code editors: noise.
+        if not label or (get(P_OFFSCREEN) and label.isdigit()):
             return None
         return Item(ref, role, label)
     actionable = role in ACTIONABLE or any(a in acts for a in ("invoke", "toggle", "select", "expand"))
@@ -256,12 +258,19 @@ class UIA:
                     win.press("backspace", [])
                 else:
                     win.press("end", ["ctrl"])  # add to the end, not wherever the cursor happens to be
-                win.type_text(text)
+                self._enter_text(text)
         else:
-            win.type_text(text)
+            self._enter_text(text)
         if submit:
             time.sleep(0.1)
             win.press("enter", [])
+
+    @staticmethod
+    def _enter_text(text: str) -> None:
+        # Code and other long text: paste (instant, line breaks intact, no auto-indent). Short text: type.
+        if ("\n" in text or len(text) > 120) and win.paste_text(text):
+            return
+        win.type_text(text)
 
     def _set_value(self, it: Item, text: str) -> bool:
         """Set an editable field's whole text through UI Automation; False if it doesn't support that."""

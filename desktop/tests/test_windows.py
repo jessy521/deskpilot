@@ -2,9 +2,11 @@
 (GitHub Actions runs this whole suite on a Windows machine)."""
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import os
 import sys
+from typing import ClassVar
 
 import pytest
 
@@ -254,7 +256,10 @@ def test_uia_elements_become_the_same_lines_as_on_mac():
     assert field.is_text and field.line("e2") == 'e2 textfield "Search" value="tum hi ho"'
     assert to_item(None, uia_props(type=50004, has_value=True)).is_text  # unnamed field: still typeable
     assert to_item(None, uia_props(name="Arijit Singh", type=50020)).line("e3") == 'e3 text "Arijit Singh"'
-    assert to_item(None, uia_props(name="far below", type=50020, offscreen=True)) is None
+    # text in a scroll area (e.g. a program's output) is kept; off-screen line numbers are dropped
+    out = to_item(None, uia_props(name="Go build failed.", type=50020, offscreen=True))
+    assert out.line("e9") == 'e9 text "Go build failed."'
+    assert to_item(None, uia_props(name="12", type=50020, offscreen=True)) is None
     assert to_item(None, uia_props(name="layout", type=50026)) is None  # a plain group isn't a control
     tile = to_item(None, uia_props(name="Liked Songs", type=50025, invoke=True))
     assert tile.role == "AXButton"  # clickable custom control reads as a button
@@ -279,3 +284,44 @@ def test_uia_window_names_and_matching(monkeypatch):
     assert u.find_window("youtube")[0] == 3  # part of the title
     assert u.find_window("photoshop") is None
     assert u.find_window(None)[0] == 3  # no app: the window in front
+
+
+def test_typing_turns_line_breaks_into_enter(monkeypatch):
+    order = []
+    monkeypatch.setattr(win, "_send", lambda *events: order.append(chr(events[0].ki.wScan)))
+    monkeypatch.setattr(win, "press", lambda name, mods: order.append(f"<{name}>") or True)
+    win.type_text("a\r\nb\tc\n", gap=0)
+    assert order == ["a", "<enter>", "b", "<tab>", "c", "<enter>"]
+
+
+def test_ui_key_accepts_common_key_names(monkeypatch):
+    from deskpilot_agent.tools import ui
+
+    class FakeBackend:
+        keys: ClassVar[list] = []
+
+        async def call(self, fn, *a):
+            return fn(*a)
+
+        def valid_keys(self):
+            return {"escape", "enter", "pagedown"}
+
+        def key(self, k, mods):
+            self.keys.append(k)
+
+    fb = FakeBackend()
+    monkeypatch.setattr(ui, "backend", lambda: fb)
+    for name in ("esc", "Return", "pgdn"):
+        assert asyncio.run(ui.UIKey(None).run(name)).ok
+    assert fb.keys == ["escape", "enter", "pagedown"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real clipboard")
+def test_clipboard_round_trip():
+    before = win.clipboard_text()
+    try:
+        assert win.set_clipboard_text("line 1\nline 2 \u0928\u092e\u0938\u094d\u0924\u0947")
+        assert win.clipboard_text() == "line 1\r\nline 2 \u0928\u092e\u0938\u094d\u0924\u0947"
+    finally:
+        if before is not None:
+            win.set_clipboard_text(before)

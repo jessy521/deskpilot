@@ -404,6 +404,11 @@ class UIType(_UITool):
                           f"type{where}")
 
 
+KEY_ALIASES = {"esc": "escape", "return": "enter", "del": "delete", "pgdn": "pagedown", "pgup": "pageup",
+               "page_down": "pagedown", "page_up": "pageup", "spacebar": "space", "arrowup": "up",
+               "arrowdown": "down", "arrowleft": "left", "arrowright": "right", "bksp": "backspace"}
+
+
 class UIKey(_UITool):
     name = "ui_key"
     description = ("Press a key or shortcut in the app from the latest snapshot (or the frontmost app), e.g. "
@@ -431,7 +436,7 @@ class UIKey(_UITool):
 
     async def run(self, key: str, mods: list[str] | None = None) -> ToolResult:
         b = backend()
-        k, valid = key.lower(), b.valid_keys()
+        k, valid = KEY_ALIASES.get(key.lower().strip(), key.lower().strip()), b.valid_keys()
         if k not in valid:
             return ToolResult(False, f"unknown key {key!r}. Valid keys: {', '.join(sorted(valid))}. "
                               "Brightness and volume aren't keys here: use display_brightness or media set_volume.",

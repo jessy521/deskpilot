@@ -13,7 +13,9 @@ from .base import Tool, ToolResult
 
 class Screenshot(Tool):
     name = "screenshot"
-    description = "Take a screenshot of the main display and save it to ~/.deskpilot/shots/."
+    description = ("Save a screenshot of the main display to ~/.deskpilot/shots/ (for the user). You can't view "
+                   "the image yourself: to read what's on screen, use ui_snapshot (add a query for the text you "
+                   "expect, e.g. an error or a result).")
     parameters = {"type": "object", "properties": {}}
     risk = "low"
 

@@ -42,6 +42,12 @@ def _user32():
         u.GetWindowThreadProcessId.restype = w.DWORD
         u.AttachThreadInput.argtypes, u.AttachThreadInput.restype = [w.DWORD, w.DWORD, w.BOOL], w.BOOL
         u.GetAncestor.argtypes, u.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
+        u.OpenClipboard.argtypes, u.OpenClipboard.restype = [w.HWND], w.BOOL
+        u.CloseClipboard.argtypes, u.CloseClipboard.restype = [], w.BOOL
+        u.EmptyClipboard.argtypes, u.EmptyClipboard.restype = [], w.BOOL
+        u.IsClipboardFormatAvailable.argtypes, u.IsClipboardFormatAvailable.restype = [w.UINT], w.BOOL
+        u.GetClipboardData.argtypes, u.GetClipboardData.restype = [w.UINT], w.HANDLE
+        u.SetClipboardData.argtypes, u.SetClipboardData.restype = [w.UINT, w.HANDLE], w.HANDLE
         _dlls["user32"] = u
     return _dlls["user32"]
 
@@ -57,6 +63,10 @@ def _kernel32():
         k.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
         k.QueryFullProcessImageNameW.restype = w.BOOL
         k.GetCurrentThreadId.argtypes, k.GetCurrentThreadId.restype = [], w.DWORD
+        k.GlobalAlloc.argtypes, k.GlobalAlloc.restype = [w.UINT, ctypes.c_size_t], w.HGLOBAL
+        k.GlobalFree.argtypes, k.GlobalFree.restype = [w.HGLOBAL], w.HGLOBAL
+        k.GlobalLock.argtypes, k.GlobalLock.restype = [w.HGLOBAL], ctypes.c_void_p
+        k.GlobalUnlock.argtypes, k.GlobalUnlock.restype = [w.HGLOBAL], w.BOOL
         _dlls["kernel32"] = k
     return _dlls["kernel32"]
 
@@ -269,17 +279,95 @@ TYPE_GAP_S = 0.03
 
 
 def type_text(s: str, gap: float = TYPE_GAP_S) -> None:
-    """Unicode typing, independent of the keyboard layout (one UTF-16 unit per event). Paced: apps that read
-    typed characters asynchronously (Windows 11 Notepad, for one) turn a fast burst into repeats of later
-    characters ("Lapwing" → "iiiiing"); 30 ms apart was exact in testing. Blocks for len(s) * gap."""
+    """Unicode typing, independent of the keyboard layout (one UTF-16 unit per event); line breaks and tabs
+    are real Enter/Tab presses (apps ignore them as characters). Paced: apps that read typed characters
+    asynchronously (Windows 11 Notepad, for one) turn a fast burst into repeats of later characters
+    ("Lapwing" → "iiiiing"); 30 ms apart was exact in testing. Blocks for about len(s) * gap."""
     import time
 
-    b = s.encode("utf-16-le")
-    for i in range(0, len(b), 2):
-        code = int.from_bytes(b[i:i + 2], "little")
-        _send(_key(scan=code, unicode=True), _key(scan=code, unicode=True, up=True))
-        if gap and i + 2 < len(b):
-            time.sleep(gap)
+    first = True
+    for ch in s.replace("\r\n", "\n").replace("\r", "\n"):
+        b = ch.encode("utf-16-le")
+        for i in range(0, len(b), 2):
+            if gap and not first:
+                time.sleep(gap)
+            first = False
+            if ch in ("\n", "\t"):
+                press("enter" if ch == "\n" else "tab", [])
+                continue
+            code = int.from_bytes(b[i:i + 2], "little")
+            _send(_key(scan=code, unicode=True), _key(scan=code, unicode=True, up=True))
+
+
+CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x0002
+
+
+def _open_clipboard() -> bool:
+    import time
+
+    for _ in range(10):  # another app may be holding it for a moment
+        if _user32().OpenClipboard(None):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def clipboard_text() -> str | None:
+    """The clipboard's text, or None if it holds no text (or can't be opened)."""
+    u, k = _user32(), _kernel32()
+    if not u.IsClipboardFormatAvailable(CF_UNICODETEXT) or not _open_clipboard():
+        return None
+    try:
+        h = u.GetClipboardData(CF_UNICODETEXT)
+        p = k.GlobalLock(h) if h else None
+        if not p:
+            return None
+        try:
+            return ctypes.wstring_at(p)
+        finally:
+            k.GlobalUnlock(h)
+    finally:
+        u.CloseClipboard()
+
+
+def set_clipboard_text(s: str) -> bool:
+    u, k = _user32(), _kernel32()
+    data = s.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-16-le") + b"\0\0"
+    h = k.GlobalAlloc(GMEM_MOVEABLE, len(data))
+    if not h:
+        return False
+    p = k.GlobalLock(h)
+    if not p:
+        k.GlobalFree(h)
+        return False
+    ctypes.memmove(p, data, len(data))
+    k.GlobalUnlock(h)
+    if not _open_clipboard():
+        k.GlobalFree(h)
+        return False
+    try:
+        u.EmptyClipboard()
+        if not u.SetClipboardData(CF_UNICODETEXT, h):  # on success the clipboard owns h
+            k.GlobalFree(h)
+            return False
+        return True
+    finally:
+        u.CloseClipboard()
+
+
+def paste_text(s: str) -> bool:
+    """Paste `s` with Ctrl+V, then put the user's clipboard text back. For long or multi-line text (code):
+    instant, keeps line breaks, and editors don't re-indent it. False if the clipboard couldn't be used."""
+    import time
+
+    before = clipboard_text()
+    if not set_clipboard_text(s):
+        return False
+    press("v", ["ctrl"])
+    time.sleep(0.5)  # apps read the clipboard after the keypress; don't swap it back too early
+    if before is not None:
+        set_clipboard_text(before)
+    return True
 
 
 def press(name: str, mods: list[str]) -> bool:
