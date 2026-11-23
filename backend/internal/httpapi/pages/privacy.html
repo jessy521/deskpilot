@@ -1,0 +1,117 @@
+{{define "privacy.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lapwing privacy policy</title>
+{{template "style"}}
+</head>
+<body>
+<main>
+<h1>Lapwing privacy policy</h1>
+<p class="muted">Last updated {{.Updated}}</p>
+
+<p>Lapwing lets you chat with your own laptop from your phone: an AI agent on the laptop does what you ask,
+and you can watch the laptop's screen live. This page explains what data the Lapwing app, the laptop agent
+and the Lapwing server handle, and what they don't.</p>
+
+<h2>The short version</h2>
+<ul>
+  <li>Your chats, commands, approvals and the live screen are <strong>end-to-end encrypted</strong> between
+      your phone and your laptop. Our server passes them along but can't read them.</li>
+  <li>The server stores only your email address, a hash of your password and a list of your laptops.</li>
+  <li>No ads, no analytics, no tracking, and we never sell data.</li>
+  <li>You can delete your account at any time, in the app or on <a href="/delete-account">this page</a>.</li>
+</ul>
+
+<h2>What the Lapwing server stores</h2>
+<ul>
+  <li><strong>Account:</strong> your email address, your password hashed with bcrypt (we never see or store the
+      password itself), and when the account was created.</li>
+  <li><strong>Laptops:</strong> for each laptop you pair, its name, its operating system, a hash of its access
+      token, when it was paired and when it was last online.</li>
+  <li><strong>Pairing records:</strong> the public keys and checks exchanged while you pair a phone with a
+      laptop. These contain no secrets that could decrypt your traffic.</li>
+</ul>
+
+<h2>What the server sees but doesn't store</h2>
+<p>To pass messages between your phone and laptop, the server sees which of your devices are talking, and
+the size and timing of the encrypted messages. It can't see what's inside them. Like most web services, it
+keeps short technical logs (time, the address that was called, and for security your IP address) to keep the
+service running and to block repeated wrong-password attempts.</p>
+
+<h2>Live screen video</h2>
+<p>The live screen is sent through a video relay (LiveKit). Each streaming session uses a new encryption key
+that only your phone and laptop have, so the relay carries video it can't watch.</p>
+
+<h2>AI providers</h2>
+<p>The AI agent runs on your laptop and sends your requests straight to the AI provider <em>you</em> chose
+during setup (for example Google Gemini or Groq), using your own API key. Those requests don't go through the
+Lapwing server, and the provider's own privacy policy applies to them. Some free tiers may use what you send to
+improve their models; the laptop's setup warns you about this, and you can use a local model (Ollama) so nothing
+leaves your laptop.</p>
+
+<h2>Phone permissions</h2>
+<ul>
+  <li><strong>Camera:</strong> used only to scan the pairing QR code on your laptop's screen. Images aren't
+      saved or sent anywhere.</li>
+  <li><strong>Microphone:</strong> used only when you tap the mic to speak a message. Speech is turned into text
+      by your phone's speech recognition service (on most Android phones, Google's), and only the text is sent,
+      encrypted, to your laptop.</li>
+  <li><strong>Network:</strong> to reach the Lapwing server and the video relay.</li>
+</ul>
+
+<h2>Data on your own devices</h2>
+<p>Your sign-in token and encryption keys are stored in your phone's secure storage. The laptop keeps its keys
+in the system keychain (macOS Keychain or Windows Credential Manager) and a log of what the agent did in
+<code>~/.deskpilot</code>. This data stays on your devices.</p>
+
+<h2>Deleting your data</h2>
+<p>Delete your account in the app (tap the account icon, then <em>Delete account</em>) or on the
+<a href="/delete-account">account deletion page</a>. This immediately removes your email address, password hash
+and laptop list from the server and disconnects every laptop. Short technical logs expire on their own.
+To remove data from a laptop, run <code>lapwing unpair</code> on it, or uninstall the agent.</p>
+
+<h2>Sharing</h2>
+<p>We don't sell or share your data with anyone, except when the law requires us to. There's very little we
+could hand over: we can't read your encrypted chats or screen.</p>
+
+<h2>Children</h2>
+<p>Lapwing isn't meant for children under 13, and we don't knowingly collect their data.</p>
+
+<h2>Open source</h2>
+<p>Lapwing's code is public, so you can check how all of this works.</p>
+
+<h2>Changes and contact</h2>
+<p>If this policy changes, we'll update the date at the top of this page.
+{{if .Contact}}Questions or requests: <a href="mailto:{{.Contact}}">{{.Contact}}</a>.{{end}}</p>
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "style"}}<style>
+  :root { --bg: #ffffff; --fg: #1b1d21; --muted: #5d636e; --line: #e2e4e8; --accent: #2b6de0; --err: #c62828; --ok: #2e7d32; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121417; --fg: #e8eaed; --muted: #9aa0a9; --line: #2c3036; --accent: #7aa7ff; --err: #ff8a80; --ok: #81c784; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.7rem; line-height: 1.25; margin: 0 0 4px; }
+  h2 { font-size: 1.15rem; margin: 32px 0 8px; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); margin-top: 0; }
+  code { font-size: .9em; background: var(--line); padding: 1px 5px; border-radius: 4px; }
+  label { display: block; font-weight: 600; margin: 16px 0 4px; }
+  input[type=email], input[type=password] { width: 100%; padding: 10px 12px; font: inherit; color: var(--fg);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
+  .check input { margin-top: 6px; }
+  button { margin-top: 20px; padding: 10px 18px; font: inherit; font-weight: 600; color: #fff; background: var(--err);
+    border: 0; border-radius: 8px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #msg { margin-top: 16px; font-weight: 600; }
+  #msg.err { color: var(--err); }
+  #msg.ok { color: var(--ok); }
+</style>{{end}}

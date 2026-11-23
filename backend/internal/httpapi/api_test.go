@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,5 +168,26 @@ func TestQRPairingFlowRenameAndOwnership(t *testing.T) {
 	// (that attempt didn't consume the offer)
 	if code, out := call(t, srv, "POST", "/api/pairing/claim", jess, map[string]any{"offer_id": offer2, "token": claim2, "phone": phone}); code != 200 || out["device_id"] != deviceID {
 		t.Fatalf("second phone claim: %d %v", code, out)
+	}
+}
+
+func TestPublicPages(t *testing.T) {
+	srv := newServer(t)
+	for path, want := range map[string]string{
+		"/privacy":        "Lapwing privacy policy",
+		"/delete-account": "Delete your Lapwing account",
+	} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || !strings.Contains(string(b), want) {
+			t.Fatalf("%s: %d, missing %q", path, res.StatusCode, want)
+		}
+		if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("%s: content type %q", path, ct)
+		}
 	}
 }
