@@ -13,7 +13,8 @@ The laptop agent runs on Windows 10 and 11 (64-bit; Windows on ARM works too). I
 | Take control (tap, drag, scroll, type, shortcuts) | Yes: the phone's ⌘ acts as Ctrl |
 | Open apps (Start menu) and websites (any browser) | Yes |
 | PowerShell commands (read-only ones run without asking) | Yes |
-| Lock, wake screen, laptop brightness | Yes (unlock at the PC, see below) |
+| Lock, wake screen, laptop brightness | Yes |
+| Unlock from the phone (you type your PIN in Take control) | Yes, once you turn it on (see below) |
 | Keeps the PC from idle-sleeping while running | Yes |
 | Media: play, pause, next, previous, what's playing (Spotify, YouTube in a browser, Media Player…) | Yes |
 | Volume and mute | Yes |
@@ -27,9 +28,33 @@ Automation (what Narrator uses), then presses or types into them. The first acti
 once; buttons like Send, Delete, Buy or Pay always ask. It only types once the right window is in front:
 if Windows won't bring it forward, nothing is typed and the agent offers Take control instead.
 
-**Locking:** you can lock the PC from the phone, but you unlock it at the PC itself. Windows runs the
-lock screen on a protected desktop that no normal app can see or type into. While it's locked, the live
-screen shows a dark placeholder; the real screen comes back as soon as the PC is unlocked.
+### Unlocking from the phone
+
+Windows draws the lock screen on a protected desktop that no normal app can see or type on, so out of the
+box you lock the PC from the phone but unlock it at the PC (the live screen shows a dark placeholder while
+it's locked). To unlock from the phone, turn it on once per PC:
+
+1. On the PC: Lapwing icon → **Allow unlocking from my phone…**. Windows asks an administrator to confirm,
+   then shows a QR code.
+2. On the phone: open the PC → **⋯ → Unlock from phone** and scan it.
+
+From then on, when the PC is locked the live screen shows the real lock screen, and Take control types on
+it: tap to show the password box and type your PIN or password yourself. Lapwing never stores it.
+
+How it's protected:
+
+- It's a small Windows service (`LapwingUnlock`, about 20 KB), compiled on your PC from readable source
+  (`deskpilot_agent/assets/LapwingUnlock.cs`) by the C# compiler built into Windows, and installed in
+  `C:\Program Files\Lapwing`, where normal programs can't change it.
+- Only **your phone** can type on the lock screen: it seals every tap and key with a key that only the
+  service has (stored in `C:\ProgramData\Lapwing`, readable only by the system and administrators). The
+  Lapwing agent just relays those messages: it can't read what you type (your PIN) or forge input, and
+  neither can any other program running as you. Each message works once and only within a minute.
+- It only acts on the lock screen, never on your normal desktop, and refuses while an administrator (UAC)
+  prompt is showing.
+- Turning it off (same menu item) removes the service and its key; uninstalling Lapwing does too.
+
+After the PC restarts, sign in at the PC once: Lapwing only runs while you're signed in (locked is fine).
 
 ## Install
 
@@ -55,6 +80,7 @@ Right-click (or click) the icon:
 | Status, phone, "watching" lines | Connected / Reconnecting…, whether the phone app is open, and whether your phone is watching or controlling the screen |
 | Pair a phone… / Disconnect *phone*… | Shows the pairing QR code, or forgets the paired phone |
 | Set up AI keys… | Adds or changes your AI keys |
+| Allow unlocking from my phone… | Turns unlocking from the phone on or off (see above) |
 | Pause agent / Resume agent | Takes the PC offline for your phone without quitting |
 | Open log / Open settings folder | `%USERPROFILE%\.deskpilot\agent.log` and that folder |
 | Start at login | Starts Lapwing when you sign in |

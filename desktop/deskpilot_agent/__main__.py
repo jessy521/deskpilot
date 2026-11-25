@@ -167,6 +167,12 @@ def cmd_unpair(_: argparse.Namespace) -> None:
           "Run `lapwing pair` to pair again.")
 
 
+def cmd_unlock(args: argparse.Namespace) -> None:
+    from .unlock import cli
+
+    raise SystemExit(cli(args.action, args.print, args.dialogs))
+
+
 def cmd_tray(_: argparse.Namespace) -> None:
     from .osinfo import IS_WINDOWS
 
@@ -199,6 +205,11 @@ def main() -> None:
     sub.add_parser("check", help="test screen capture and the live screen step by step").set_defaults(fn=cmd_check)
     sub.add_parser("unpair", help="forget this laptop's pairing and keys").set_defaults(fn=cmd_unpair)
     sub.add_parser("tray", help="Windows: run as an icon by the clock (starts the agent)").set_defaults(fn=cmd_tray)
+    p = sub.add_parser("unlock", help="Windows: let your phone type on the lock screen (needs an admin's OK)")
+    p.add_argument("action", choices=["enable", "disable", "status"])
+    p.add_argument("--print", action="store_true", help="print the phone's code instead of showing a QR window")
+    p.add_argument("--dialogs", action="store_true", help=argparse.SUPPRESS)  # from the tray: messages in windows
+    p.set_defaults(fn=cmd_unlock)
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")

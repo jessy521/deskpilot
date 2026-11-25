@@ -64,12 +64,15 @@ class RemoteControl:
         self.backend = backend or default_backend()
         self.on_state = on_state or (lambda _s: None)
         self.active = False
+        self.extra: dict = {}
         self._down = False
         self._last: tuple[float, float] = (0.0, 0.0)
 
     def state(self) -> dict:
+        # extra: set by the screen stream, e.g. {"locked": True, "unlock": True} while the phone sees the
+        # Windows lock screen through the unlock helper (the phone then seals input with its unlock key)
         return {"t": "ctl_state", "on": self.active, "allowed": self.enabled,
-                "trusted": self.backend.trusted(), "w": self.display.width, "h": self.display.height}
+                "trusted": self.backend.trusted(), "w": self.display.width, "h": self.display.height, **self.extra}
 
     def stop(self) -> None:
         if self._down:

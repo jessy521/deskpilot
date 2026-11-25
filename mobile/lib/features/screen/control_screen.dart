@@ -350,6 +350,17 @@ class _ControlScreenState extends State<ControlScreen> {
     );
   }
 
+  /// What to say while a Windows PC is locked (null when not locked or when typing on it works).
+  String? get _lockHint {
+    if (!c.locked || c.canUnlock) return null;
+    if (!c.unlockOn) {
+      return 'This PC is locked. Windows only lets you unlock it at the PC, unless you turn on Allow '
+          'unlocking from my phone in the Lapwing menu by its clock.';
+    }
+    return 'This PC is locked. To type your PIN from here, scan its unlock code: '
+        '⋯ → Unlock from phone (the PC shows the code in Lapwing → Allow unlocking from my phone).';
+  }
+
   Widget _toolbar() {
     final warn = !c.controlAllowed
         ? 'Remote control is turned off in the laptop settings (remote_control in ~/.deskpilot/config.yaml).'
@@ -357,7 +368,7 @@ class _ControlScreenState extends State<ControlScreen> {
             ? 'Clicks and typing are blocked until you allow Lapwing on your Mac: System Settings → '
                 'Privacy & Security → Accessibility → switch on Lapwing. If it is already on, quit and '
                 'reopen Lapwing from its menu bar icon.'
-            : null;
+            : _lockHint;
     return SizedBox(
       width: 60,
       child: SingleChildScrollView(

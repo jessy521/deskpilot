@@ -56,6 +56,9 @@ Filename: "{app}\Lapwing.exe"; Description: "Start Lapwing now"; Flags: nowait p
 ; stop the tray app, the agent and its screen process before removing their files
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im Lapwing.exe"; Flags: runhidden; RunOnceId: "StopTray"
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im lapwing-cli.exe"; Flags: runhidden; RunOnceId: "StopAgent"
+; the lock-screen service (Program Files, admin): asks an administrator only if it's installed
+Filename: "{app}\lapwing-cli.exe"; Parameters: "unlock disable"; Flags: runhidden waituntilterminated; \
+  RunOnceId: "RemoveUnlock"
 ; "Start at login" may have been turned on from the tray menu rather than here
 Filename: "{sys}\reg.exe"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Lapwing /f"; \
   Flags: runhidden; RunOnceId: "RemoveLogin"

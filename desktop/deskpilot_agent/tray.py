@@ -302,6 +302,8 @@ class TrayApp:
             item(lambda _i: f"Disconnect {s.phone}…" if s.phone else "Pair a phone…",
                  lambda: self.later(self.pair_or_disconnect)),
             item("Set up AI keys…", lambda: self.later(self.setup_keys)),
+            item("Allow unlocking from my phone…", lambda: self.later(self.toggle_unlock),
+                 checked=lambda _i: self._unlock_on()),
             sep,
             item(lambda _i: "Resume agent" if self.agent.paused else "Pause agent", self.toggle_pause),
             item("Open log", lambda: os.startfile(LOG) if LOG.exists() else None),  # type: ignore[attr-defined]
@@ -366,6 +368,33 @@ class TrayApp:
             self.status.needs_keys = False
             self.agent.restart()
         threading.Thread(target=wait, daemon=True).start()
+
+    @staticmethod
+    def _unlock_on() -> bool:
+        from . import unlock
+
+        return unlock.service_state() != "not installed"
+
+    def toggle_unlock(self) -> None:
+        """Turn the lock-screen service on (admin prompt, then its QR code) or off."""
+        from tkinter import messagebox
+
+        if self._unlock_on():
+            if not messagebox.askyesno("Lapwing", "Turn off unlocking from your phone?\n\nWindows asks an "
+                                       "administrator to confirm. You can turn it on again any time.",
+                                       parent=self.root):
+                return
+            action = "disable"
+        else:
+            if not messagebox.askokcancel(
+                    "Lapwing", "Allow unlocking this PC from your phone?\n\nWhen it's locked, Take control "
+                    "can then type on the lock screen, and you enter your PIN yourself (Lapwing never stores "
+                    "it). Only your phone can do this.\n\nWindows asks an administrator to confirm, then "
+                    "shows a code to scan in the Lapwing app (⋯ → Unlock from phone).", parent=self.root):
+                return
+            action = "enable"
+        subprocess.Popen([*cli_command(), "unlock", action, "--dialogs"],  # asks for admin, then shows windows
+                         creationflags=CREATE_NO_WINDOW)
 
     def quit(self) -> None:
         self.agent.quitting = True

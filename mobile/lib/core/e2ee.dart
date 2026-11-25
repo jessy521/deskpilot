@@ -112,12 +112,7 @@ class PairKeys {
   List<int> _key(String dir, bool input) => dir == 'p2d' ? (input ? inputP2d : p2d) : (input ? inputD2p : d2p);
 
   Future<String> sealJson(Map<String, dynamic> obj, String dir, {bool input = false}) async {
-    final rnd = Random.secure();
-    final body = {
-      ...obj,
-      '_id': List.generate(16, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join(),
-      '_ts': DateTime.now().millisecondsSinceEpoch ~/ 1000,
-    };
+    final body = {...obj, '_id': messageId(), '_ts': DateTime.now().millisecondsSinceEpoch ~/ 1000};
     return base64.encode(await seal(_key(dir, input), utf8.encode(jsonEncode(body)), _aad(dir)));
   }
 
@@ -139,6 +134,68 @@ class PairKeys {
     if (_order.length > 5000) _seen.remove(_order.removeAt(0));
     return obj;
   }
+}
+
+/// A random single-use message id (the receiver rejects one it has seen before).
+String messageId() {
+  final rnd = Random.secure();
+  return List.generate(16, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+}
+
+/// Unlocking a Windows PC from this phone (desktop/deskpilot_agent/unlock.py, assets/LapwingUnlock.cs).
+/// The PC's unlock service holds its own key; input typed on the lock screen is sealed with it, so the
+/// Lapwing agent on the PC only relays it and can't read it (your PIN) or forge it.
+/// The PC shows `lapwing-unlock:1:<device_id>:<secret>` as a QR code when unlocking is turned on.
+class UnlockLink {
+  static const prefix = 'lapwing-unlock:1:';
+  final String deviceId;
+  final List<int> secret;
+  UnlockLink._(this.deviceId, this.secret);
+
+  static UnlockLink? parse(String raw) {
+    final t = raw.trim();
+    if (!t.startsWith(prefix)) return null;
+    final rest = t.substring(prefix.length);
+    final i = rest.lastIndexOf(':');
+    if (i <= 0) return null;
+    try {
+      final secret = b64ud(rest.substring(i + 1));
+      return secret.length == 32 ? UnlockLink._(rest.substring(0, i), secret) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class UnlockKeys {
+  final String deviceId;
+  final List<int> key;
+  UnlockKeys._(this.deviceId, this.key);
+
+  static Future<UnlockKeys> derive(List<int> secret, String deviceId) async =>
+      UnlockKeys._(deviceId, await hkdf(secret, 'unlock p2s'));
+
+  /// One Take control event, sealed for the PC's unlock service.
+  Future<String> sealEvent(Map<String, dynamic> event) async {
+    final body = {...event, '_id': messageId(), '_ts': DateTime.now().millisecondsSinceEpoch ~/ 1000};
+    return base64.encode(await seal(key, utf8.encode(jsonEncode(body)), utf8.encode('$deviceId|unlock')));
+  }
+}
+
+/// Unlock secrets per PC, in the iOS Keychain / Android Keystore.
+class UnlockKeyStore {
+  static const _storage = FlutterSecureStorage();
+  static String _name(String deviceId) => 'unlock:$deviceId';
+
+  static Future<UnlockKeys?> load(String deviceId) async {
+    final v = await _storage.read(key: _name(deviceId));
+    return v == null ? null : UnlockKeys.derive(base64.decode(v), deviceId);
+  }
+
+  static Future<void> save(UnlockLink link) =>
+      _storage.write(key: _name(link.deviceId), value: base64.encode(link.secret));
+
+  static Future<void> forget(String deviceId) => _storage.delete(key: _name(deviceId));
 }
 
 /// The pairing link a laptop shows as a QR code: lapwing://pair?v=1&u=&o=&t=&x=&k=&n=

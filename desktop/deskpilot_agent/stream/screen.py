@@ -33,6 +33,17 @@ INPUT_TOPIC = "input"
 STATE_TOPIC = "input_state"
 CONTROL_FPS = 20  # capture rate while the phone is driving, for responsive feedback
 UNAVAILABLE_FPS = 1  # while the screen can't be captured (Windows lock screen): placeholder rate
+LOCK_SCREEN_FPS = 5  # while showing the Windows lock screen through the unlock helper
+
+
+def _unlock_available() -> bool:
+    from ..osinfo import IS_WINDOWS
+
+    if not IS_WINDOWS:
+        return False
+    from ..unlock import available
+
+    return available()
 
 
 class ScreenUnavailable(Exception):
@@ -50,6 +61,8 @@ class _Grabber:
         self.max_width = max_width
         self.timeout_s = timeout_s
         self.sct = None
+        self.unlock = None  # Windows: unlock.Bridge to the lock-screen helper, once it's found
+        self.lock_view = False  # the last frame came from the lock screen (through the helper)
 
     async def _call(self, fn):
         return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(self._ex, fn), self.timeout_s)
@@ -63,6 +76,10 @@ class _Grabber:
         self.w, self.h = (self.mon["width"] // self.step) & ~1, (self.mon["height"] // self.step) & ~1
 
     def _grab(self) -> bytes:
+        if self.lock_view:  # still locked? the helper says so (and is cheaper than a failing capture)
+            frame = self._lock_frame()
+            if frame is not None:
+                return frame
         if self.sct is None:  # reopened after a failure: the old one may hold a dead screen handle
             self.sct = mss.mss()
         try:
@@ -70,9 +87,40 @@ class _Grabber:
         except mss.exception.ScreenShotError as e:
             self.sct.close()
             self.sct = None
+            frame = self._lock_frame()  # Windows lock screen: only the unlock helper (if enabled) can see it
+            if frame is not None:
+                return frame
             raise ScreenUnavailable(str(e)) from e
+        self.lock_view = False
         frame = raw[::self.step, ::self.step][:self.h, :self.w][..., [2, 1, 0, 3]]  # downscale + BGRA→RGBA
         return np.ascontiguousarray(frame).tobytes()
+
+    def _lock_frame(self) -> bytes | None:
+        """The lock screen from the unlock helper, scaled to the stream size; None if it isn't available."""
+        from ..osinfo import IS_WINDOWS
+
+        self.lock_view = False
+        if not IS_WINDOWS:
+            return None
+        from .. import unlock
+
+        if self.unlock is None:
+            if not unlock.available():
+                return None
+            self.unlock = unlock.Bridge()
+        try:
+            r = self.unlock.frame()
+        except OSError:
+            return None
+        if not isinstance(r, tuple):
+            return None
+        _, fw, fh, px = r
+        arr = np.frombuffer(px, np.uint8).reshape(fh, fw, 4)
+        ys, xs = np.arange(self.h) * fh // self.h, np.arange(self.w) * fw // self.w
+        frame = np.ascontiguousarray(arr[ys][:, xs][..., [2, 1, 0, 3]])
+        frame[..., 3] = 255
+        self.lock_view = True
+        return frame.tobytes()
 
     async def frame(self) -> bytes:
         return await self._call(self._grab)
@@ -191,9 +239,37 @@ class ScreenPublisher:
                 log.warning("e2ee: dropped input (%s)", e)
                 return
             identities[pid] = who
+            if event.get("t") == "unlock":  # sealed for the unlock helper with the phone's unlock key
+                if control.active and grabber.unlock is not None:
+                    asyncio.get_running_loop().run_in_executor(None, forward_unlock, str(event.get("c", "")))
+                return
             if event.get("t") in ("ctl", "hello"):
                 control.on_state = lambda st, p=pid: publish_state(st, only=p)
             control.handle(json.dumps(event))
+
+        def forward_unlock(box: str) -> None:
+            from ..unlock import INPUT_REPLIES
+
+            try:
+                r = grabber.unlock.input(box)
+            except OSError as e:
+                log.warning("unlock: helper unreachable (%s)", e)
+                return
+            if r != 0:
+                log.warning("unlock: input %s", INPUT_REPLIES.get(r, r))
+
+        def report_lock(locked: bool) -> None:
+            """Tell the phones whether they see the lock screen, and whether the unlock helper is there (then
+            they seal input with their unlock key, or suggest turning it on)."""
+            state = {"locked": locked,
+                     "unlock": locked and (grabber.unlock is not None or _unlock_available())}  # only when locked
+            if state == control.extra:
+                return
+            if locked != control.extra.get("locked", False):
+                log.info("screen stream: %s", "showing the lock screen" if grabber.lock_view
+                         else "locked (unlock from phone is off)" if locked else "unlocked")
+            control.extra = state
+            publish_state(control.state())
 
         @room.on("participant_disconnected")
         def _on_leave(_p: rtc.RemoteParticipant) -> None:
@@ -240,12 +316,16 @@ class ScreenPublisher:
                         log.info("screen stream: screen can't be captured (locked?), sending a placeholder "
                                  "until it's back (%s)", e)
                     unavailable, last = True, None
+                    report_lock(True)
                     source.capture_frame(rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, placeholder))
                     await asyncio.sleep(1 / UNAVAILABLE_FPS)
                     continue
                 if unavailable:
                     log.info("screen stream: screen is readable again")
                 stalled = unavailable = False
+                if grabber.lock_view:
+                    fps = min(fps, LOCK_SCREEN_FPS)
+                report_lock(grabber.lock_view)
 
                 # Adaptive: when the screen is static, send ~2 fps instead of full rate
                 if buf == last:
