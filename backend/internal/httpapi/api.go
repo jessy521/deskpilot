@@ -49,6 +49,10 @@ func (api *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 
+	// Public pages (Play Store: privacy policy URL, account deletion URL)
+	mux.HandleFunc("GET /privacy", api.page("privacy.html"))
+	mux.HandleFunc("GET /delete-account", api.page("delete-account.html"))
+
 	// Accounts
 	mux.HandleFunc("POST /api/auth/register", api.register)
 	mux.HandleFunc("POST /api/auth/login", api.login)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import sys
 
 from .config import Settings, device_token
 
@@ -38,9 +39,104 @@ def cmd_phones(args: argparse.Namespace) -> None:
 
 
 def cmd_run(_: argparse.Namespace) -> None:
+    import faulthandler
+
     from .runtime import Runtime
 
+    faulthandler.enable()  # if a system call ever crashes the process, print where instead of exiting silently
+
     asyncio.run(Runtime(Settings.load()).run())
+
+
+def cmd_check(_: argparse.Namespace) -> None:
+    """Try each part of the live screen on its own and print each step before it runs, so if one crashes
+    the process, the last line printed names it."""
+    import faulthandler
+    import os
+    import platform
+
+    faulthandler.enable()
+
+    def step(name: str) -> None:
+        print(f"... {name}", flush=True)
+
+    print(f"Python {platform.python_version()} on {platform.platform()}", flush=True)
+    from .osinfo import IS_WINDOWS
+
+    if IS_WINDOWS:
+        from . import win
+
+        step("screen scaling")
+        win.dpi_aware()
+        step("lock status")
+        print(f"    locked: {win.is_locked()}", flush=True)
+        step("keep awake")
+        win.keep_awake(True)
+
+    step("screen capture")
+    import mss
+    import numpy as np
+
+    with mss.mss() as sct:
+        mon = sct.monitors[1]
+        frame = np.asarray(sct.grab(mon))
+    print(f"    screen {mon['width']}x{mon['height']}, frame {frame.shape}", flush=True)
+
+    step("LiveKit library")
+    from livekit import rtc
+
+    print(f"    livekit {rtc.__version__}", flush=True)
+
+    async def live() -> None:
+        from .stream.screen import ScreenPublisher
+
+        s = Settings.load()
+        token = device_token()
+        if not token:
+            print("    not paired: skipping the LiveKit connection", flush=True)
+            return
+        step("LiveKit token from the server")
+        url, lk_token = await ScreenPublisher(s.server_url, token)._token()
+        step("LiveKit room")
+        room = rtc.Room()
+        key = os.urandom(32).hex().encode()
+        opts = rtc.RoomOptions(encryption=rtc.E2EEOptions(key_provider_options=rtc.KeyProviderOptions(shared_key=key)))
+        step("LiveKit connect (end-to-end encrypted)")
+        await room.connect(url, lk_token, opts)
+        try:
+            w, h = 640, 360
+            step("video track")
+            source = rtc.VideoSource(w, h)
+            track = rtc.LocalVideoTrack.create_video_track("screen", source)
+            step("publish track")
+            pub = await room.local_participant.publish_track(
+                track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE))
+            step("send frames")
+            for _ in range(20):
+                source.capture_frame(rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, bytes(w * h * 4)))
+                await asyncio.sleep(0.05)
+            await room.local_participant.unpublish_track(pub.sid)
+        finally:
+            step("LiveKit disconnect")
+            await room.disconnect()
+
+    asyncio.run(live())
+
+    async def ai() -> None:
+        from .agent.llm import MODEL_GROUP, build_router
+
+        step("AI model (one short request)")
+        try:
+            router = build_router(Settings.load())
+        except RuntimeError as e:  # no keys yet
+            print(f"    skipped: {e}", flush=True)
+            return
+        r = await router.acompletion(model=MODEL_GROUP, max_tokens=400,
+                                     messages=[{"role": "user", "content": "Reply with the single word: ok"}])
+        print(f"    {getattr(r, 'model', '?')}: {(r.choices[0].message.content or '').strip()[:40]!r}", flush=True)
+
+    asyncio.run(ai())
+    print("All checks passed.", flush=True)
 
 
 def cmd_setup(_: argparse.Namespace) -> None:
@@ -71,7 +167,28 @@ def cmd_unpair(_: argparse.Namespace) -> None:
           "Run `lapwing pair` to pair again.")
 
 
+def cmd_unlock(args: argparse.Namespace) -> None:
+    from .unlock import cli
+
+    raise SystemExit(cli(args.action, args.print, args.dialogs))
+
+
+def cmd_tray(_: argparse.Namespace) -> None:
+    from .osinfo import IS_WINDOWS
+
+    if not IS_WINDOWS:
+        raise SystemExit("The tray app is for Windows; on a Mac use the menu bar app (desktop/macos).")
+    from .tray import main as tray_main
+
+    tray_main()
+
+
 def main() -> None:
+    if sys.argv[1:2] == ["screen-worker"]:  # the live screen's own process (see stream/process.py)
+        from .stream.worker import main as worker_main
+
+        worker_main()
+        return
     ap = argparse.ArgumentParser(prog="lapwing")
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -85,10 +202,23 @@ def main() -> None:
     p.set_defaults(fn=cmd_phones)
     sub.add_parser("run", help="start the agent").set_defaults(fn=cmd_run)
     sub.add_parser("status").set_defaults(fn=cmd_status)
+    sub.add_parser("check", help="test screen capture and the live screen step by step").set_defaults(fn=cmd_check)
     sub.add_parser("unpair", help="forget this laptop's pairing and keys").set_defaults(fn=cmd_unpair)
+    sub.add_parser("tray", help="Windows: run as an icon by the clock (starts the agent)").set_defaults(fn=cmd_tray)
+    p = sub.add_parser("unlock", help="Windows: let your phone type on the lock screen (needs an admin's OK)")
+    p.add_argument("action", choices=["enable", "disable", "status"])
+    p.add_argument("--print", action="store_true", help="print the phone's code instead of showing a QR window")
+    p.add_argument("--dialogs", action="store_true", help=argparse.SUPPRESS)  # from the tray: messages in windows
+    p.set_defaults(fn=cmd_unlock)
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from .osinfo import IS_WINDOWS
+
+    if IS_WINDOWS:  # before anything opens a connection
+        from . import win
+
+        win.trust_bundled_certs()
     args.fn(args)
 
 

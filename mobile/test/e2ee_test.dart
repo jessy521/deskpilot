@@ -68,4 +68,26 @@ void main() {
     expect(PairingLink.parse('https://evil.example/pair?o=1'), isNull);
     expect(PairingLink.parse('lapwing://pair?o=off&t=tok&x=short&k=$kk'), isNull);
   });
+
+  test('unlock codes and keys match the PC (desktop/deskpilot_agent/unlock.py)', () async {
+    final secret = List.generate(32, (i) => i);
+    final link = UnlockLink.parse('lapwing-unlock:1:dev-1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8')!;
+    expect(link.deviceId, 'dev-1');
+    expect(link.secret, secret);
+    expect(UnlockLink.parse('lapwing://pair?x=1'), isNull);
+    expect(UnlockLink.parse('lapwing-unlock:1:dev-1:AAEC'), isNull); // too short
+    final k = await UnlockKeys.derive(secret, 'dev-1');
+    expect(hex(k.key), 'a4322105512b63670e10fc6293fbcd92251900fcd6ea47db3cdce58ce7cc3cef');
+    // a box Python sealed with that key opens here, so the formats agree
+    final py = base64.decode(
+        'AAAAAAAAAAAAAAAANDeuK09gIP010sNnuBmgatdQImYKjnkJGF/Fr1kzciwPZu/5r/hFyibDQyi8jGCgxYTv2dJBjrv2gBcH5eoz5A==');
+    final body = jsonDecode(utf8.decode(await unseal(k.key, py, utf8.encode('dev-1|unlock'))));
+    expect(body['s'], '1234');
+    // and what this phone seals opens with the same key, for this PC only
+    final mine = base64.decode(await k.sealEvent({'t': 'key', 'k': 'enter'}));
+    final opened = jsonDecode(utf8.decode(await unseal(k.key, mine, utf8.encode('dev-1|unlock'))));
+    expect(opened['t'], 'key');
+    expect(opened['_id'], isNotEmpty);
+    await expectLater(unseal(k.key, mine, utf8.encode('dev-2|unlock')), throwsA(anything));
+  });
 }

@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- Play Store feature graphic (1024 x 500). Render:
+     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars \
+       --window-size=1024,500 --screenshot=design/store/feature-graphic.png design/store/feature-graphic.html -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 1024px; height: 500px; overflow: hidden; }
+  body {
+    background: radial-gradient(circle at 78% 40%, #2b3247 0%, #1E2230 55%, #171a25 100%);
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    color: #fff; display: flex; align-items: center;
+  }
+  .text { padding-left: 84px; width: 520px; }
+  h1 { font-size: 76px; font-weight: 700; letter-spacing: -1.5px; margin: 0 0 14px; }
+  p { font-size: 30px; line-height: 1.35; margin: 0; color: rgba(255,255,255,.78); }
+  p b { color: #F2B544; font-weight: 600; }
+  .art { position: absolute; right: 70px; top: 50px; width: 400px; height: 400px; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <h1>Lapwing</h1>
+    <p>Chat with your laptop from your phone, and <b>watch it work live</b>.</p>
+  </div>
+  <svg class="art" viewBox="0 0 128 128">
+    <g transform="translate(64 64) scale(0.95) translate(-63 -61)" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="16" y="44" width="70" height="48" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="4"/>
+      <path d="M10 100 L92 100" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="4"/>
+      <path d="M44 74 Q62 60 72 48" fill="none" stroke="#F2B544" stroke-width="3" stroke-dasharray="4 5"/>
+      <path d="M66 44 L116 22 L102 60 L92 50 Z" fill="#F2B544"/>
+      <path d="M92 50 L116 22 L88 44 Z" fill="#C98A1E"/>
+    </g>
+  </svg>
+</body>
+</html>

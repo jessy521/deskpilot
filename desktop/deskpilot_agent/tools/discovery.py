@@ -12,8 +12,14 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..osinfo import IS_WINDOWS
+
 APP_DIRS = ["/Applications", "/Applications/Utilities", "/System/Applications",
             "/System/Applications/Utilities", str(Path.home() / "Applications")]
+# Windows: the Start menu is built from these shortcut folders (all users + this user)
+_PROGRAMS = "Microsoft/Windows/Start Menu/Programs"
+START_MENU = [Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / _PROGRAMS,
+              Path(os.environ.get("APPDATA", str(Path.home() / "AppData/Roaming"))) / _PROGRAMS]
 # PATH entries that hold thousands of OS binaries the user never thinks of as "apps"
 SYSTEM_BIN = ("/usr/bin", "/bin", "/usr/sbin", "/sbin", "/System/", "/var/run/", "/Library/Apple/")
 # Common spoken names that don't fuzzy-match their real names
@@ -24,7 +30,8 @@ ALIASES = {
     "terminal app": "Terminal", "app store": "App Store", "whatsapp": "WhatsApp",
 }
 
-HELPERISH = re.compile(r"url handler|helper|uninstall|updater|crash report|agent$")
+HELPERISH = re.compile(r"url handler|helper|uninstall|updater|crash report|agent$|readme|release notes|"
+                       r"documentation|license|website|^help\b|\bhelp$")
 
 _cache: dict[str, tuple[float, object]] = {}
 
@@ -40,6 +47,9 @@ def _cached(key: str, ttl: float, fn):
 
 def user_path() -> str:
     """The user's login-shell PATH (apps started from Finder/login get a minimal one)."""
+    if IS_WINDOWS:  # Windows apps all see the same user + system PATH
+        return os.environ.get("PATH", "")
+
     def load() -> str:
         shell = os.environ.get("SHELL", "/bin/zsh")
         try:
@@ -62,10 +72,28 @@ class Found:
     def describe(self) -> str:
         if self.kind == "app":
             return f"app: {self.name}  ({self.path})"
-        return f"command-line tool: {self.name}  ({self.path}) — open it with open_in_terminal"
+        how = "run it with run_shell" if IS_WINDOWS else "open it with open_in_terminal"
+        return f"command-line tool: {self.name}  ({self.path}) — {how}"
+
+
+def windows_apps(dirs: list[Path] | None = None) -> list[Found]:
+    """Start-menu shortcuts (.lnk): what the user sees as "apps". Uninstallers, readmes and the like are
+    skipped; opening the shortcut launches the app."""
+    seen: dict[str, Found] = {}
+    for base in dirs or START_MENU:
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*.lnk"):
+            if HELPERISH.search(p.stem.lower()):
+                continue
+            seen.setdefault(p.stem.lower(), Found(p.stem, "app", str(p)))
+    return sorted(seen.values(), key=lambda f: f.name.lower())
 
 
 def installed_apps() -> list[Found]:
+    if IS_WINDOWS:
+        return _cached("apps", 60, windows_apps)
+
     def scan() -> list[Found]:
         seen: dict[str, Found] = {}
         for d in APP_DIRS:
@@ -82,13 +110,22 @@ def installed_apps() -> list[Found]:
 def cli_tools() -> list[Found]:
     def scan() -> list[Found]:
         seen: dict[str, Found] = {}
-        for d in user_path().split(":"):
+        exts = tuple(os.environ.get("PATHEXT", ".EXE;.CMD;.BAT").lower().split(";")) if IS_WINDOWS else ()
+        windir = os.environ.get("WINDIR", r"C:\Windows").lower()
+        for d in user_path().split(os.pathsep):
             d = os.path.expanduser(d)
-            if not d or d.startswith(SYSTEM_BIN) or ".app/Contents" in d or not os.path.isdir(d):
+            if IS_WINDOWS:
+                if not d or d.lower().startswith(windir) or not os.path.isdir(d):  # skip Windows' own tools
+                    continue
+            elif not d or d.startswith(SYSTEM_BIN) or ".app/Contents" in d or not os.path.isdir(d):
                 continue
             try:
                 for e in os.scandir(d):
-                    if e.name not in seen and e.is_file() and os.access(e.path, os.X_OK):
+                    if IS_WINDOWS:
+                        stem, ext = os.path.splitext(e.name)
+                        if ext.lower() in exts and stem not in seen and e.is_file():
+                            seen[stem] = Found(stem, "cli", e.path)
+                    elif e.name not in seen and e.is_file() and os.access(e.path, os.X_OK):
                         seen[e.name] = Found(e.name, "cli", e.path)
             except OSError:
                 continue

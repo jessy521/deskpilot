@@ -31,10 +31,24 @@ class ScreenController extends ChangeNotifier {
   bool controlAllowed = true;
   bool trusted = true; // macOS Accessibility permission granted to Lapwing
   double screenW = 16, screenH = 10;
+  // Windows lock screen: [locked] while the PC shows it; [unlockOn] when its unlock service is installed.
+  // With this PC's [unlock] key, input is sealed for that service, so you can type your PIN.
+  bool locked = false, unlockOn = false;
+  UnlockKeys? unlock;
 
   ScreenController({required this.fetchToken, required this.mediaKey, required this.keys}) {
+    loadUnlockKey();
     _connect();
   }
+
+  /// (Re)load this PC's unlock key, e.g. right after scanning its unlock code.
+  Future<void> loadUnlockKey() async {
+    final k = await UnlockKeyStore.load(keys.deviceId);
+    _set(() => unlock = k);
+  }
+
+  /// Locked, the unlock service is on, and this phone has its key: taps and typing reach the lock screen.
+  bool get canUnlock => locked && unlockOn && unlock != null;
 
   double get aspect => screenW / screenH;
 
@@ -84,6 +98,8 @@ class ScreenController extends ChangeNotifier {
         controlOn = m['on'] == true;
         controlAllowed = m['allowed'] != false;
         trusted = m['trusted'] != false;
+        locked = m['locked'] == true;
+        unlockOn = m['unlock'] == true;
         final w = (m['w'] as num?)?.toDouble();
         final h = (m['h'] as num?)?.toDouble();
         if (w != null && h != null && w > 0 && h > 0) {
@@ -95,13 +111,21 @@ class ScreenController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  static const _inputTypes = {'move', 'click', 'down', 'up', 'scroll', 'text', 'key'};
+
   /// Send one input event. Pointer moves are lossy (newest wins); everything else is reliable.
   void send(Map<String, dynamic> event, {bool reliable = true}) {
     final lp = _room?.localParticipant;
     if (lp == null) return;
     // sealed in order (sealing is async), so a click can't overtake the move before it
     _sendChain = _sendChain.then((_) async {
-      final box = await keys.sealJson(event, 'p2d', input: true);
+      var e = event;
+      final u = unlock;
+      if (canUnlock && u != null && _inputTypes.contains(event['t'])) {
+        // for the PC's unlock service only: the Lapwing agent relays it without being able to read it
+        e = {'t': 'unlock', 'c': await u.sealEvent(event)};
+      }
+      final box = await keys.sealJson(e, 'p2d', input: true);
       await lp.publishData(utf8.encode(jsonEncode({'f': keys.phoneId, 'c': box})), reliable: reliable, topic: 'input');
     }).catchError((_) {});
   }

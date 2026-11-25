@@ -1,4 +1,4 @@
-"""Take-over mode: turn phone input events into real mouse/keyboard events on the Mac.
+"""Take-over mode: turn phone input events into real mouse/keyboard events (macOS and Windows).
 
 Events arrive as JSON over the LiveKit data channel (topic "input"), only from phone
 participants in this device's room. Coordinates are normalized (0..1) to the streamed
@@ -13,7 +13,8 @@ display, so they don't depend on the phone's screen size or zoom.
   {"t":"key","k":"enter","mods":["cmd"]}         special key or shortcut
 
 macOS needs Accessibility permission for the app running the agent (Lapwing.app);
-without it, posted events are silently dropped.
+without it, posted events are silently dropped. Windows needs no permission, but it won't let a normal
+app control windows that run as administrator (UAC prompts, admin tools).
 """
 from __future__ import annotations
 
@@ -63,12 +64,15 @@ class RemoteControl:
         self.backend = backend or default_backend()
         self.on_state = on_state or (lambda _s: None)
         self.active = False
+        self.extra: dict = {}
         self._down = False
         self._last: tuple[float, float] = (0.0, 0.0)
 
     def state(self) -> dict:
+        # extra: set by the screen stream, e.g. {"locked": True, "unlock": True} while the phone sees the
+        # Windows lock screen through the unlock helper (the phone then seals input with its unlock key)
         return {"t": "ctl_state", "on": self.active, "allowed": self.enabled,
-                "trusted": self.backend.trusted(), "w": self.display.width, "h": self.display.height}
+                "trusted": self.backend.trusted(), "w": self.display.width, "h": self.display.height, **self.extra}
 
     def stop(self) -> None:
         if self._down:
@@ -210,7 +214,54 @@ class QuartzBackend(InputBackend):
             self._post(ev)
 
 
+KEYNAMES = {code: name for name, code in KEYCODES.items()}  # backends that work with names (Windows)
+
+
+class WindowsBackend(InputBackend):
+    """SendInput: the same path as a real mouse and keyboard. Events run in order on one worker thread,
+    because typing is paced (see win.type_text) and mustn't hold up the live screen."""
+
+    def __init__(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from .. import win
+        self.win = win
+        self._q = ThreadPoolExecutor(1, thread_name_prefix="take-control")
+
+    def _do(self, fn, *args) -> None:
+        self._q.submit(fn, *args)
+
+    def drain(self, timeout: float = 30) -> None:
+        """Wait until every queued event has been sent (tests)."""
+        self._q.submit(lambda: None).result(timeout)
+
+    def move(self, p, dragging: bool) -> None:
+        self._do(self.win.cursor_to, *p)
+
+    def click(self, p, button: str, count: int) -> None:
+        # The phone sends a double-click as two clicks (n=1, n=2); Windows times them into a double-click
+        self._do(self.win.cursor_to, *p)
+        self._do(self.win.click, button)
+
+    def button(self, p, button: str, down: bool) -> None:
+        self._do(self.win.cursor_to, *p)
+        self._do(self.win.mouse_button, button, down)
+
+    def scroll(self, dx: int, dy: int) -> None:
+        self._do(self.win.scroll, dx, dy)
+
+    def text(self, s: str) -> None:
+        self._do(self.win.type_text, s)
+
+    def key(self, code: int, mods: list[str]) -> None:
+        name = KEYNAMES.get(code)
+        if name:
+            self._do(self.win.press, name, mods)
+
+
 def default_backend() -> InputBackend:
+    if platform.system() == "Windows":
+        return WindowsBackend()
     if platform.system() == "Darwin":
         try:
             return QuartzBackend()

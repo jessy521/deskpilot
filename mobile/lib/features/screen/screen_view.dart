@@ -75,6 +75,9 @@ class ScreenViewState extends State<ScreenView> {
     super.dispose();
   }
 
+  /// After scanning the PC's unlock code: start using it right away.
+  void reloadUnlockKey() => _c?.loadUnlockKey();
+
   /// Open the full-screen view; with [takeControl], control mode switches on once the screen is live.
   void openFullScreen({bool takeControl = false}) {
     if (_c == null) return;

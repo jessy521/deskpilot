@@ -5,6 +5,7 @@ import '../../core/api_client.dart';
 import '../../models/models.dart';
 import '../approvals/approval_sheet.dart';
 import '../pairing/pair_sheet.dart';
+import '../pairing/unlock_scan.dart';
 import '../screen/screen_view.dart';
 import 'chat_view.dart';
 import 'session_controller.dart';
@@ -50,6 +51,17 @@ class _SessionBodyState extends State<_SessionBody> {
 
   final _screenKey = GlobalKey<ScreenViewState>();
 
+  Future<void> _scanUnlockCode() async {
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => UnlockScanScreen(deviceId: widget.device.id, pcName: widget.device.name)));
+    if (ok != true || !mounted) return;
+    _screenKey.currentState?.reloadUnlockKey();
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Done. When this PC is locked, Take control types on its lock screen: '
+            'enter your PIN yourself.'),
+        duration: Duration(seconds: 6)));
+  }
+
   void _takeControl() {
     if (!_showScreen) setState(() => _showScreen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _screenKey.currentState?.openFullScreen(takeControl: true));
@@ -85,6 +97,7 @@ class _SessionBodyState extends State<_SessionBody> {
               onSelected: (v) async {
                 if (v == 'wake') s.wakeLaptop();
                 if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
+                if (v == 'unlock') _scanUnlockCode();
               },
               itemBuilder: (_) => [
                 // Asleep (or offline): a sleeping Mac can't be woken over the internet, so offer nothing
@@ -107,6 +120,14 @@ class _SessionBodyState extends State<_SessionBody> {
                     const PopupMenuItem(
                         value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
                 ],
+                // Windows only lets a system service type on its lock screen: set that up once per PC
+                if (widget.device.os == 'windows')
+                  const PopupMenuItem(
+                      value: 'unlock',
+                      child: ListTile(
+                          leading: Icon(Icons.lock_open),
+                          title: Text('Unlock from phone…'),
+                          subtitle: Text('Scan the code from the PC'))),
               ],
             ),
         ],

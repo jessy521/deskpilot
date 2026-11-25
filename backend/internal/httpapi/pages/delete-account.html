@@ -1,0 +1,71 @@
+{{define "delete-account.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delete your Lapwing account</title>
+{{template "style"}}
+</head>
+<body>
+<main>
+<h1>Delete your Lapwing account</h1>
+<p class="muted">You can also do this in the app: tap the account icon, then <em>Delete account</em>.</p>
+
+<p>Deleting your account immediately removes from the Lapwing server:</p>
+<ul>
+  <li>your email address and password hash,</li>
+  <li>every laptop paired to the account (they're disconnected and must be paired again to use Lapwing).</li>
+</ul>
+<p>Nothing is kept afterwards except short technical server logs, which expire on their own. Your chats and
+screen were never stored on the server. See the <a href="/privacy">privacy policy</a> for details.
+{{if .Contact}}If you can't sign in, email <a href="mailto:{{.Contact}}">{{.Contact}}</a> from the address on
+the account and we'll delete it for you.{{end}}</p>
+
+<form id="f" novalidate>
+  <label for="email">Email</label>
+  <input id="email" type="email" autocomplete="username" required>
+  <label for="password">Password</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <label class="check"><input id="sure" type="checkbox"> I understand this deletes my account and can't be undone.</label>
+  <button id="go" type="submit" disabled>Delete my account</button>
+  <div id="msg" role="status" aria-live="polite"></div>
+</form>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const msg = (text, cls) => { $("msg").textContent = text; $("msg").className = cls || ""; };
+  $("sure").addEventListener("change", () => { $("go").disabled = !$("sure").checked; });
+  const errText = async (r) => { try { return (await r.json()).error || r.statusText; } catch { return r.statusText; } };
+
+  $("f").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("email").value.trim(), password = $("password").value;
+    if (!email || !password) return msg("Enter your email and password.", "err");
+    $("go").disabled = true;
+    msg("Deleting…");
+    try {
+      const login = await fetch("/api/auth/login", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!login.ok) throw new Error(await errText(login));
+      const { token } = await login.json();
+      const del = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+        body: JSON.stringify({ password }),
+      });
+      if (!del.ok) throw new Error(await errText(del));
+      $("f").reset();
+      msg("Your account has been deleted.", "ok");
+    } catch (err) {
+      msg("Couldn't delete the account: " + err.message, "err");
+      $("go").disabled = !$("sure").checked;
+    }
+  });
+})();
+</script>
+</body>
+</html>
+{{end}}
