@@ -66,6 +66,9 @@ class _Grabber:
         self.unlock = None  # Windows: unlock.Bridge to the lock-screen helper, once it's found
         self.lock_view = False  # the last frame came from the lock screen (through the helper)
         self.sck = None  # macOS: sck.ScreenCapture, the fast path (mss / screencapture are fallbacks)
+        self.dxgi = None  # Windows: dxgi.DesktopCapture, the fast path (mss is the fallback)
+        self._dxgi_ok = False  # Desktop Duplication worked once in this stream: worth retrying after a failure
+        self._dxgi_retry = 0.0  # monotonic time of the next retry
 
     async def _call(self, fn):
         return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(self._ex, fn), self.timeout_s)
@@ -101,6 +104,14 @@ class _Grabber:
         self.mon = await self._call(setup)
         self.step = max(1, math.ceil(self.mon["width"] / self.max_width))
         self.w, self.h = (self.mon["width"] // self.step) & ~1, (self.mon["height"] // self.step) & ~1
+        from ..osinfo import IS_WINDOWS
+
+        if IS_WINDOWS:
+            from . import dxgi
+
+            if dxgi.available() and await self._call(self._start_dxgi):
+                self.w, self.h = self.dxgi.w, self.dxgi.h  # sharper scaling than mss's whole steps
+                self._dxgi_ok = True
 
     def _grab_sck(self) -> bytes:
         """The newest ScreenCaptureKit frame. Returns the same bytes object while nothing changed, so the
@@ -123,6 +134,53 @@ class _Grabber:
             raise ScreenUnavailable("no frame yet")
         return frame
 
+    def _start_dxgi(self, quiet: bool = False) -> bool:
+        """Windows: start Desktop Duplication (GPU copy, only changed frames, ~2 ms per frame)."""
+        from . import dxgi
+
+        m = self.mon
+        cap = dxgi.DesktopCapture(self.max_width, m["left"], m["top"], m["width"], m["height"])
+        try:
+            cap.start(timeout=1.5)
+        except dxgi.CaptureError as e:
+            if not quiet:
+                log.warning("screen capture: Desktop Duplication unavailable (%s); using the older capture", e)
+            return False
+        if self.w and (cap.w, cap.h) != (self.w, self.h) and self._dxgi_ok:
+            cap.close()  # display changed size since the stream started; the older capture copes with that
+            return False
+        self.dxgi = cap
+        return True
+
+    def _grab_dxgi(self) -> bytes | bytearray | None:
+        """Windows: a Desktop Duplication frame, or None to use the older capture for this frame (lock screen,
+        or Desktop Duplication failed; then it's retried every few seconds)."""
+        import time
+
+        if self.dxgi is None:
+            if not self._dxgi_ok or time.monotonic() < self._dxgi_retry or self.lock_view:
+                return None
+            from .. import win
+
+            if win.is_locked() or not self._start_dxgi(quiet=True):
+                self._dxgi_retry = time.monotonic() + 5
+                return None
+            log.info("screen capture: Desktop Duplication is back")
+        if self.dxgi.locked():
+            return None  # the lock screen: the older capture fails there and shows the lock-screen view
+        from . import dxgi
+
+        try:
+            frame = self.dxgi.grab()
+        except dxgi.CaptureError as e:
+            log.info("screen capture: Desktop Duplication stopped (%s); using the older capture for now", e)
+            self.dxgi.close()
+            self.dxgi = None
+            self._dxgi_retry = time.monotonic() + 5
+            return None
+        self.lock_view = False
+        return frame
+
     def _grab(self) -> bytes:
         if self.sck is not None:
             return self._grab_sck()
@@ -130,6 +188,8 @@ class _Grabber:
             frame = self._lock_frame()
             if frame is not None:
                 return frame
+        if self._dxgi_ok and (frame := self._grab_dxgi()) is not None:
+            return frame
         if self.sct is None:  # reopened after a failure: the old one may hold a dead screen handle
             self.sct = mss.mss()
         try:
@@ -144,7 +204,11 @@ class _Grabber:
         self.lock_view = False
         if self.step == 1 and raw.shape[:2] == (self.h, self.w):
             return raw.tobytes()  # already BGRA at the stream size
-        return np.ascontiguousarray(raw[::self.step, ::self.step][:self.h, :self.w]).tobytes()  # downscale
+        small = raw[::self.step, ::self.step][:self.h, :self.w]  # downscale
+        if small.shape[:2] != (self.h, self.w):  # stream size set by Desktop Duplication: match it exactly
+            fh, fw = raw.shape[:2]
+            small = raw[np.arange(self.h) * fh // self.h][:, np.arange(self.w) * fw // self.w]
+        return np.ascontiguousarray(small).tobytes()
 
     def _lock_frame(self) -> bytes | None:
         """The lock screen from the unlock helper, scaled to the stream size; None if it isn't available."""
@@ -179,6 +243,8 @@ class _Grabber:
     def close(self) -> None:
         if self.sck is not None:
             self.sck.stop()
+        if self.dxgi is not None:
+            self._ex.submit(self.dxgi.close)  # on the capture thread, which made it
         if self.sct is not None:
             self._ex.submit(self.sct.close)
         self._ex.shutdown(wait=False)

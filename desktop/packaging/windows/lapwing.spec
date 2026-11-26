@@ -8,7 +8,7 @@ HERE = Path(SPECPATH)  # noqa: F821 (set by PyInstaller)
 DESKTOP = HERE.parent.parent
 
 datas, binaries, hidden = [], [], []
-for pkg in ("livekit", "certifi", "segno", "pystray", "comtypes", "win32ctypes", "tiktoken_ext", "mcp", "mcp_types"):
+for pkg in ("livekit", "certifi", "segno", "pystray", "comtypes", "dxcam", "win32ctypes", "tiktoken_ext", "mcp", "mcp_types"):
     d, b, h = collect_all(pkg)
     datas, binaries, hidden = datas + d, binaries + b, hidden + h
 datas += collect_data_files("litellm") + collect_data_files("deskpilot_agent")

@@ -24,6 +24,8 @@ dependencies = [
   "pyobjc-framework-libdispatch>=10; sys_platform == 'darwin'",
   # Windows: UI Automation (reading and pressing controls inside apps) through COM
   "comtypes>=1.4; sys_platform == 'win32'",
+  # Live screen: DXGI Desktop Duplication (GPU copy, only changed frames; ~2 ms per frame)
+  "dxcam>=0.3; sys_platform == 'win32'",
   # Windows: the tray icon (the pairing window uses Tk, which ships with Python)
   "pystray>=0.19; sys_platform == 'win32'",
   "pillow>=10; sys_platform == 'win32' or sys_platform == 'darwin'",  # tray icon (Windows); screenshots (macOS)

@@ -73,3 +73,68 @@ def test_mss_frames_stay_bgra_and_are_downscaled():
     g.sct, g.mon, g.step, g.w, g.h = FakeMSS(), {}, 2, 4, 2
     frame = np.frombuffer(g._grab(), np.uint8).reshape(2, 4, 4)
     assert (frame[..., 0] == 10).all() and (frame[..., 2] == 200).all()  # no colour swap
+
+
+# ---- Windows: Desktop Duplication path (logic only; the capture itself is tested on Windows) ----
+def test_pointer_is_blended_and_clipped_at_the_edges():
+    from deskpilot_agent.stream.dxgi import draw_pointer
+
+    frame = np.full((4, 4, 4), 100, np.uint8)
+    color = np.zeros((2, 2, 3), np.uint16)
+    color[0, 0] = 255                              # opaque white pixel (premultiplied)
+    alpha = np.zeros((2, 2, 1), np.uint16)
+    alpha[0, 0] = 255
+    alpha[1, 1] = 0                                # transparent: background stays
+    draw_pointer(frame, color, alpha, 3, 3)        # only its top-left pixel lands inside the frame
+    assert (frame[3, 3, :3] == 255).all() and frame[3, 3, 3] == 100
+    assert (frame[:3, :, :3] == 100).all()
+    draw_pointer(frame, color, alpha, -5, -5)      # fully outside: nothing happens, no error
+
+
+class FakeDXGI:
+    def __init__(self, frames, locked=False):
+        self.frames, self._locked, self.closed = list(frames), locked, False
+
+    def locked(self):
+        return self._locked
+
+    def grab(self):
+        from deskpilot_agent.stream import dxgi
+
+        f = self.frames.pop(0)
+        if isinstance(f, Exception):
+            raise dxgi.CaptureError(str(f))
+        return f
+
+    def close(self):
+        self.closed = True
+
+
+class FakeMSS2:
+    def grab(self, _mon):
+        return np.full((2, 4, 4), 7, np.uint8)
+
+
+def _win_grabber(dx):
+    g = screen._Grabber(max_width=4)
+    g.sct, g.mon, g.step, g.w, g.h = FakeMSS2(), {}, 1, 4, 2
+    g.dxgi, g._dxgi_ok = dx, True
+    return g
+
+
+def test_dxgi_frames_are_used_when_it_works():
+    g = _win_grabber(FakeDXGI([b"d" * 32]))
+    assert g._grab() == b"d" * 32
+
+
+def test_locked_pc_uses_the_older_capture():
+    g = _win_grabber(FakeDXGI([b"d" * 32], locked=True))
+    assert g._grab() == bytes([7]) * 32
+
+
+def test_dxgi_failure_falls_back_and_waits_before_retrying(monkeypatch):
+    dx = FakeDXGI([RuntimeError("access lost")])
+    g = _win_grabber(dx)
+    assert g._grab() == bytes([7]) * 32  # this frame from mss
+    assert dx.closed and g.dxgi is None and g._dxgi_retry > 0
+    assert g._grab() == bytes([7]) * 32  # no retry yet (5 s back-off)
