@@ -7,6 +7,7 @@ import logging
 from .agent.llm import build_router
 from .agent.loop import Agent
 from .approvals import ApprovalBroker
+from .clipboard import ClipboardSync
 from .config import Settings, device_token
 from .connection.journal import Journal
 from .connection.secure import SecureLink
@@ -38,6 +39,7 @@ class Runtime:
         # numbers and keeps the messages a phone must not miss, to replay after it reconnects
         self.journal = Journal(self.link.send, lambda: self.approvals.pending_requests())
         send = self.journal.send
+        self.clipboard = ClipboardSync(self.link.send, settings.clipboard_sync)
         self._bg: set[asyncio.Task] = set()
         self._phones_online = -1
         self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
@@ -61,6 +63,9 @@ class Runtime:
         t, p, sid, phone = env["type"], env["payload"], env.get("session_id"), env.get("phone")
         send = self.link.send
         match t:
+            case "clipboard.set" | "clipboard.get":
+                if phone:
+                    await self.clipboard.handle(t, p, sid, phone)
             case "session.sync":  # a phone (re)connected: replay what it missed, then the current state
                 if phone:
                     after = p.get("after")

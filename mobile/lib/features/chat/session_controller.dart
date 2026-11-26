@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:uuid/uuid.dart';
 
@@ -152,6 +153,33 @@ class SessionController extends ChangeNotifier {
   /// Short-lived confirmation for the UI (shown as a snackbar, not added to the chat).
   String? notice;
   int noticeSeq = 0;
+
+  void _notice(String msg) {
+    notice = msg;
+    noticeSeq++;
+    notifyListeners();
+  }
+
+  // ---- clipboard (text): see desktop clipboard.py ----
+  /// Send this phone's clipboard text to the laptop's clipboard; with [paste], the laptop also presses ⌘V/Ctrl+V.
+  /// Reads the clipboard only now, when the user asked (iOS shows a notice each time an app reads it).
+  Future<void> sendClipboard({bool paste = false}) async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    if (text.isEmpty) {
+      _notice('Your phone\'s clipboard has no text to send.');
+      return;
+    }
+    _send('clipboard.set', {'text': text, 'paste': paste});
+  }
+
+  /// Ask for the laptop's clipboard text; it arrives as `clipboard.text` and goes on this phone's clipboard.
+  void fetchClipboard() => _send('clipboard.get', {});
+
+  static String _preview(String s) {
+    final one = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return one.length <= 40 ? one : '${one.substring(0, 40)}…';
+  }
+
   bool _streamWanted = false;
   void startStream() {
     _streamWanted = true;
@@ -335,6 +363,23 @@ class SessionController extends ChangeNotifier {
           notice = what;
           noticeSeq++;
         }
+      case 'clipboard.text':
+        final text = p['text'] as String? ?? '';
+        if (text.isEmpty) return;
+        Clipboard.setData(ClipboardData(text: text));
+        final cut = p['cut'] == true ? ' (shortened)' : '';
+        _notice('📋 Laptop clipboard is on your phone: “${_preview(text)}”$cut');
+        return;
+      case 'clipboard.status':
+        final err = p['error'] as String?;
+        if (p['ok'] != true) {
+          _notice(err ?? 'Couldn\'t use the laptop\'s clipboard.');
+        } else if (err != null) {
+          _notice(err); // copied, but the paste keypress didn't go through
+        } else {
+          _notice(p['action'] == 'paste' ? '📋 Pasted on the laptop' : '📋 Sent to the laptop\'s clipboard');
+        }
+        return;
       case 'error':
         timeline.add(ChatMessage(Sender.system, p['message'] as String? ?? 'Error'));
     }

@@ -444,6 +444,7 @@ class _ControlScreenState extends State<ControlScreen> {
                       _offset = Offset.zero;
                     })),
           ],
+          if (widget.session != null) ...[_gap, _roundButton(Icons.content_paste, 'Clipboard', _clipboardMenu)],
           _gap,
           _roundButton(Icons.speed, c.showStats ? 'Hide stream speed' : 'Show stream speed', c.toggleStats,
               active: c.showStats),
@@ -458,6 +459,47 @@ class _ControlScreenState extends State<ControlScreen> {
   }
 
   static const _gap = SizedBox(height: 10);
+
+  /// Clipboard between this phone and the laptop (text), in either direction.
+  void _clipboardMenu() {
+    final s = widget.session;
+    if (s == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.content_paste_go),
+            title: const Text('Paste my phone\'s clipboard here'),
+            subtitle: const Text('Puts it on the laptop\'s clipboard and pastes it where the cursor is'),
+            onTap: () {
+              Navigator.pop(ctx);
+              s.sendClipboard(paste: true);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.upload),
+            title: const Text('Send my clipboard to the laptop'),
+            subtitle: const Text('Just copy it there; paste it yourself'),
+            onTap: () {
+              Navigator.pop(ctx);
+              s.sendClipboard();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.content_copy),
+            title: const Text('Copy the laptop\'s clipboard to my phone'),
+            subtitle: const Text('Then paste it anywhere on your phone'),
+            onTap: () {
+              Navigator.pop(ctx);
+              s.fetchClipboard();
+            },
+          ),
+        ]),
+      ),
+    );
+  }
 
   void _explain(String msg) {
     ScaffoldMessenger.of(context)

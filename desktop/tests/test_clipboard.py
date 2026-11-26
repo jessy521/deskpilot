@@ -1,0 +1,76 @@
+"""Clipboard sync between phone and computer (the platform clipboard is faked)."""
+import pytest
+
+from deskpilot_agent import clipboard
+
+
+class FakeBoard:
+    def __init__(self, text=None):
+        self.text, self.count, self.pasted = text, 1, 0
+
+    def read(self):
+        return self.text
+
+    def write(self, t):
+        self.text, self.count = t, self.count + 1
+        return True
+
+    def press_paste(self):
+        self.pasted += 1
+        return True
+
+
+@pytest.fixture
+def board(monkeypatch):
+    b = FakeBoard()
+    for name in ("read", "write", "press_paste"):
+        monkeypatch.setattr(clipboard, name, getattr(b, name))
+    monkeypatch.setattr(clipboard, "available", lambda: True)
+    return b
+
+
+class Recorder:
+    def __init__(self):
+        self.sent = []
+
+    async def __call__(self, type_, payload=None, session_id=None, to=None):
+        self.sent.append((type_, payload or {}, to))
+
+
+async def test_phone_text_lands_on_the_computer_clipboard(board):
+    rec = Recorder()
+    sync = clipboard.ClipboardSync(rec)
+    await sync.handle("clipboard.set", {"text": "hello"}, "s", "p1")
+    assert board.text == "hello" and board.pasted == 0
+    assert rec.sent[-1] == ("clipboard.status", {"ok": True, "action": "set", "chars": 5, "pasted": False}, ["p1"])
+
+
+async def test_paste_presses_paste_after_copying(board):
+    rec = Recorder()
+    await clipboard.ClipboardSync(rec).handle("clipboard.set", {"text": "x", "paste": True}, "s", "p1")
+    assert board.pasted == 1 and rec.sent[-1][1]["pasted"] is True
+
+
+async def test_get_answers_only_the_phone_that_asked(board):
+    board.text = "from the computer"
+    rec = Recorder()
+    await clipboard.ClipboardSync(rec).handle("clipboard.get", {}, "s", "p1")
+    assert rec.sent == [("clipboard.text", {"text": "from the computer", "reason": "requested", "cut": False},
+                         ["p1"])]
+
+
+async def test_empty_clipboard_and_long_text(board):
+    rec = Recorder()
+    sync = clipboard.ClipboardSync(rec)
+    await sync.handle("clipboard.get", {}, "s", "p1")
+    assert rec.sent[-1][0] == "clipboard.status" and rec.sent[-1][1]["ok"] is False
+    board.text = "a" * (clipboard.MAX_CHARS + 5)
+    await sync.handle("clipboard.get", {}, "s", "p1")
+    assert len(rec.sent[-1][1]["text"]) == clipboard.MAX_CHARS and rec.sent[-1][1]["cut"] is True
+
+
+async def test_turned_off_in_settings(board):
+    rec = Recorder()
+    await clipboard.ClipboardSync(rec, enabled=False).handle("clipboard.get", {}, "s", "p1")
+    assert rec.sent[-1][1]["ok"] is False and "turned off" in rec.sent[-1][1]["error"]
+

@@ -97,6 +97,8 @@ class _SessionBodyState extends State<_SessionBody> {
                 if (v == 'wake') s.wakeLaptop();
                 if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
                 if (v == 'unlock') _scanUnlockCode();
+                if (v == 'clip_send') s.sendClipboard();
+                if (v == 'clip_get') s.fetchClipboard();
               },
               itemBuilder: (_) => [
                 // Asleep (or offline): a sleeping Mac can't be woken over the internet, so offer nothing
@@ -118,6 +120,14 @@ class _SessionBodyState extends State<_SessionBody> {
                   else
                     const PopupMenuItem(
                         value: 'lock', child: ListTile(leading: Icon(Icons.lock), title: Text('Lock laptop'))),
+                  const PopupMenuItem(
+                      value: 'clip_send',
+                      child:
+                          ListTile(leading: Icon(Icons.content_paste_go), title: Text('Send my clipboard to laptop'))),
+                  const PopupMenuItem(
+                      value: 'clip_get',
+                      child:
+                          ListTile(leading: Icon(Icons.content_copy), title: Text('Copy laptop clipboard to phone'))),
                 ],
                 // Windows only lets a system service type on its lock screen: set that up once per PC
                 if (widget.device.os == 'windows')
