@@ -95,3 +95,37 @@ def test_activity_is_newest_first_and_searchable(home, monkeypatch):
 def test_unknown_command(home, monkeypatch):
     code, r = run("rm_rf", {}, monkeypatch)
     assert code == 1 and r["ok"] is False
+
+
+def test_windows_agent_process_is_recognised():
+    agent = panel_api._is_agent_command
+    assert agent('"C:\\Users\\j\\AppData\\Local\\Programs\\Lapwing\\lapwing-cli.exe" run')
+    assert agent("C:\\lapwing\\desktop\\.venv\\Scripts\\python.exe -m deskpilot_agent run")
+    assert not agent('"C:\\Programs\\Lapwing\\lapwing-cli.exe" panel-api overview')
+    assert not agent('"C:\\Programs\\Lapwing\\lapwing-cli.exe" --multiprocessing-fork parent_pid=1 pipe_handle=2')
+    assert not agent("python.exe -m deskpilot_agent runtime_check")
+
+
+def test_windows_restart_asks_the_tray(home, monkeypatch):
+    tmp, _ = home
+    pids = iter([[10], [10], [11]])
+    monkeypatch.setattr(panel_api, "_agent_pids", lambda: next(pids, [11]))
+    monkeypatch.setattr(panel_api, "_tray_running", lambda: True)
+    monkeypatch.setattr(panel_api.time, "sleep", lambda s: None)
+    monkeypatch.setattr(panel_api, "agent_status", lambda: {"running": True})
+    assert panel_api._restart_windows()["restarted"] is True
+    assert (tmp / panel_api.RESTART_REQUEST).exists()  # the tray picks it up and deletes it
+
+
+def test_windows_agent_pid_file(home, monkeypatch):
+    import subprocess
+
+    tmp, _ = home
+    (tmp / panel_api.AGENT_PID).write_text("4242")
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd[0])
+        return subprocess.CompletedProcess(cmd, 0, stdout='"lapwing-cli.exe","4242","Console","1","90,000 K"\n')
+    monkeypatch.setattr(panel_api.subprocess, "run", fake_run)
+    assert panel_api._windows_agent_pids() == [4242] and seen == ["tasklist"]  # no PowerShell search

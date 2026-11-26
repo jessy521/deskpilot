@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
-from litellm import Router
+if TYPE_CHECKING:  # litellm takes seconds to import: only load it to build a router, not for the model lists
+    from litellm import Router
 
 from ..config import ProviderConfig, Settings, get_secret
 
@@ -97,6 +99,8 @@ def build_router(settings: Settings) -> Router:
 
     if not model_list:
         raise RuntimeError("No usable LLM provider. Run `lapwing setup` first.")
+
+    from litellm import Router
 
     return Router(
         model_list=model_list,

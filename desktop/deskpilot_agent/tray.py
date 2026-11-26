@@ -35,6 +35,14 @@ APP_NAME = "Lapwing"
 COLORS = {"ok": (34, 197, 94), "busy": (245, 158, 11), "off": (156, 163, 175), "live": (59, 130, 246)}
 
 
+def panel_exe() -> Path | None:
+    """The desktop panel (Electron) the installer puts next to Lapwing.exe, if it's there."""
+    if not getattr(sys, "frozen", False):
+        return None
+    exe = Path(sys.executable).parent / "panel" / "LapwingPanel.exe"
+    return exe if exe.exists() else None
+
+
 def cli_command() -> list[str]:
     """How to run the command-line agent: lapwing-cli.exe next to Lapwing.exe when installed, else Python."""
     if getattr(sys, "frozen", False):
@@ -130,6 +138,7 @@ class AgentProcess:
                 self.status.state = f"Couldn't start: {e}"
                 self.changed()
                 return
+            _write_pid(self.proc.pid)
             self.status.state = "Connecting…"
             self.status.needs_keys = self.status.needs_pairing = False
             self.changed()
@@ -175,6 +184,16 @@ class AgentProcess:
         self.stop()
         self.delay = 2.0
         self.start()
+
+
+def _write_pid(pid: int) -> None:
+    """For the desktop panel: which process is the agent (much faster than searching command lines)."""
+    from .panel_api import AGENT_PID
+
+    try:
+        (HOME / AGENT_PID).write_text(str(pid))
+    except OSError:
+        log.exception("tray: couldn't write the agent pid")
 
 
 def _rotate(path: Path) -> None:
@@ -274,7 +293,22 @@ class TrayApp:
                 fn()
             except Exception:  # one bad UI action mustn't end the app
                 log.exception("tray: UI action failed")
+        self._restart_requested()
         self.root.after(150, self._drain)
+
+    def _restart_requested(self) -> None:
+        """The panel saved new models, keys or settings and asks for an agent restart."""
+        from .panel_api import RESTART_REQUEST
+
+        req = HOME / RESTART_REQUEST
+        try:
+            req.unlink()
+        except FileNotFoundError:
+            return
+        except OSError:
+            log.exception("tray: couldn't clear the restart request")
+            return
+        threading.Thread(target=self.agent.restart, daemon=True).start()
 
     def _changed(self) -> None:
         if self.icon is not None:
@@ -301,6 +335,8 @@ class TrayApp:
             sep,
             item(lambda _i: f"Disconnect {s.phone}…" if s.phone else "Pair a phone…",
                  lambda: self.later(self.pair_or_disconnect)),
+            item("Open Lapwing panel", lambda: self.later(self.open_panel), default=True,
+                 visible=lambda _i: panel_exe() is not None),
             item("Set up AI keys…", lambda: self.later(self.setup_keys)),
             item("Allow unlocking from my phone…", lambda: self.later(self.toggle_unlock),
                  checked=lambda _i: self._unlock_on()),
@@ -353,8 +389,24 @@ class TrayApp:
                                                                                daemon=True).start())
         self.pairing.show()
 
+    def open_panel(self) -> bool:
+        """The desktop panel: models and keys, phones, activity, settings. It asks us to restart the agent through
+        a request file (see _drain). False if it isn't installed or won't start."""
+        exe = panel_exe()
+        if exe is None:
+            return False
+        try:
+            subprocess.Popen([str(exe)], cwd=str(exe.parent))
+        except OSError as e:
+            log.warning("tray: couldn't open the panel: %s", e)
+            return False
+        return True
+
     def setup_keys(self) -> None:
-        """`lapwing-cli setup` asks for keys in a console window; when it closes, restart the agent."""
+        """Keys go in the panel when it's installed; otherwise `lapwing-cli setup` asks for them in a console
+        window, and the agent restarts when it closes."""
+        if self.open_panel():
+            return
         try:
             p = subprocess.Popen([*cli_command(), "setup"], creationflags=CREATE_NEW_CONSOLE)
         except OSError as e:

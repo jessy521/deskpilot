@@ -37,12 +37,15 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [InstallDelete]
 ; an upgrade replaces the whole bundled app, so libraries a new version dropped don't linger
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\panel"
 
 [Files]
 Source: "dist\Lapwing\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\Lapwing"; Filename: "{app}\Lapwing.exe"
+Name: "{autoprograms}\Lapwing Panel"; Filename: "{app}\panel\LapwingPanel.exe"; IconFilename: "{app}\Lapwing.exe"; \
+  Comment: "Models and API keys, phones, activity and settings"
 Name: "{autodesktop}\Lapwing"; Filename: "{app}\Lapwing.exe"; Tasks: desktopicon
 
 [Registry]
@@ -56,6 +59,7 @@ Filename: "{app}\Lapwing.exe"; Description: "Start Lapwing now"; Flags: nowait p
 ; stop the tray app, the agent and its screen process before removing their files
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im Lapwing.exe"; Flags: runhidden; RunOnceId: "StopTray"
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im lapwing-cli.exe"; Flags: runhidden; RunOnceId: "StopAgent"
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im LapwingPanel.exe"; Flags: runhidden; RunOnceId: "StopPanel"
 ; the lock-screen service (Program Files, admin): asks an administrator only if it's installed
 Filename: "{app}\lapwing-cli.exe"; Parameters: "unlock disable"; Flags: runhidden waituntilterminated; \
   RunOnceId: "RemoveUnlock"
@@ -73,5 +77,6 @@ var
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im Lapwing.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im lapwing-cli.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im LapwingPanel.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;

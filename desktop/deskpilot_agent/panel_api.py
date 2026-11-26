@@ -1,6 +1,7 @@
 """JSON bridge for the desktop control panel (desktop/panel, Electron).
 
     python -m deskpilot_agent.panel_api <command>   (arguments as JSON on stdin, result as JSON on stdout)
+    lapwing-cli.exe panel-api <command>             (the same, in the installed Windows app)
 
 It reuses the agent's own config, keychain and pairing code, so the panel and the agent always agree. API keys
 go one way only: the panel can store or delete a key, and only ever learns whether one is set.
@@ -308,6 +309,9 @@ def agent_status() -> dict:
     return state
 
 
+RESTART_REQUEST = "restart-agent.request"  # Windows: the tray app restarts its agent when this file appears
+
+
 def restart_agent(_: dict) -> dict:
     """Quit and reopen Lapwing so it picks up new models, keys, phones and settings."""
     if platform.system() == "Darwin":
@@ -327,16 +331,89 @@ def restart_agent(_: dict) -> dict:
             if _agent_pids():
                 break
         return {"restarted": True, "agent": agent_status()}
-    raise RuntimeError("restart from the Lapwing tray icon on this computer")
+    if platform.system() == "Windows":
+        return _restart_windows()
+    raise RuntimeError("restart `lapwing run` yourself")
+
+
+def _restart_windows() -> dict:
+    """The tray app owns the agent: ask it to restart (it also starts an agent that stopped for missing keys),
+    or open Lapwing if the tray isn't running."""
+    before = set(_agent_pids())
+    if _tray_running():
+        (config.HOME / RESTART_REQUEST).touch()
+    else:
+        exe = _installed_tray()
+        if exe is None:
+            raise RuntimeError("Lapwing isn't running: start it from the Start menu")
+        subprocess.Popen([exe], creationflags=0x00000008)  # DETACHED_PROCESS: outlives this bridge
+    for _ in range(40):
+        time.sleep(0.5)
+        now = set(_agent_pids())
+        if now and now != before:
+            return {"restarted": True, "agent": agent_status()}
+    raise RuntimeError("asked Lapwing to restart, but no new agent started yet: check the tray icon")
+
+
+def _tray_running() -> bool:
+    r = subprocess.run(["tasklist", "/fi", "imagename eq Lapwing.exe", "/fo", "csv", "/nh"], capture_output=True,
+                       text=True, creationflags=_NO_WINDOW)
+    return "Lapwing.exe" in r.stdout
+
+
+def _installed_tray() -> str | None:
+    """Lapwing.exe: next to this program when it's the installed lapwing-cli.exe, else the default install."""
+    for d in (os.path.dirname(sys.executable), os.path.expandvars(r"%LOCALAPPDATA%\Programs\Lapwing")):
+        exe = os.path.join(d, "Lapwing.exe")
+        if os.path.exists(exe):
+            return exe
+    return None
 
 
 # ---------------- helpers ----------------
 
+_NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: no console flashing up behind the panel
+
+
+AGENT_PID = "agent.pid"  # Windows: the tray app writes its agent's process id here
+
+
 def _agent_pids() -> list[int]:
     if platform.system() == "Windows":
-        return []
+        return _windows_agent_pids()
     r = subprocess.run(["pgrep", "-f", "lapwing run|deskpilot_agent run"], capture_output=True, text=True)
     return [int(x) for x in r.stdout.split() if x.isdigit() and int(x) != os.getpid()]
+
+
+def _windows_agent_pids() -> list[int]:
+    """The tray's agent from its pid file (fast), else a process search: `lapwing-cli.exe run` or
+    `python -m deskpilot_agent run` started by hand."""
+    try:
+        pid = int((config.HOME / AGENT_PID).read_text().strip())
+    except (OSError, ValueError):
+        pid = 0
+    if pid:
+        r = subprocess.run(["tasklist", "/fi", f"PID eq {pid}", "/fo", "csv", "/nh"], capture_output=True, text=True,
+                           creationflags=_NO_WINDOW)
+        if "lapwing-cli.exe" in r.stdout.lower() or "python.exe" in r.stdout.lower():
+            return [pid]
+    # no live tray agent: look for one by command line
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name='lapwing-cli.exe' or Name='python.exe'\" | "
+          "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=20,
+                       creationflags=_NO_WINDOW)
+    pids = []
+    for line in r.stdout.splitlines():
+        found, _, cmd = line.partition("\t")
+        if found.strip().isdigit() and _is_agent_command(cmd) and int(found) != os.getpid():
+            pids.append(int(found))
+    return pids
+
+
+def _is_agent_command(cmd: str) -> bool:
+    import re
+
+    return re.search(r'(lapwing-cli(\.exe)?"?|deskpilot_agent)\s+run(\s|$)', cmd.strip(), re.I) is not None
 
 
 def _tail(path: os.PathLike, n: int) -> list[str]:
