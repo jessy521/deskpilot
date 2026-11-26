@@ -25,9 +25,52 @@ const ICON = [path.join(__dirname, 'lapwing.png'), path.join(DESKTOP, 'deskpilot
 const COMMANDS = new Set(['overview', 'models', 'set_providers', 'set_key', 'test_model', 'phones', 'remove_phone',
   'audit', 'log', 'settings', 'set_settings', 'mcp_list', 'mcp_save', 'mcp_remove', 'mcp_check', 'restart_agent']);
 
-function bridge(cmd, args, onEvent) {
+// One long-running bridge (`panel_api serve`) answers every call, so a page change doesn't start a new Python.
+// It's started on first use and again if it ever exits; answers are matched to calls by id.
+let server = null;
+let nextId = 1;
+const waiting = new Map();
+
+function startServer() {
+  const proc = spawn(BRIDGE.exe, [...BRIDGE.args, 'serve'], { cwd: BRIDGE.cwd, windowsHide: true });
+  let out = '', err = '';
+  proc.stdout.on('data', (d) => {
+    out += d;
+    let i;
+    while ((i = out.indexOf('\n')) >= 0) {
+      const line = out.slice(0, i).trim();
+      out = out.slice(i + 1);
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      const done = waiting.get(msg.id);
+      if (done) { waiting.delete(msg.id); delete msg.id; done(msg); }
+    }
+  });
+  proc.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+  const fail = (why) => {
+    if (server === proc) server = null;
+    for (const done of waiting.values()) done({ ok: false, error: why });
+    waiting.clear();
+  };
+  proc.on('error', (e) => fail(`couldn't start ${BRIDGE.exe}: ${e.message}`));
+  proc.on('close', () => fail(err.trim().split('\n').pop() || 'the agent bridge stopped'));
+  proc.stdin.on('error', () => {});  // it exited: 'close' above answers the waiting calls
+  return proc;
+}
+
+function call(cmd, args) {
+  if (!server) server = startServer();
+  const id = nextId++;
   return new Promise((resolve) => {
-    const proc = spawn(BRIDGE.exe, [...BRIDGE.args, cmd], { cwd: BRIDGE.cwd, windowsHide: true });
+    waiting.set(id, resolve);
+    server.stdin.write(JSON.stringify({ id, cmd, args: args || {} }) + '\n');
+  });
+}
+
+// Pairing streams QR events and is cancelled by killing it, so it runs as its own one-shot process.
+function pairOnce(onEvent) {
+  return new Promise((resolve) => {
+    const proc = spawn(BRIDGE.exe, [...BRIDGE.args, 'pair'], { cwd: BRIDGE.cwd, windowsHide: true });
     let out = '', err = '', last = null;
     proc.stdout.on('data', (d) => {
       out += d;
@@ -38,7 +81,7 @@ function bridge(cmd, args, onEvent) {
         if (!line) continue;
         try {
           const msg = JSON.parse(line);
-          if (msg.event && onEvent) onEvent(msg);
+          if (msg.event) onEvent(msg);
           else last = msg;
         } catch { /* not ours */ }
       }
@@ -46,8 +89,8 @@ function bridge(cmd, args, onEvent) {
     proc.stderr.on('data', (d) => { err += d; });
     proc.on('error', (e) => resolve({ ok: false, error: `couldn't start ${BRIDGE.exe}: ${e.message}` }));
     proc.on('close', () => resolve(last || { ok: false, error: (err.trim().split('\n').pop() || 'no answer') }));
-    proc.stdin.end(JSON.stringify(args || {}));
-    if (cmd === 'pair') pairing = proc;
+    proc.stdin.end('{}');
+    pairing = proc;
   });
 }
 
@@ -75,10 +118,10 @@ function createWindow() {
 
 ipcMain.handle('call', (_e, cmd, args) => {
   if (!COMMANDS.has(cmd)) return { ok: false, error: `unknown command ${cmd}` };
-  return bridge(cmd, args);
+  return call(cmd, args);
 });
 ipcMain.handle('pair-start', () =>
-  bridge('pair', {}, (ev) => win && win.webContents.send('pair-event', ev)).finally(() => { pairing = null; }));
+  pairOnce((ev) => win && win.webContents.send('pair-event', ev)).finally(() => { pairing = null; }));
 ipcMain.handle('pair-cancel', () => { if (pairing) pairing.kill(); return true; });
 ipcMain.handle('open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
 
@@ -96,3 +139,4 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => { if (server) server.kill(); });

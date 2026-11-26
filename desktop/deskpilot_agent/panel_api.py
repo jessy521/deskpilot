@@ -434,26 +434,71 @@ COMMANDS: dict[str, Callable[[dict], dict]] = {
 }
 
 
+def run_command(cmd: str, args: dict, emit: Callable[[dict], None] | None = None) -> dict:
+    """One command → {"ok": True, "result": …} or {"ok": False, "error": …}."""
+    try:
+        if cmd == "pair":
+            result = pair(args, emit or (lambda ev: None))
+        elif cmd in COMMANDS:
+            result = COMMANDS[cmd](args)
+        else:
+            raise ValueError(f"unknown command {cmd!r}")
+        return {"ok": True, "result": result}
+    except Exception as e:
+        return {"ok": False, "error": str(e) or type(e).__name__}
+
+
+def serve() -> int:
+    """Long-running mode for the panel: one request per stdin line ({"id", "cmd", "args"}), one answer per stdout
+    line ({"id", "ok", …}). Imports and the keychain are warmed up once, so a page change costs milliseconds
+    instead of a new Python process. Requests run on a few threads, so a slow one (testing a model, restarting
+    the agent) doesn't hold up the others. Pairing streams events and is cancelled by killing its process, so
+    it stays a one-shot command."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Lock
+
+    out = Lock()
+
+    def answer(msg: dict) -> None:
+        line = json.dumps(msg, default=str)
+        with out:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+
+    def handle(req: dict) -> None:
+        answer({"id": req.get("id"), **run_command(str(req.get("cmd", "")), req.get("args") or {})})
+
+    with ThreadPoolExecutor(4, thread_name_prefix="panel") as pool:
+        for raw in sys.stdin:
+            if not raw.strip():
+                continue
+            try:
+                req = json.loads(raw)
+            except ValueError:
+                continue
+            if req.get("cmd") in ("pair", "serve"):
+                answer({"id": req.get("id"), "ok": False, "error": "not available in serve mode"})
+            else:
+                pool.submit(handle, req)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     import logging
 
     logging.disable(logging.WARNING)  # stdout is the protocol: keep library chatter out of it
     argv = sys.argv[1:] if argv is None else argv
     cmd = argv[0] if argv else ""
+    if cmd == "serve":
+        return serve()
     raw = sys.stdin.read() if not sys.stdin.isatty() else ""
     try:
         args = json.loads(raw) if raw.strip() else {}
-        if cmd == "pair":
-            result = pair(args, lambda ev: print(json.dumps(ev), flush=True))
-        elif cmd in COMMANDS:
-            result = COMMANDS[cmd](args)
-        else:
-            raise ValueError(f"unknown command {cmd!r}")
-        print(json.dumps({"ok": True, "result": result}, default=str), flush=True)
-        return 0
-    except Exception as e:
-        print(json.dumps({"ok": False, "error": str(e) or type(e).__name__}), flush=True)
-        return 1
+    except ValueError as e:
+        args, cmd = {}, f"bad JSON: {e}"
+    r = run_command(cmd, args, lambda ev: print(json.dumps(ev), flush=True))
+    print(json.dumps(r, default=str), flush=True)
+    return 0 if r["ok"] else 1
 
 
 if __name__ == "__main__":
