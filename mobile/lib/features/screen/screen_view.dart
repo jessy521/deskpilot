@@ -6,6 +6,7 @@ import '../../core/e2ee.dart';
 import '../chat/session_controller.dart';
 import 'control_screen.dart';
 import 'screen_controller.dart';
+import 'stream_stats.dart';
 
 /// Small live view of the laptop screen (top of the session page), with a button
 /// that opens the full-screen take-over view on the same connection.
@@ -146,6 +147,8 @@ class ScreenViewState extends State<ScreenView> {
           color: Colors.black,
           child: Stack(children: [
             Center(child: child),
+            if (c.track != null && c.showStats && c.stats != null)
+              Positioned(left: 6, top: 6, child: StreamStatsBadge(c.stats!)),
             if (c.track != null)
               Positioned(
                 right: 4,

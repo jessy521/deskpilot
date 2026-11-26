@@ -67,7 +67,7 @@ class Settings(BaseModel):
     approval_timeout_s: int = 120
     max_agent_steps: int = 60      # tool-calling rounds per task before the agent stops and reports
     context_budget_chars: int = 60_000  # history size that triggers compaction (summarizing older turns)
-    stream_fps: int = 10
+    stream_fps: int = 15   # while watching; 30 while the phone controls it
     stream_max_width: int = 1920   # full resolution on most laptops; needed for precise taps
     remote_control: bool = True    # allow take-over mode (phone clicks/types on this Mac)
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)  # extra tools; see docs/MCP.md

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 
 import '../../core/e2ee.dart';
+import 'stream_stats.dart';
 
 /// One LiveKit connection to the laptop's room: the screen track, plus take-over input.
 ///
@@ -21,7 +22,19 @@ class ScreenController extends ChangeNotifier {
   Room? _room;
   Future<void> _sendChain = Future.value();
   EventsListener<RoomEvent>? _listener;
-  VideoTrack? track;
+  VideoTrack? _track;
+  VideoTrack? get track => _track;
+  set track(VideoTrack? t) {
+    if (identical(t, _track)) return;
+    _track = t;
+    _watchStats(t);
+  }
+
+  /// Live speed of the stream (null until the first sample, ~2 s after video starts).
+  StreamStats? stats;
+  bool showStats = true; // the speed readout over the video; toggled from the full-screen toolbar
+  EventsListener<TrackEvent>? _statsListener;
+  num? _prevLost, _prevReceived;
   String? error;
   bool _disposed = false;
   Timer? _trustPoll;
@@ -132,6 +145,53 @@ class ScreenController extends ChangeNotifier {
 
   void setControl(bool on) => send({'t': 'ctl', 'on': on});
 
+  void toggleStats() => _set(() => showStats = !showStats);
+
+  /// The SDK samples receiver stats every 2 s per video track; turn each sample into [stats].
+  void _watchStats(VideoTrack? t) {
+    _statsListener?.dispose();
+    _statsListener = null;
+    stats = null;
+    _prevLost = _prevReceived = null;
+    if (t is! RemoteVideoTrack) return;
+    _statsListener = t.createListener()
+      ..on<VideoReceiverStatsEvent>((e) async {
+        final s = e.stats;
+        final lost = s.packetsLost ?? 0, received = s.packetsReceived ?? 0;
+        final dLost = _prevLost == null ? 0 : lost - _prevLost!;
+        final dRecv = _prevReceived == null ? 0 : received - _prevReceived!;
+        _prevLost = lost;
+        _prevReceived = received;
+        final ping = await _pingMs(t);
+        if (!identical(t, _track)) return;
+        _set(() => stats = StreamStats(
+              fps: (s.framesPerSecond ?? 0).toDouble(),
+              kbps: e.currentBitrate / 1000,
+              width: (s.frameWidth ?? 0).toInt(),
+              height: (s.frameHeight ?? 0).toInt(),
+              pingMs: ping,
+              lossPct: dLost + dRecv > 0 ? dLost * 100 / (dLost + dRecv) : 0,
+              codec: s.mimeType?.split('/').last,
+              decoder: s.decoderImplementation,
+            ));
+      });
+  }
+
+  /// Round trip between this phone and the LiveKit server, from the active ICE candidate pair.
+  static Future<double?> _pingMs(RemoteVideoTrack t) async {
+    try {
+      final reports = await t.receiver?.getStats() ?? const [];
+      for (final r in reports) {
+        final v = r.values;
+        if (r.type == 'candidate-pair' && v['state'] == 'succeeded' && v['nominated'] == true) {
+          final rtt = v['currentRoundTripTime'];
+          if (rtt is num && rtt > 0) return rtt * 1000;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// While controlling without Accessibility permission, re-ask the laptop every few seconds
   /// so the warning disappears as soon as the user grants it on the Mac.
   void _pollTrustIfNeeded() {
@@ -154,6 +214,7 @@ class ScreenController extends ChangeNotifier {
     _disposed = true;
     _trustPoll?.cancel();
     if (controlOn) setControl(false);
+    _statsListener?.dispose();
     _listener?.dispose();
     _room?.disconnect();
     super.dispose();

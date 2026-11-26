@@ -54,7 +54,7 @@ def test_grabber_shows_the_lock_screen_from_the_helper(monkeypatch):
     px[..., 2] = 200  # BGRA red
     g.unlock = FakeBridge((unlock.OK, 8, 4, px.tobytes()))
     frame = np.frombuffer(g._lock_frame(), np.uint8).reshape(2, 4, 4)
-    assert g.lock_view and (frame[..., 0] == 200).all() and (frame[..., 3] == 255).all()  # RGBA, opaque
+    assert g.lock_view and (frame[..., 2] == 200).all() and (frame[..., 3] == 255).all()  # BGRA, opaque
     g.unlock = FakeBridge(unlock.NOT_LOCKED)
     assert g._lock_frame() is None and not g.lock_view
 

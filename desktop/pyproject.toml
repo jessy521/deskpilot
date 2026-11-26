@@ -18,6 +18,10 @@ dependencies = [
   # Remote control (take-over mode): Quartz events + Accessibility trust check on macOS
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
   "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
+  # Live screen: ScreenCaptureKit capture (Retina, GPU-scaled, with the pointer; ~1 ms per frame)
+  "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-CoreMedia>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-libdispatch>=10; sys_platform == 'darwin'",
   # Windows: UI Automation (reading and pressing controls inside apps) through COM
   "comtypes>=1.4; sys_platform == 'win32'",
   # Windows: the tray icon (the pairing window uses Tk, which ships with Python)

@@ -107,6 +107,9 @@ def main() -> None:
     faulthandler.enable()  # a native crash prints where it happened before the process dies
     out, sys.stdout = sys.stdout, sys.stderr  # stdout carries the protocol only; stray prints go to the log
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # libwebrtc logs hundreds of harmless warnings per minute (codec lists, ICE pings on unused network
+    # adapters); keep its errors only, so our own stream stats stay readable in the agent log.
+    logging.getLogger("livekit").setLevel(logging.ERROR)
     with contextlib.suppress(KeyboardInterrupt):  # Ctrl+C in the console reaches us too
         asyncio.run(_main(out))
 

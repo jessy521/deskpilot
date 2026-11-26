@@ -31,7 +31,9 @@ log = logging.getLogger(__name__)
 
 INPUT_TOPIC = "input"
 STATE_TOPIC = "input_state"
-CONTROL_FPS = 20  # capture rate while the phone is driving, for responsive feedback
+CONTROL_FPS = 30  # capture rate while the phone is driving, for responsive feedback
+MAX_BITRATE = 6_000_000  # bps ceiling; WebRTC's congestion control goes lower on slow links
+STATS_EVERY_S = 10  # log encoder stats (codec, hardware or not, fps, bitrate) this often
 UNAVAILABLE_FPS = 1  # while the screen can't be captured (Windows lock screen): placeholder rate
 LOCK_SCREEN_FPS = 5  # while showing the Windows lock screen through the unlock helper
 
@@ -63,11 +65,36 @@ class _Grabber:
         self.sct = None
         self.unlock = None  # Windows: unlock.Bridge to the lock-screen helper, once it's found
         self.lock_view = False  # the last frame came from the lock screen (through the helper)
+        self.sck = None  # macOS: sck.ScreenCapture, the fast path (mss / screencapture are fallbacks)
 
     async def _call(self, fn):
         return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(self._ex, fn), self.timeout_s)
 
+    def _start_sck(self) -> bool:
+        """macOS: start ScreenCaptureKit capture (GPU-scaled, with the pointer, ~1 ms per frame)."""
+        from . import sck
+
+        cap = sck.ScreenCapture(self.max_width, max_fps=CONTROL_FPS)
+        try:
+            cap.start(timeout=2.5)
+        except sck.CaptureError as e:
+            log.warning("screen capture: ScreenCaptureKit unavailable (%s); using the older capture", e)
+            return False
+        self.sck = cap
+        return True
+
     async def open(self) -> None:
+        from ..osinfo import IS_MAC
+
+        if IS_MAC:
+            from . import sck
+
+            if sck.available() and await self._call(self._start_sck):
+                pw, ph = self.sck.points  # main display: origin (0, 0) in global points, like mss
+                self.mon = {"left": 0, "top": 0, "width": pw, "height": ph}
+                self.w, self.h = self.sck.w, self.sck.h
+                return
+
         def setup():
             self.sct = mss.mss()
             return self.sct.monitors[1]
@@ -75,7 +102,30 @@ class _Grabber:
         self.step = max(1, math.ceil(self.mon["width"] / self.max_width))
         self.w, self.h = (self.mon["width"] // self.step) & ~1, (self.mon["height"] // self.step) & ~1
 
+    def _grab_sck(self) -> bytes:
+        """The newest ScreenCaptureKit frame. Returns the same bytes object while nothing changed, so the
+        publisher's change check is an identity check. Restarts capture if it stopped (e.g. display sleep)."""
+        if self.sck.error is not None:
+            self.sck.stop()
+            from . import sck
+
+            cap = sck.ScreenCapture(self.max_width, max_fps=CONTROL_FPS)
+            try:
+                cap.start(timeout=2.0)
+            except sck.CaptureError as e:
+                raise ScreenUnavailable(str(e)) from e
+            if (cap.w, cap.h) != (self.w, self.h):  # display changed size: the publisher must restart
+                cap.stop()
+                raise ScreenUnavailable("display size changed")
+            self.sck = cap
+        _, frame = self.sck.latest()
+        if frame is None:
+            raise ScreenUnavailable("no frame yet")
+        return frame
+
     def _grab(self) -> bytes:
+        if self.sck is not None:
+            return self._grab_sck()
         if self.lock_view:  # still locked? the helper says so (and is cheaper than a failing capture)
             frame = self._lock_frame()
             if frame is not None:
@@ -92,8 +142,9 @@ class _Grabber:
                 return frame
             raise ScreenUnavailable(str(e)) from e
         self.lock_view = False
-        frame = raw[::self.step, ::self.step][:self.h, :self.w][..., [2, 1, 0, 3]]  # downscale + BGRA→RGBA
-        return np.ascontiguousarray(frame).tobytes()
+        if self.step == 1 and raw.shape[:2] == (self.h, self.w):
+            return raw.tobytes()  # already BGRA at the stream size
+        return np.ascontiguousarray(raw[::self.step, ::self.step][:self.h, :self.w]).tobytes()  # downscale
 
     def _lock_frame(self) -> bytes | None:
         """The lock screen from the unlock helper, scaled to the stream size; None if it isn't available."""
@@ -117,7 +168,7 @@ class _Grabber:
         _, fw, fh, px = r
         arr = np.frombuffer(px, np.uint8).reshape(fh, fw, 4)
         ys, xs = np.arange(self.h) * fh // self.h, np.arange(self.w) * fw // self.w
-        frame = np.ascontiguousarray(arr[ys][:, xs][..., [2, 1, 0, 3]])
+        frame = np.ascontiguousarray(arr[ys][:, xs])  # BGRA, like every other frame
         frame[..., 3] = 255
         self.lock_view = True
         return frame.tobytes()
@@ -126,9 +177,41 @@ class _Grabber:
         return await self._call(self._grab)
 
     def close(self) -> None:
+        if self.sck is not None:
+            self.sck.stop()
         if self.sct is not None:
             self._ex.submit(self.sct.close)
         self._ex.shutdown(wait=False)
+
+
+async def _log_stats(track: rtc.LocalVideoTrack) -> None:
+    """Every STATS_EVERY_S, log what the encoder is really doing: which encoder (hardware or software),
+    resolution, fps, bitrate, encode time per frame and round-trip time. Ends with the track."""
+    prev_bytes, prev_t = 0, None
+    while True:
+        await asyncio.sleep(STATS_EVERY_S)
+        try:
+            stats = await track.get_stats()
+        except Exception as e:  # track gone or stats unsupported: stop quietly
+            log.debug("screen stream: stats unavailable (%s)", e)
+            return
+        out = next((s.outbound_rtp for s in stats if s.HasField("outbound_rtp")), None)
+        rtt = next((s.remote_inbound_rtp.remote_inbound.round_trip_time for s in stats
+                    if s.HasField("remote_inbound_rtp")), None)
+        if out is None:
+            continue
+        o, now = out.outbound, asyncio.get_running_loop().time()
+        kbps = (out.sent.bytes_sent - prev_bytes) * 8 / 1000 / (now - prev_t) if prev_t else 0
+        prev_bytes, prev_t = out.sent.bytes_sent, now
+        enc_ms = o.total_encode_time / o.frames_encoded * 1000 if o.frames_encoded else 0
+        limit = o.DESCRIPTOR.fields_by_name["quality_limitation_reason"].enum_type.values_by_number.get(
+            o.quality_limitation_reason)
+        limit = limit.name.removeprefix("LIMITATION_").lower() if limit else "none"
+        log.info("screen stream: %s %s %dx%d %.0f fps %.0f kbps, encode %.1f ms/frame%s%s",
+                 o.encoder_implementation or "?", "hardware" if o.power_efficient_encoder else "software",
+                 o.frame_width, o.frame_height, o.frames_per_second, kbps, enc_ms,
+                 f", rtt {rtt * 1000:.0f} ms" if rtt else "",
+                 f", limited by {limit}" if limit != "none" else "")
 
 
 class ScreenPublisher:
@@ -206,7 +289,7 @@ class ScreenPublisher:
             grabber.close()
             return
         mon, w, h = grabber.mon, grabber.w, grabber.h
-        placeholder = np.full((h, w, 4), (24, 24, 28, 255), np.uint8).tobytes()  # dark grey
+        placeholder = np.full((h, w, 4), (28, 24, 24, 255), np.uint8).tobytes()  # dark grey (BGRA)
 
         def publish_state(state: dict, only: str | None = None) -> None:
             # one sealed copy per phone; each phone opens only the one addressed to it
@@ -286,14 +369,22 @@ class ScreenPublisher:
             await room.connect(url, token, options)
             log.info("screen stream: connected to LiveKit room %s (end-to-end encrypted)", room.name)
 
-            source = rtc.VideoSource(w, h)
+            source = rtc.VideoSource(w, h, is_screencast=True)
             track = rtc.LocalVideoTrack.create_video_track("screen", source)
-            # protobuf message: nested fields must be set at construction (can't assign later)
+            # protobuf message: nested fields must be set at construction (can't assign later).
+            # H.264 so the GPU's encoder does the work (VideoToolbox on Mac, NVENC etc. on Windows; software
+            # where there's none), and phones decode it in hardware too. Screen content: keep text sharp and
+            # drop frames under pressure rather than blur.
             opts = rtc.TrackPublishOptions(
                 source=rtc.TrackSource.SOURCE_SCREENSHARE,
-                video_encoding=rtc.VideoEncoding(max_framerate=max(self.fps, CONTROL_FPS), max_bitrate=3_000_000),
+                video_codec=rtc.VideoCodec.H264,
+                simulcast=False,  # one phone at a time: no point encoding extra low-res copies of the screen
+                video_encoder=rtc.VideoEncoderBackend.ENCODER_BACKEND_AUTO,
+                degradation_preference=rtc.DegradationPreference.MAINTAIN_RESOLUTION,
+                video_encoding=rtc.VideoEncoding(max_framerate=max(self.fps, CONTROL_FPS), max_bitrate=MAX_BITRATE),
             )
             pub = await room.local_participant.publish_track(track, opts)
+            self._spawn(_log_stats(track))
             # phones ask for the screen size / control state with "hello" once they've joined
 
             last: bytes | None = None
@@ -317,7 +408,7 @@ class ScreenPublisher:
                                  "until it's back (%s)", e)
                     unavailable, last = True, None
                     report_lock(True)
-                    source.capture_frame(rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, placeholder))
+                    source.capture_frame(rtc.VideoFrame(w, h, rtc.VideoBufferType.BGRA, placeholder))
                     await asyncio.sleep(1 / UNAVAILABLE_FPS)
                     continue
                 if unavailable:
@@ -333,7 +424,7 @@ class ScreenPublisher:
                 else:
                     idle, last = 0, buf
                 if idle == 0 or idle % max(1, fps // 2) == 0:
-                    source.capture_frame(rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, buf))
+                    source.capture_frame(rtc.VideoFrame(w, h, rtc.VideoBufferType.BGRA, buf))
 
                 dt = asyncio.get_running_loop().time() - t0
                 await asyncio.sleep(max(0.0, 1 / fps - dt))

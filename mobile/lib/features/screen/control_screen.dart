@@ -10,6 +10,7 @@ import '../../models/models.dart';
 import '../approvals/approval_sheet.dart';
 import '../chat/session_controller.dart';
 import 'screen_controller.dart';
+import 'stream_stats.dart';
 
 /// Full-screen laptop view with take-over mode.
 ///
@@ -354,6 +355,9 @@ class _ControlScreenState extends State<ControlScreen> {
             ),
           ),
         ),
+        if (track != null && c.showStats && c.stats != null)
+          Positioned(top: 0, right: 0, child: SafeArea(child: Padding(
+              padding: const EdgeInsets.all(6), child: StreamStatsBadge(c.stats!)))),
         if (_showKeys) Positioned(left: 0, right: 0, bottom: 0, child: SafeArea(top: false, child: _keysRow())),
         if (widget.session?.pendingApproval case final req?)
           Positioned(top: 0, left: 0, right: 0, child: SafeArea(bottom: false, child: _ApprovalTile(req, widget.session!))),
@@ -418,6 +422,9 @@ class _ControlScreenState extends State<ControlScreen> {
                       _offset = Offset.zero;
                     })),
           ],
+          _gap,
+          _roundButton(Icons.speed, c.showStats ? 'Hide stream speed' : 'Show stream speed', c.toggleStats,
+              active: c.showStats),
           if (warn != null) ...[
             _gap,
             _roundButton(Icons.warning_amber_rounded, 'Needs attention', () => _explain(warn),
