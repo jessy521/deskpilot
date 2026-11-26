@@ -48,6 +48,11 @@ def _unlock_available() -> bool:
     return available()
 
 
+# macOS: once mss's capture call (CGWindowListCreateImage) has stalled, it stays slow (30 s per frame on
+# macOS 26) for every process, so later streams in this process go straight to `screencapture`.
+_LEGACY_STALLED = False
+
+
 class ScreenUnavailable(Exception):
     """The screen can't be captured right now. On Windows this is the lock screen (and UAC prompts): they
     run on a protected desktop that normal programs can't read."""
@@ -65,6 +70,8 @@ class _Grabber:
         self.sct = None
         self.unlock = None  # Windows: unlock.Bridge to the lock-screen helper, once it's found
         self.lock_view = False  # the last frame came from the lock screen (through the helper)
+        self.fallback = False  # macOS: frames come from the `screencapture` tool instead of mss
+        self._shot = ""         # temp file for those frames
         self.sck = None  # macOS: sck.ScreenCapture, the fast path (mss / screencapture are fallbacks)
         self.dxgi = None  # Windows: dxgi.DesktopCapture, the fast path (mss is the fallback)
         self._dxgi_ok = False  # Desktop Duplication worked once in this stream: worth retrying after a failure
@@ -112,6 +119,45 @@ class _Grabber:
             if dxgi.available() and await self._call(self._start_dxgi):
                 self.w, self.h = self.dxgi.w, self.dxgi.h  # sharper scaling than mss's whole steps
                 self._dxgi_ok = True
+        if _LEGACY_STALLED:
+            self.use_screencapture()
+
+    def use_screencapture(self) -> bool:
+        """macOS: switch to `screencapture` (ScreenCaptureKit) after mss stalled. The stuck capture thread is
+        left behind with its executor; frames continue on a fresh one. False if not possible or already done."""
+        global _LEGACY_STALLED
+        from ..osinfo import IS_MAC
+
+        if not IS_MAC or self.fallback or self.sck is not None:
+            return False
+        try:
+            import PIL  # noqa: F401  (decodes the JPEG frames)
+        except ImportError:
+            return False
+        import tempfile
+
+        _LEGACY_STALLED = True
+        self.fallback = True
+        self.sct = None
+        self._ex.shutdown(wait=False)
+        self._ex = ThreadPoolExecutor(1, thread_name_prefix="screen-grab")
+        fd, self._shot = tempfile.mkstemp(prefix="lapwing-frame-", suffix=".jpg")
+        os.close(fd)
+        return True
+
+    def _grab_screencapture(self) -> bytes:
+        import subprocess
+
+        from PIL import Image
+
+        subprocess.run(["screencapture", "-x", "-t", "jpg", self._shot], check=True, timeout=5,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with Image.open(self._shot) as im:
+            im.draft("RGB", (self.w, self.h))  # decode straight at 1/2, 1/4… size
+            im = im.convert("RGB")
+            if im.size != (self.w, self.h):
+                im = im.resize((self.w, self.h))
+            return im.convert("RGBA").tobytes("raw", "BGRA")
 
     def _grab_sck(self) -> bytes:
         """The newest ScreenCaptureKit frame. Returns the same bytes object while nothing changed, so the
@@ -184,6 +230,8 @@ class _Grabber:
     def _grab(self) -> bytes:
         if self.sck is not None:
             return self._grab_sck()
+        if self.fallback:
+            return self._grab_screencapture()
         if self.lock_view:  # still locked? the helper says so (and is cheaper than a failing capture)
             frame = self._lock_frame()
             if frame is not None:
@@ -248,6 +296,11 @@ class _Grabber:
         if self.sct is not None:
             self._ex.submit(self.sct.close)
         self._ex.shutdown(wait=False)
+        if self._shot:
+            try:
+                os.remove(self._shot)
+            except OSError:
+                pass
 
 
 async def _log_stats(track: rtc.LocalVideoTrack) -> None:
@@ -462,6 +515,9 @@ class ScreenPublisher:
                 try:
                     buf = await grabber.frame()
                 except TimeoutError:
+                    if grabber.use_screencapture():
+                        log.warning("screen stream: capture stalled; switching to the screencapture tool")
+                        continue
                     if not stalled:
                         log.warning("screen stream: capture stalled; is Screen Recording allowed for Lapwing?")
                     stalled = True

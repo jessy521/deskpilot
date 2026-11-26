@@ -307,6 +307,33 @@ def test_keychain_values(monkeypatch):
         mcp_bridge.resolve_secret("keychain:missing")
 
 
+# ---------- live screen: switching away from a stalled capture ----------
+
+async def test_stalled_capture_switches_to_screencapture(monkeypatch):
+    from deskpilot_agent.stream import screen
+
+    monkeypatch.setattr("deskpilot_agent.osinfo.IS_MAC", True)
+    monkeypatch.setattr(screen, "_LEGACY_STALLED", False)
+    g = screen._Grabber(1920)
+    g.w, g.h = 4, 2
+    old_ex = g._ex
+    assert g.use_screencapture() is True
+    assert g.fallback and g._ex is not old_ex and screen._LEGACY_STALLED
+    assert g.use_screencapture() is False  # only once
+    monkeypatch.setattr(g, "_grab_screencapture", lambda: b"frame")
+    assert await g.frame() == b"frame"
+    g.close()
+
+
+async def test_no_switch_on_windows(monkeypatch):
+    from deskpilot_agent.stream import screen
+
+    monkeypatch.setattr("deskpilot_agent.osinfo.IS_MAC", False)
+    g = screen._Grabber(1920)
+    assert g.use_screencapture() is False and not g.fallback
+    g.close()
+
+
 async def test_loop_refuses_a_fourth_click_on_the_same_target():
     async def send(*a, **k):
         pass
