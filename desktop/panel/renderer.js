@@ -18,9 +18,23 @@ function el(tag, props = {}, ...children) {
   return n;
 }
 
+// Reads are cached so a page shows at once from what it showed last; show() then refreshes it in the background.
+// Anything that changes something drops the cache.
+const READS = new Set(['overview', 'models', 'phones', 'audit', 'log', 'settings', 'mcp_list']);
+const CHECKS = new Set(['test_model', 'mcp_check']);
+const cache = new Map();
+let fromCache = null;  // while show() draws from the cache: the set of read keys that draw used
+
 async function api(cmd, args) {
+  const key = cmd + JSON.stringify(args || {});
+  if (READS.has(cmd) && fromCache) {
+    fromCache.add(key);
+    if (cache.has(key)) return cache.get(key);
+  }
   const r = await window.lapwing.call(cmd, args);
   if (!r || !r.ok) throw new Error((r && r.error) || 'no answer from the agent bridge');
+  if (READS.has(cmd)) cache.set(key, r.result);
+  else if (!CHECKS.has(cmd)) cache.clear();
   return r.result;
 }
 
@@ -374,21 +388,68 @@ window.lapwing.onPair((ev) => {
 
 // ---------------- navigation ----------------
 
-async function show(name) {
+let showing = 0;
+
+async function show(name, { quiet = false } = {}) {
+  const seq = ++showing;
   current = name;
   document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('active', b.dataset.page === name));
-  page.replaceChildren(el('p', { class: 'sub', text: 'Loading…' }));
+  // "Loading…" only if nothing can be drawn quickly (first visit, before the preload got there)
+  const spinner = quiet ? null : setTimeout(() => {
+    if (seq === showing) page.replaceChildren(el('p', { class: 'sub', text: 'Loading…' }));
+  }, 120);
+  const used = new Set();
   try {
-    const nodes = await pages[name]();
-    if (current === name) page.replaceChildren(...nodes.flat().filter(Boolean));
+    fromCache = used;
+    const draw = pages[name]();
+    fromCache = null;
+    const nodes = await draw;
+    if (seq !== showing) return;
+    page.replaceChildren(...nodes.flat().filter(Boolean));
   } catch (e) {
-    page.replaceChildren(el('h1', { text: 'Something went wrong' }), el('pre', { class: 'log', text: e.message }));
+    if (seq === showing) page.replaceChildren(el('h1', { text: 'Something went wrong' }), el('pre', { class: 'log', text: e.message }));
+    return;
+  } finally {
+    fromCache = null;
+    clearTimeout(spinner);
+  }
+  if (!quiet) refreshQuietly(name, seq, used);
+}
+
+// Fetch what the page showed again; redraw only if it changed and the user hasn't started using the page.
+async function refreshQuietly(name, seq, keys) {
+  let touched = false;
+  const mark = () => { touched = true; };
+  page.addEventListener('input', mark, { once: true });
+  page.addEventListener('click', mark, { once: true });
+  let changedAny = false;
+  await Promise.all([...keys].map(async (key) => {
+    const i = key.indexOf('{');
+    const r = await window.lapwing.call(key.slice(0, i), JSON.parse(key.slice(i))).catch(() => null);
+    if (!r || !r.ok) return;
+    if (JSON.stringify(cache.get(key)) !== JSON.stringify(r.result)) changedAny = true;
+    cache.set(key, r.result);
+  }));
+  page.removeEventListener('input', mark);
+  page.removeEventListener('click', mark);
+  const busy = page.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  if (changedAny && !touched && !busy && seq === showing && current === name) show(name, { quiet: true });
+}
+
+// Warm the cache for every page right after the first one, so switching is instant from then on.
+async function preload() {
+  for (const name of Object.keys(pages)) {
+    if (name === current) continue;
+    fromCache = new Set();  // only for the page's first, synchronous read: later calls (Refresh, search) go fresh
+    let draw;
+    try { draw = pages[name](); } finally { fromCache = null; }
+    await draw.catch(() => { /* shown when the page is opened */ });
   }
 }
 
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => show(b.dataset.page)));
 $('#restartBtn').addEventListener('click', (ev) => restart(ev.target));
 $('#bannerRestart').addEventListener('click', (ev) => restart(ev.target));
-show('overview');
+show('overview').then(preload);
 refreshDot();
 setInterval(refreshDot, 15000);

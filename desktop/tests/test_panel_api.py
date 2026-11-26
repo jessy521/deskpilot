@@ -129,3 +129,14 @@ def test_windows_agent_pid_file(home, monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, stdout='"lapwing-cli.exe","4242","Console","1","90,000 K"\n')
     monkeypatch.setattr(panel_api.subprocess, "run", fake_run)
     assert panel_api._windows_agent_pids() == [4242] and seen == ["tasklist"]  # no PowerShell search
+
+
+def test_serve_answers_each_request_by_id(home, monkeypatch):
+    reqs = [{"id": 1, "cmd": "settings"}, {"id": 2, "cmd": "rm_rf"}, {"id": 3, "cmd": "pair"}]
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(json.dumps(r) for r in reqs) + "\nnot json\n"))
+    monkeypatch.setattr("sys.stdout", out)
+    assert panel_api.main(["serve"]) == 0
+    got = {m["id"]: m for m in map(json.loads, out.getvalue().splitlines())}
+    assert got[1]["ok"] and "max_agent_steps" in got[1]["result"]
+    assert not got[2]["ok"] and not got[3]["ok"] and len(got) == 3
