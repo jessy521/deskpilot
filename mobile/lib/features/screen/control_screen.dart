@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart';
 
+import '../../models/models.dart';
+import '../approvals/approval_sheet.dart';
+import '../chat/session_controller.dart';
 import 'screen_controller.dart';
 
 /// Full-screen laptop view with take-over mode.
@@ -19,7 +22,9 @@ class ControlScreen extends StatefulWidget {
   final bool autoControl; // switch control on as soon as the stream is live (agent hand-over)
   final VoidCallback? onWake;
   final ValueListenable<bool>? wakeNeeded; // show Wake only while the Mac is locked or its display is off
-  const ControlScreen({super.key, required this.controller, this.autoControl = false, this.onWake, this.wakeNeeded});
+  final SessionController? session; // the chat: its approval requests show here as a floating tile
+  const ControlScreen(
+      {super.key, required this.controller, this.autoControl = false, this.onWake, this.wakeNeeded, this.session});
 
   @override
   State<ControlScreen> createState() => _ControlScreenState();
@@ -64,12 +69,16 @@ class _ControlScreenState extends State<ControlScreen> {
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     c.addListener(_changed);
+    widget.session?.setFullScreen(true);
+    widget.session?.addListener(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) => _changed());
   }
 
   @override
   void dispose() {
     c.removeListener(_changed);
+    widget.session?.removeListener(_changed);
+    widget.session?.setFullScreen(false); // a request still waiting then opens as the usual sheet in the chat
     if (c.controlOn) c.setControl(false);
     _longPress?.cancel();
     _text.dispose();
@@ -346,6 +355,8 @@ class _ControlScreenState extends State<ControlScreen> {
           ),
         ),
         if (_showKeys) Positioned(left: 0, right: 0, bottom: 0, child: SafeArea(top: false, child: _keysRow())),
+        if (widget.session?.pendingApproval case final req?)
+          Positioned(top: 0, left: 0, right: 0, child: SafeArea(bottom: false, child: _ApprovalTile(req, widget.session!))),
       ]),
     );
   }
@@ -492,4 +503,51 @@ class _KeyChip extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// An approval request shown over the full-screen view: what's asked, and Deny / Approve right here, so the
+/// screen stays visible and nothing covers the buttons. Details opens the full card (it scrolls).
+class _ApprovalTile extends StatelessWidget {
+  final ApprovalRequest req;
+  final SessionController session;
+  const _ApprovalTile(this.req, this.session);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final high = req.risk == 'high';
+    final explained = req.reason.isNotEmpty && !req.reason.startsWith('Agent wants to run');
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Card(
+          margin: const EdgeInsets.all(8),
+          color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+            child: Row(children: [
+              Icon(high ? Icons.warning_amber : Icons.help_outline, color: high ? scheme.error : scheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(explained ? req.reason : 'Allow ${req.name}?',
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyMedium),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final res = await showApprovalSheet(context, req);
+                  if (res != null && session.pendingApproval?.callId == req.callId) {
+                    session.respondApproval(res.$1, remember: res.$2);
+                  }
+                },
+                child: const Text('Details'),
+              ),
+              TextButton(onPressed: () => session.respondApproval(false), child: const Text('Deny')),
+              const SizedBox(width: 4),
+              FilledButton(onPressed: () => session.respondApproval(true), child: const Text('Approve')),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }

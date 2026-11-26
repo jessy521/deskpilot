@@ -28,7 +28,8 @@
 
 ## Phase 4: Nice to have
 - [x] Take-over mode: full-screen view, tap/drag/scroll/type on the stream → Quartz events on the Mac (over the LiveKit data channel)
-- Vision: the agent "looks" at the screen (Gemini Flash vision) to drive GUI apps
+- [x] Vision: the agent "looks" at the screen (`screen_look`, Gemini Flash vision) and clicks by position (`screen_click`)
+- [x] MCP client: tools from the user's MCP servers (`lapwing mcp add`, see [MCP.md](MCP.md))
 - Voice input (on-device STT)
 - File transfer phone ⇄ laptop
 - Windows/Linux support

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart';
 
 import '../../core/e2ee.dart';
+import '../chat/session_controller.dart';
 import 'control_screen.dart';
 import 'screen_controller.dart';
 
@@ -17,6 +18,7 @@ class ScreenView extends StatefulWidget {
   final String? unreachable; // why the laptop can't stream right now (offline / asleep), if known
   final VoidCallback? onWake; // turn the laptop's display on (e.g. before typing the password)
   final ValueListenable<bool>? wakeNeeded;
+  final SessionController? session; // approvals show as a tile in the full-screen view
 
   const ScreenView(
       {super.key,
@@ -27,7 +29,8 @@ class ScreenView extends StatefulWidget {
       required this.mediaKey,
       this.unreachable,
       this.onWake,
-      this.wakeNeeded});
+      this.wakeNeeded,
+      this.session});
 
   @override
   State<ScreenView> createState() => ScreenViewState();
@@ -84,7 +87,11 @@ class ScreenViewState extends State<ScreenView> {
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
       builder: (_) => ControlScreen(
-          controller: _c!, autoControl: takeControl, onWake: widget.onWake, wakeNeeded: widget.wakeNeeded),
+          controller: _c!,
+          autoControl: takeControl,
+          onWake: widget.onWake,
+          wakeNeeded: widget.wakeNeeded,
+          session: widget.session),
     ));
   }
 

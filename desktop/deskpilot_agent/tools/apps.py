@@ -5,6 +5,7 @@ Opening things is low risk; quitting apps, raw AppleScript and Terminal commands
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import shlex
@@ -17,6 +18,8 @@ from ..config import HOME
 from ..osinfo import IS_MAC, IS_WINDOWS
 from . import discovery
 from .base import Risk, Tool, ToolResult
+
+log = logging.getLogger(__name__)
 
 
 async def _run(*args: str, timeout: float = 30) -> tuple[int, str]:
@@ -85,10 +88,82 @@ class OpenApp(Tool):
         return ToolResult(code == 0, out or f"opened {app.name}", f"open {app.name}")
 
 
+CHROMIUM = {"google chrome", "brave browser", "microsoft edge", "chromium", "vivaldi"}
+NEW_TAB_PAGES = ('"chrome://newtab"', '"chrome://new-tab-page"', '"brave://newtab"', '"edge://newtab"',
+                 '"about:blank"', '"chrome-search://"')
+
+
+def _as_name(app: str) -> str:
+    return app.replace("\\", "").replace('"', "")
+
+
+def reuse_window_script(app: str) -> str | None:
+    """AppleScript that opens argv's URL in the browser's existing front window: the current tab if it's an
+    empty new-tab page, else a new tab. A new window only if the browser has none. None for browsers whose
+    scripting this doesn't know (they get plain `open -a`)."""
+    name = _as_name(app)
+    if name.lower() in CHROMIUM:
+        empty = " or ".join(f"cur starts with {p}" for p in NEW_TAB_PAGES)
+        return f'''on run argv
+  set u to item 1 of argv
+  tell application "{name}"
+    if (count of windows) is 0 then
+      make new window
+      set URL of active tab of front window to u
+    else
+      set w to front window
+      try
+        if minimized of w then set minimized of w to false
+      end try
+      set cur to URL of active tab of w
+      if {empty} then
+        set URL of active tab of w to u
+      else
+        tell w to make new tab with properties {{URL:u}}
+      end if
+      set index of w to 1
+    end if
+    activate
+  end tell
+  return "ok"
+end run'''
+    if name.lower() == "safari":
+        return '''on run argv
+  set u to item 1 of argv
+  tell application "Safari"
+    if (count of windows) is 0 then make new document
+    tell front window
+      set cur to URL of current tab
+      if cur is missing value or cur is "" or cur starts with "favorites:" or cur is "about:blank" then
+        set URL of current tab to u
+      else
+        set current tab to (make new tab with properties {URL:u})
+      end if
+    end tell
+    set index of front window to 1
+    activate
+  end tell
+  return "ok"
+end run'''
+    return None
+
+
+def default_browser() -> str | None:
+    """Path of the app that opens http links on this Mac."""
+    try:
+        from AppKit import NSURL, NSWorkspace
+
+        app = NSWorkspace.sharedWorkspace().URLForApplicationToOpenURL_(NSURL.URLWithString_("https://example.com"))
+        return str(app.path()) if app else None
+    except Exception:
+        return None
+
+
 class OpenURL(Tool):
     name = "open_url"
     description = ("Open an http(s) URL, optionally in a specific browser (e.g. 'Google Chrome', 'Safari', "
-                   "'Brave Browser'); it opens as a new tab if the browser is running. For searches, build "
+                   "'Brave Browser'). It uses the browser's window that's already open (a new tab, or the current "
+                   "tab if it's empty) and only opens a new window if there is none. For searches, build "
                    "the URL, e.g. https://www.youtube.com/results?search_query=...")
     parameters = {"type": "object",
                   "properties": {"url": {"type": "string"}, "browser": {"type": "string"}},
@@ -117,11 +192,24 @@ class OpenURL(Tool):
             code, out = await _run("xdg-open", url)
             return ToolResult(code == 0, out or f"opened {url}", "opened url")
         args = ["open", url]
+        path = None
         if browser:
             app = await asyncio.to_thread(discovery.exact_app, browser)
             if app is None:
                 return ToolResult(False, await _suggestions(browser), "browser not found")
+            path = app.path
             args = ["open", "-a", app.path, url]
+        else:
+            path = await asyncio.to_thread(default_browser)
+        script = reuse_window_script(os.path.basename(path or "").removesuffix(".app"))
+        if script:
+            # `open -a` lets the browser pick, and Chrome-family browsers open a new window when their window is
+            # full screen, minimized or on another desktop. Ask for the existing window instead.
+            code, out = await _run("osascript", "-e", script, url, timeout=10)
+            if code == 0:
+                return ToolResult(True, f"opened {url} in the open {os.path.basename(path or '')} window",
+                                  f"opened {urlparse(url).netloc}")
+            log.info("open_url: scripting the browser failed (%s); using open -a", out[:200])
         code, out = await _run(*args)
         return ToolResult(code == 0, out or f"opened {url}", f"opened {urlparse(url).netloc}")
 

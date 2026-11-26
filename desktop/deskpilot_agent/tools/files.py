@@ -47,15 +47,27 @@ class ListDir(_PathTool):
 
 class ReadFile(_PathTool):
     name = "read_file"
-    description = "Read a UTF-8 text file (first 100 KB)."
-    parameters = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+    description = ("Read a UTF-8 text file (first 100 KB). For long files pass start_line (1-based) and max_lines "
+                   "to read a numbered slice, e.g. around a line that search_files found.")
+    parameters = {"type": "object",
+                  "properties": {"path": {"type": "string"}, "start_line": {"type": "integer"},
+                                 "max_lines": {"type": "integer"}},
+                  "required": ["path"]}
     risk = "low"
 
-    async def run(self, path: str) -> ToolResult:
+    async def run(self, path: str, start_line: int | None = None, max_lines: int = 200) -> ToolResult:
         try:
             p = self._resolve(path)
-            data = p.read_bytes()[:100_000].decode(errors="replace")
-            return ToolResult(True, data, f"read {p.name}")
+            if start_line is None:
+                data = p.read_bytes()[:100_000].decode(errors="replace")
+                return ToolResult(True, data, f"read {p.name}")
+            lines = p.read_text(errors="replace").splitlines()
+            first = max(1, start_line)
+            chunk = lines[first - 1:first - 1 + max(1, max_lines)]
+            body = "\n".join(f"{first + i:>6}  {line}" for i, line in enumerate(chunk))
+            left = len(lines) - (first - 1 + len(chunk))
+            more = f"\n… {left} more lines" if left > 0 else ""
+            return ToolResult(True, (body or "(no lines there)") + more, f"read {p.name}")
         except (OSError, PermissionError) as e:
             return ToolResult(False, str(e), "error")
 
@@ -82,3 +94,39 @@ class WriteFile(_PathTool):
             return ToolResult(True, f"wrote {len(content)} chars to {p}", f"wrote {p.name}")
         except (OSError, PermissionError) as e:
             return ToolResult(False, str(e), "error")
+
+
+class EditFile(_PathTool):
+    name = "edit_file"
+    description = ("Change part of an existing text file: replaces old_text with new_text. old_text must match the "
+                   "file exactly (including spaces and indentation) and appear exactly once, unless replace_all is "
+                   "true. Read the file first. Use write_file only for new files or full rewrites.")
+    parameters = {"type": "object",
+                  "properties": {"path": {"type": "string"}, "old_text": {"type": "string"},
+                                 "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}},
+                  "required": ["path", "old_text", "new_text"]}
+    risk = "medium"
+
+    def approval_reason(self, args: dict) -> str | None:
+        return f"Edit {Path(str(args.get('path', ''))).name}"
+
+    async def run(self, path: str, old_text: str, new_text: str, replace_all: bool = False) -> ToolResult:
+        try:
+            p = self._resolve(path)
+            text = p.read_text()
+        except (OSError, PermissionError, UnicodeDecodeError) as e:
+            return ToolResult(False, str(e), "error")
+        if not old_text:
+            return ToolResult(False, "old_text is empty; to create a file use write_file", "error")
+        count = text.count(old_text)
+        if count == 0:
+            return ToolResult(False, "old_text not found. Read the file again and copy the text exactly.", "no match")
+        if count > 1 and not replace_all:
+            return ToolResult(False, f"old_text appears {count} times. Include more surrounding text so it is "
+                              "unique, or set replace_all=true.", "ambiguous")
+        try:
+            p.write_text(text.replace(old_text, new_text) if replace_all else text.replace(old_text, new_text, 1))
+        except OSError as e:
+            return ToolResult(False, str(e), "error")
+        n = count if replace_all else 1
+        return ToolResult(True, f"replaced {n} occurrence(s) in {p}", f"edited {p.name}")

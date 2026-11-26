@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:uuid/uuid.dart';
 
 import '../../core/control_socket.dart';
@@ -30,6 +31,18 @@ class SessionController extends ChangeNotifier {
   String agentState = 'idle';
   String? agentDetail;
   ApprovalRequest? pendingApproval;
+
+  /// True while the full-screen view is open: it shows approvals as a floating tile, so the chat screen
+  /// doesn't open its sheet on top of it (in landscape the sheet's buttons ended up off screen).
+  bool fullScreenOpen = false;
+
+  void setFullScreen(bool open) {
+    fullScreenOpen = open;
+    // called from a route's initState/dispose: notify after this frame, not while the tree is locked
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) notifyListeners();
+    });
+  }
 
   /// Set by the session screen: opens the live screen in take-over mode.
   VoidCallback? onTakeControl;

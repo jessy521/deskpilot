@@ -429,16 +429,22 @@ class _ChatViewState extends State<ChatView> {
 
     return Column(children: [
       Expanded(
-        child: ListView.builder(
-          controller: _scroll,
-          padding: const EdgeInsets.all(12),
-          itemCount: s.timeline.length,
-          itemBuilder: (_, i) => switch (s.timeline[i]) {
-            // reply buttons only on the latest message, so old choices can't be re-sent by accident
-            ChatMessage m => _Bubble(m, actionable: i == s.timeline.length - 1 && !s.busy),
-            ToolEvent t => _ToolChip(t),
-            _ => const SizedBox.shrink(),
-          },
+        // Tap the messages or swipe them down to hide the keyboard (an iPhone keyboard has no hide key).
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+          child: ListView.builder(
+            controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.all(12),
+            itemCount: s.timeline.length,
+            itemBuilder: (_, i) => switch (s.timeline[i]) {
+              // reply buttons only on the latest message, so old choices can't be re-sent by accident
+              ChatMessage m => _Bubble(m, actionable: i == s.timeline.length - 1 && !s.busy),
+              ToolEvent t => _ToolChip(t),
+              _ => const SizedBox.shrink(),
+            },
+          ),
         ),
       ),
       SafeArea(
@@ -462,7 +468,9 @@ class _ChatViewState extends State<ChatView> {
                           ? 'Transcribing…'
                           : _listening || _wantDictation
                               ? 'Listening… tap the mic to stop'
-                              : 'Ask your laptop to do something…',
+                              : s.busy
+                                  ? 'Working… type to add to the task, or tap Stop'
+                                  : 'Ask your laptop to do something…',
                   border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   suffixIcon: _transcribing
@@ -486,9 +494,25 @@ class _ChatViewState extends State<ChatView> {
               ),
             ),
             const SizedBox(width: 8),
-            IconButton.filled(
-              icon: const Icon(Icons.send),
-              onPressed: s.busy || !s.connected ? null : () => _send(s),
+            // While the laptop works: an empty box shows Stop; typing turns it back into Send, and the message
+            // joins the running task (the agent reads it before its next step).
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _input,
+              builder: (context, value, _) => s.busy && value.text.trim().isEmpty
+                  ? IconButton.filled(
+                      tooltip: 'Stop',
+                      style: IconButton.styleFrom(
+                        backgroundColor: Theme.of(context).colorScheme.error,
+                        foregroundColor: Theme.of(context).colorScheme.onError,
+                      ),
+                      icon: const Icon(Icons.stop),
+                      onPressed: s.cancel,
+                    )
+                  : IconButton.filled(
+                      tooltip: s.busy ? 'Send (the laptop reads it while it works)' : 'Send',
+                      icon: const Icon(Icons.send),
+                      onPressed: !s.connected ? null : () => _send(s),
+                    ),
             ),
           ]),
         ),
