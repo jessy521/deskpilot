@@ -238,7 +238,10 @@ class AX:
             if replace:
                 keys.key(KEYCODES["a"], ["cmd"])
                 keys.key(KEYCODES["backspace"], [])
-        keys.text(text)
+        # Code and other long text: paste. Typed key by key, code editors add their own closing brackets and
+        # indentation to every line (Go's `{` + Enter gets an extra `}`), so the result no longer compiles.
+        if not (("\n" in text or len(text) > 120) and paste_mac(text, keys)):
+            keys.text(text)
         if submit:
             time.sleep(0.1)
             keys.key(KEYCODES["enter"], [])
@@ -254,6 +257,28 @@ class AX:
         if SESSION.pid:
             self.activate(SESSION.pid)
         QuartzBackend().key(KEYCODES[k], [m for m in mods if m in MOD_FLAGS])
+
+
+def paste_mac(text: str, keys: Any) -> bool:
+    """Paste `text` with cmd+V, then put the user's clipboard back. False if the clipboard couldn't be used."""
+    from ..stream.control import KEYCODES
+
+    try:
+        from AppKit import NSPasteboard, NSPasteboardTypeString
+
+        pb = NSPasteboard.generalPasteboard()
+        before = pb.stringForType_(NSPasteboardTypeString)
+        pb.clearContents()
+        if not pb.setString_forType_(text, NSPasteboardTypeString):
+            return False
+    except Exception:
+        return False
+    keys.key(KEYCODES["v"], ["cmd"])
+    time.sleep(0.5)  # the app reads the clipboard after the keypress; don't swap it back too early
+    if before is not None:
+        pb.clearContents()
+        pb.setString_forType_(before, NSPasteboardTypeString)
+    return True
 
 
 _ax: AX | None = None
@@ -384,6 +409,8 @@ class UIType(_UITool):
                   "required": ["text"]}
     risk = "medium"
 
+    repeat_limit = 3  # the same text into the same field over and over means it isn't working
+
     def approval_reason(self, args: dict) -> str:
         typed = _clean(args.get("text"), 40)
         return f'Let Lapwing control {SESSION.app_name} for this task (first step: type "{typed}")'
@@ -421,6 +448,8 @@ class UIKey(_UITool):
                                                                      "enum": ["cmd", "shift", "alt", "ctrl"]}}},
                   "required": ["key"]}
     risk = "medium"
+
+    repeat_limit = 5
 
     def risk_for(self, args: dict) -> Risk:
         # cmd+q / cmd+w / cmd+delete can close or delete things (on Windows cmd and ctrl are both Ctrl)

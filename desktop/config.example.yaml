@@ -1,6 +1,9 @@
 # Copied to ~/.deskpilot/config.yaml by `lapwing setup`. API keys are NOT stored here (Keychain).
 server_url: https://lapwing.example.com
 providers:              # tried in this order; falls back on errors / rate limits
+  # - name: claude        # paid, the smartest; add with `lapwing key claude` (puts it first)
+  #   model: anthropic/claude-opus-5-5
+  #   supports_vision: true
   - name: gemini
     model: gemini/gemini-2.5-flash
     supports_vision: true
@@ -14,6 +17,7 @@ private_mode: false     # true => only providers with needs_key: false
 allowed_roots: ["~"]
 blocked_paths: ["~/.ssh", "~/.deskpilot", "~/Library/Keychains"]
 approval_timeout_s: 120
-max_agent_steps: 15
-stream_fps: 10
-stream_max_width: 1280
+max_agent_steps: 60
+context_budget_chars: 60000   # older turns are summarized past this size
+stream_fps: 15          # while watching; 30 while you control it
+stream_max_width: 1920

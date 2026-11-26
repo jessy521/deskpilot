@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:uuid/uuid.dart';
 
 import '../../core/control_socket.dart';
@@ -25,11 +26,27 @@ class SessionController extends ChangeNotifier {
   final Map<String, ToolEvent> _tools = {};
   ChatMessage? _streaming;
 
+  /// Newest numbered message from the laptop (`seq` in final answers, tool steps, errors). After a reconnect
+  /// the phone asks for everything after it (`session.sync`), and skips numbered messages it already has.
+  int? _lastSeq;
+
   bool connected = false;
   bool deviceOnline = true;
   String agentState = 'idle';
   String? agentDetail;
   ApprovalRequest? pendingApproval;
+
+  /// True while the full-screen view is open: it shows approvals as a floating tile, so the chat screen
+  /// doesn't open its sheet on top of it (in landscape the sheet's buttons ended up off screen).
+  bool fullScreenOpen = false;
+
+  void setFullScreen(bool open) {
+    fullScreenOpen = open;
+    // called from a route's initState/dispose: notify after this frame, not while the tree is locked
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) notifyListeners();
+    });
+  }
 
   /// Set by the session screen: opens the live screen in take-over mode.
   VoidCallback? onTakeControl;
@@ -53,7 +70,10 @@ class SessionController extends ChangeNotifier {
       onMessage: _onMessage,
       onConnection: (c) {
         connected = c;
-        if (c) refreshLaptopState(); // know whether it's locked before showing Wake/Lock
+        if (c) {
+          _catchUp(); // replies, tool steps and approvals sent while this phone was offline
+          refreshLaptopState(); // know whether it's locked before showing Wake/Lock
+        }
         notifyListeners();
       },
     );
@@ -71,6 +91,10 @@ class SessionController extends ChangeNotifier {
   }
 
   void cancel() => _send('agent.cancel', {});
+
+  /// Ask the laptop for what this phone missed: numbered messages after [_lastSeq] (none on a fresh start),
+  /// then its current status and any approval still waiting. It ends with `session.synced`.
+  void _catchUp() => _send('session.sync', {'after': _lastSeq});
 
   /// Direct laptop commands (no AI round trip). The laptop replies with `system.status`.
   // ---- voice: the laptop turns a recorded clip into text with its AI providers ----
@@ -222,7 +246,17 @@ class SessionController extends ChangeNotifier {
 
   void _apply(Envelope env) {
     final p = env.payload;
+    final seq = p['seq'];
+    if (seq is int) {
+      final last = _lastSeq;
+      if (last != null && seq <= last) return; // already have it (sent again while catching up)
+      _lastSeq = seq;
+    }
     switch (env.type) {
+      case 'session.synced':
+        final s = p['seq'];
+        if (s is int && (_lastSeq == null || s > _lastSeq!)) _lastSeq = s;
+        return;
       case 'device.status':
         final wasOnline = deviceOnline;
         deviceOnline = p['online'] == true;
@@ -232,6 +266,7 @@ class SessionController extends ChangeNotifier {
         } else if (!wasOnline || responding == false) {
           // the laptop is back (e.g. woke up): pick up where the user left off
           responding = null;
+          _catchUp(); // the laptop's own connection dropped: it may have finished things meanwhile
           refreshLaptopState();
           if (_streamWanted) _send('stream.start', {});
         }
@@ -249,6 +284,9 @@ class SessionController extends ChangeNotifier {
           timeline.add(msg);
         }
         if (msg != null) {
+          // The final message has the whole answer: it repairs text if streamed pieces were lost in a drop
+          // (and adds notes like "Paused after N steps"). A shorter one ("Stopped.") keeps what streamed.
+          if (text.length >= msg.text.length) msg.text = text;
           msg.options = ((p['options'] as List?) ?? const []).map((e) => '$e').toList();
           msg.handover = p['handover'] as String?;
         }

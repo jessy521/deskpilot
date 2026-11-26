@@ -16,6 +16,36 @@ Write-Host "Lapwing $version"
 & $py -m PyInstaller --noconfirm --clean --log-level WARN --distpath dist --workpath build lapwing.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
+# The desktop panel (desktop\panel): Electron's Windows build with the panel as its app, in dist\Lapwing\panel.
+# The Electron zip is downloaded once (pinned version, checked against the release's SHA-256 list) and kept here.
+$electronVersion = (Get-Content "$desktop\panel\package.json" -Raw | ConvertFrom-Json).devDependencies.electron
+$zipName = "electron-v$electronVersion-win32-x64.zip"
+$cache = Join-Path $PSScriptRoot "electron-$electronVersion"
+$zip = Join-Path $cache $zipName
+if (-not (Test-Path $zip)) {
+  New-Item -ItemType Directory -Force $cache | Out-Null
+  $base = "https://github.com/electron/electron/releases/download/v$electronVersion"
+  Write-Host "Downloading $zipName"
+  $ProgressPreference = "SilentlyContinue"  # the progress bar makes Invoke-WebRequest ~10x slower
+  Invoke-WebRequest "$base/SHASUMS256.txt" -OutFile "$cache\SHASUMS256.txt" -UseBasicParsing
+  Invoke-WebRequest "$base/$zipName" -OutFile "$zip.part" -UseBasicParsing
+  $want = (Select-String -Path "$cache\SHASUMS256.txt" -Pattern ([regex]::Escape("*$zipName")) |
+           Select-Object -First 1).Line.Split(" ")[0]
+  $got = (Get-FileHash "$zip.part" -Algorithm SHA256).Hash
+  if (-not $want -or $got -ne $want.ToUpper()) { Remove-Item "$zip.part"; throw "Electron download checksum mismatch" }
+  Move-Item "$zip.part" $zip
+}
+$panel = "dist\Lapwing\panel"
+Expand-Archive $zip -DestinationPath $panel -Force
+Rename-Item "$panel\electron.exe" "LapwingPanel.exe"
+Remove-Item "$panel\resources\default_app.asar" -ErrorAction SilentlyContinue
+Get-ChildItem "$panel\locales" -Exclude "en-US.pak" | Remove-Item  # English UI only (~40 MB of translations)
+$app = New-Item -ItemType Directory -Force "$panel\resources\app"
+foreach ($f in "package.json", "main.js", "preload.js", "index.html", "styles.css", "renderer.js") {
+  Copy-Item "$desktop\panel\$f" $app
+}
+Copy-Item "$desktop\deskpilot_agent\assets\lapwing.png" $app
+
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
           "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 not found: install it from https://jrsoftware.org/isinfo.php" }

@@ -237,9 +237,31 @@ def frontmost_pid() -> int | None:
 
 
 def find_running(name: str, apps: list[Running] | None = None) -> Running | None:
-    """Exact name first, then alias, then a running app whose name contains the query."""
+    """Exact name first, then alias, then the installed app's bundle ID (a running app can go by another
+    name: Visual Studio Code runs as "Code"), then a running app whose name contains the query."""
     apps = running_apps() if apps is None else apps
     want = name.strip().removesuffix(".app").lower()
     alias = (ALIASES.get(_norm(name)) or "").lower()
-    return next((a for a in apps if a.name.lower() in (want, alias)), None) or \
-        next((a for a in apps if want and want in a.name.lower()), None)
+    hit = next((a for a in apps if a.name.lower() in (want, alias)), None)
+    if hit is None and want:
+        app = exact_app(name)
+        bid = bundle_id(app.path) if app and app.kind == "app" else ""
+        hit = next((a for a in apps if bid and a.bundle_id.lower() == bid.lower()), None)
+    return hit or next((a for a in apps if want and want in a.name.lower()), None)
+
+
+def bundle_id(app_path: str) -> str:
+    """CFBundleIdentifier of an installed .app ("" if unreadable)."""
+    key = f"bid:{app_path}"
+    if key not in _bundle_ids:
+        import plistlib
+
+        try:
+            with open(os.path.join(app_path, "Contents", "Info.plist"), "rb") as f:
+                _bundle_ids[key] = str(plistlib.load(f).get("CFBundleIdentifier", ""))
+        except (OSError, plistlib.InvalidFileException, ValueError):
+            _bundle_ids[key] = ""
+    return _bundle_ids[key]
+
+
+_bundle_ids: dict[str, str] = {}

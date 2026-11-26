@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import keyring
 import yaml
@@ -34,6 +35,26 @@ def default_server() -> str:
     return PUBLIC_SERVER if getattr(sys, "frozen", False) else "http://localhost:8080"
 
 
+class MCPServerConfig(BaseModel):
+    """One MCP server, in the same shape as other MCP clients' "mcpServers" entries.
+
+    Local servers: command + args (+ env, cwd). Remote servers: url (+ headers). A value written as
+    "keychain:NAME" is read from the OS keychain (store it with `lapwing mcp secret NAME`), so tokens
+    don't sit in config.yaml.
+    """
+
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    cwd: str | None = None
+    url: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    enabled: bool = True
+    # once: one approval per server per task (read-only tools never ask); always: every call asks;
+    # never: no approvals (only for servers you fully trust)
+    approve: Literal["once", "always", "never"] = "once"
+
+
 class Settings(BaseModel):
     server_url: str = Field(default_factory=default_server)
     device_id: str | None = None
@@ -44,10 +65,12 @@ class Settings(BaseModel):
         default_factory=lambda: [str(Path.home() / p) for p in (".ssh", ".deskpilot", "Library/Keychains")]
     )
     approval_timeout_s: int = 120
-    max_agent_steps: int = 15
-    stream_fps: int = 10
+    max_agent_steps: int = 60      # tool-calling rounds per task before the agent stops and reports
+    context_budget_chars: int = 60_000  # history size that triggers compaction (summarizing older turns)
+    stream_fps: int = 15   # while watching; 30 while the phone controls it
     stream_max_width: int = 1920   # full resolution on most laptops; needed for precise taps
     remote_control: bool = True    # allow take-over mode (phone clicks/types on this Mac)
+    mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)  # extra tools; see docs/MCP.md
 
     # ---- persistence ----
     @classmethod

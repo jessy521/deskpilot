@@ -24,6 +24,7 @@ class ControlSocket with WidgetsBindingObserver {
 
   static const _maxOutbox = 50;
   static const _maxOutboxAge = Duration(seconds: 30); // older commands are stale; drop them
+  static const _maxBackoffMs = 10000; // reconnect within seconds once the network is back
 
   WebSocketChannel? _ch;
   StreamSubscription? _sub;
@@ -108,7 +109,7 @@ class ControlSocket with WidgetsBindingObserver {
     } catch (_) {}
     _ch = null;
     if (_closed || _connecting) return;
-    final delay = Duration(milliseconds: min(30000, 1000 * pow(2, _attempt++).toInt()));
+    final delay = Duration(milliseconds: min(_maxBackoffMs, 1000 * pow(2, _attempt++).toInt()));
     _retry?.cancel();
     _retry = Timer(delay, connect);
   }

@@ -8,8 +8,10 @@ from .agent.llm import build_router
 from .agent.loop import Agent
 from .approvals import ApprovalBroker
 from .config import Settings, device_token
+from .connection.journal import Journal
 from .connection.secure import SecureLink
 from .connection.ws_client import ControlChannel, Removed
+from .mcp_bridge import MCPManager
 from .stream.process import ScreenProcess
 from .tools import default_registry
 
@@ -33,16 +35,20 @@ class Runtime:
         self.channel = ControlChannel(settings.server_url, token, self.on_message)
         # everything to/from phones is end-to-end encrypted, one key per paired phone
         self.link = SecureLink(settings, self.channel.send)
-        send = self.link.send
+        # numbers and keeps the messages a phone must not miss, to replay after it reconnects
+        self.journal = Journal(self.link.send, lambda: self.approvals.pending_requests())
+        send = self.journal.send
         self._bg: set[asyncio.Task] = set()
         self._phones_online = -1
         self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
-        self.agent = Agent(settings, build_router(settings), default_registry(settings), send, self.approvals)
+        tools = default_registry(settings)
+        self.agent = Agent(settings, build_router(settings), tools, send, self.approvals)
+        self.mcp = MCPManager(settings, tools)  # tools from the user's MCP servers join the registry once connected
         # The live screen runs in its own process, so a crash in capture/LiveKit/input can't stop chat.
         self.screen = ScreenProcess(
             # each streaming session gets a new video key; every paired phone receives it encrypted
             on_media_key=lambda key: self._bg_task(self.link.send("stream.key", {"key": key})),
-            on_failed=lambda msg: self._bg_task(self.link.send("error", {"code": "screen", "message": msg})))
+            on_failed=lambda msg: self._bg_task(self.journal.send("error", {"code": "screen", "message": msg})))
         log.info("paired phones: %s", ", ".join(p.name for p in self.link.phones.values()) or "none yet")
 
     async def on_message(self, env: dict) -> None:
@@ -55,11 +61,18 @@ class Runtime:
         t, p, sid, phone = env["type"], env["payload"], env.get("session_id"), env.get("phone")
         send = self.link.send
         match t:
+            case "session.sync":  # a phone (re)connected: replay what it missed, then the current state
+                if phone:
+                    after = p.get("after")
+                    n = await self.journal.sync(after if isinstance(after, int) else None, phone)
+                    if n:
+                        log.info("caught a phone up on %d message(s) it missed", n)
             case "chat.user":
+                text = str(p.get("text", ""))[:4000]
                 if self.agent.busy():
-                    await send("error", {"code": "busy", "message": "Still working — stop it first."}, sid)
+                    self.agent.steer(text)  # joins the running task at its next step
                     return
-                self.agent.start(str(p.get("text", ""))[:4000], sid)
+                self.agent.start(text, sid)
             case "agent.cancel":
                 self.agent.cancel()
             case "approval.response":
@@ -156,6 +169,7 @@ class Runtime:
             win.keep_awake(True)  # like "Keep Mac awake": idle sleep would cut the phone off
         # warm the app/PATH index in the background so the first "open X" is instant
         self._warm = asyncio.create_task(asyncio.to_thread(_warm_discovery))
+        self.mcp.start()
         try:
             await self.channel.run_forever()
         except Removed:
@@ -166,4 +180,5 @@ class Runtime:
             raise SystemExit("Not paired: this laptop was removed from your account on the phone. "
                              "Choose Pair a phone to pair again.") from None
         finally:
+            await self.mcp.stop()
             await self.screen.close()

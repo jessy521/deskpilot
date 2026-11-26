@@ -6,6 +6,9 @@ import '../../models/models.dart';
 
 /// Returns (approved, remember) or null if dismissed (treated as deny).
 Future<(bool, bool)?> showApprovalSheet(BuildContext context, ApprovalRequest req) {
+  // Close the keyboard first: the message box behind the card keeps it open otherwise, and with the card on
+  // top there's nothing left to tap to hide it (an iPhone keyboard has no hide key).
+  FocusManager.instance.primaryFocus?.unfocus();
   return showModalBottomSheet<(bool, bool)>(
     context: context,
     isDismissible: false,
@@ -30,15 +33,14 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
     final r = widget.req;
     final high = r.risk == 'high';
     final scheme = Theme.of(context).colorScheme;
-    final detail = r.name == 'run_shell'
-        ? (r.args['command'] as String? ?? '')
-        : const JsonEncoder.withIndent('  ').convert(r.args);
+    final detail = approvalDetail(r.name, r.args);
     // Tools that explain themselves (e.g. "Let Lapwing control Spotify for this task") get a plain title.
     final explained = r.reason.isNotEmpty && !r.reason.startsWith('Agent wants to run');
     final isUi = r.name.startsWith('ui_');
 
     return SafeArea(
-      child: Padding(
+      // scrolls when it doesn't fit (landscape, long code), so Approve and Deny are always reachable
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
@@ -51,8 +53,11 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(12),
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.4),
             decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)),
-            child: SelectableText(detail, style: const TextStyle(fontFamily: 'monospace')),
+            // long code scrolls inside the card instead of pushing the buttons off screen
+            child:
+                SingleChildScrollView(child: SelectableText(detail, style: const TextStyle(fontFamily: 'monospace'))),
           ),
           if (isUi && !high)
             Padding(
@@ -83,4 +88,19 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
       ),
     );
   }
+}
+
+/// What an approval card shows: short details as "key: value" lines, then the main text (code, a command,
+/// file contents) as it really looks, with its line breaks, instead of JSON with \n escapes.
+String approvalDetail(String tool, Map<String, dynamic> args) {
+  const main = ['command', 'text', 'type_text', 'content', 'script', 'code'];
+  const hidden = {'id', 'replace', 'overwrite', 'submit'}; // internal ids and flags mean nothing to the user
+  final body = main.map((k) => args[k]).whereType<String>().firstOrNull;
+  final lines = <String>[
+    for (final e in args.entries)
+      if (!main.contains(e.key) && !hidden.contains(e.key) && e.value != null && '${e.value}'.isNotEmpty)
+        '${e.key}: ${e.value is String ? e.value : const JsonEncoder().convert(e.value)}',
+  ];
+  if (body == null) return lines.isEmpty ? const JsonEncoder.withIndent('  ').convert(args) : lines.join('\n');
+  return lines.isEmpty ? body : '${lines.join('\n')}\n\n$body';
 }

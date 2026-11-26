@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart';
 
 import '../../core/e2ee.dart';
+import '../chat/session_controller.dart';
 import 'control_screen.dart';
 import 'screen_controller.dart';
+import 'stream_stats.dart';
 
 /// Small live view of the laptop screen (top of the session page), with a button
 /// that opens the full-screen take-over view on the same connection.
@@ -17,6 +21,7 @@ class ScreenView extends StatefulWidget {
   final String? unreachable; // why the laptop can't stream right now (offline / asleep), if known
   final VoidCallback? onWake; // turn the laptop's display on (e.g. before typing the password)
   final ValueListenable<bool>? wakeNeeded;
+  final SessionController? session; // approvals show as a tile in the full-screen view
 
   const ScreenView(
       {super.key,
@@ -27,7 +32,8 @@ class ScreenView extends StatefulWidget {
       required this.mediaKey,
       this.unreachable,
       this.onWake,
-      this.wakeNeeded});
+      this.wakeNeeded,
+      this.session});
 
   @override
   State<ScreenView> createState() => ScreenViewState();
@@ -36,6 +42,13 @@ class ScreenView extends StatefulWidget {
 class ScreenViewState extends State<ScreenView> {
   ScreenController? _c;
   String? _keyInUse;
+
+  /// The current connection, for the full-screen view: it follows along when a dropped one is replaced.
+  final ValueNotifier<ScreenController?> _current = ValueNotifier(null);
+
+  // reconnecting after the live screen's connection was lost
+  Timer? _retry;
+  int _attempt = 0;
 
   @override
   void initState() {
@@ -60,17 +73,40 @@ class ScreenViewState extends State<ScreenView> {
     final key = widget.mediaKey.value;
     if (key == null || key == _keyInUse || widget.keys == null || !mounted) return;
     final prev = _c;
+    final next = ScreenController(fetchToken: widget.fetchToken, mediaKey: key, keys: widget.keys!, onLost: _lost);
+    next.addListener(() {
+      if (next.track != null) _attempt = 0; // video is flowing again: next drop retries quickly
+    });
     setState(() {
       _keyInUse = key;
-      _c = ScreenController(fetchToken: widget.fetchToken, mediaKey: key, keys: widget.keys!);
+      _c = next;
     });
+    _current.value = next; // the full-screen view lets go of the old one first
     prev?.dispose();
+  }
+
+  /// The connection is gone for good (LiveKit gave up, or it couldn't connect). Ask the laptop to stream again
+  /// (it restarts the stream if it had stopped) and rejoin, after 1, 2, 4… up to 10 s.
+  void _lost() {
+    if (!mounted) return;
+    final delay = Duration(seconds: _attempt >= 4 ? 10 : 1 << _attempt);
+    _attempt++;
+    _retry?.cancel();
+    setState(() {}); // show "Reconnecting…" while waiting
+    _retry = Timer(delay, () {
+      if (!mounted || widget.keys == null) return;
+      _keyInUse = null; // rejoin even if the laptop is still streaming with the same key
+      widget.onStart();
+      _onKey(); // a new key from the laptop also lands in _onKey
+    });
   }
 
   @override
   void dispose() {
+    _retry?.cancel();
     widget.mediaKey.removeListener(_onKey);
     _c?.dispose();
+    _current.dispose();
     if (widget.keys != null) widget.onStop();
     super.dispose();
   }
@@ -84,7 +120,11 @@ class ScreenViewState extends State<ScreenView> {
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
       builder: (_) => ControlScreen(
-          controller: _c!, autoControl: takeControl, onWake: widget.onWake, wakeNeeded: widget.wakeNeeded),
+          controller: _current,
+          autoControl: takeControl,
+          onWake: widget.onWake,
+          wakeNeeded: widget.wakeNeeded,
+          session: widget.session),
     ));
   }
 
@@ -116,15 +156,17 @@ class ScreenViewState extends State<ScreenView> {
       listenable: c,
       builder: (context, _) {
         final Widget child;
-        if (c.error != null) {
-          child = Text(c.error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70));
-        } else if (c.track == null && widget.unreachable != null) {
+        final retrying = _retry?.isActive == true;
+        if (c.track == null && widget.unreachable != null) {
           child = Text(widget.unreachable!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70));
+        } else if (c.error != null && !retrying) {
+          child = Text(c.error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70));
         } else if (c.track == null) {
-          child = const Column(mainAxisSize: MainAxisSize.min, children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 8),
-            Text('Waiting for laptop screen…', style: TextStyle(color: Colors.white70)),
+          child = Column(mainAxisSize: MainAxisSize.min, children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 8),
+            Text(retrying || c.reconnecting ? 'Reconnecting…' : 'Waiting for laptop screen…',
+                style: const TextStyle(color: Colors.white70)),
           ]);
         } else {
           child = GestureDetector(
@@ -139,6 +181,9 @@ class ScreenViewState extends State<ScreenView> {
           color: Colors.black,
           child: Stack(children: [
             Center(child: child),
+            if (c.track != null && c.reconnecting) const _ReconnectingPill(),
+            if (c.track != null && c.showStats && c.stats != null)
+              Positioned(left: 6, top: 6, child: StreamStatsBadge(c.stats!)),
             if (c.track != null)
               Positioned(
                 right: 4,
@@ -154,4 +199,24 @@ class ScreenViewState extends State<ScreenView> {
       },
     );
   }
+}
+
+/// Over a frozen picture while LiveKit restores a dropped connection by itself.
+class _ReconnectingPill extends StatelessWidget {
+  const _ReconnectingPill();
+
+  @override
+  Widget build(BuildContext context) => const Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.all(Radius.circular(10))),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Text('Reconnecting…', style: TextStyle(color: Colors.white, fontSize: 12)),
+            ),
+          ),
+        ),
+      );
 }

@@ -52,8 +52,8 @@ class _SessionBodyState extends State<_SessionBody> {
   final _screenKey = GlobalKey<ScreenViewState>();
 
   Future<void> _scanUnlockCode() async {
-    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
-        builder: (_) => UnlockScanScreen(deviceId: widget.device.id, pcName: widget.device.name)));
+    final ok = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => UnlockScanScreen(deviceId: widget.device.id, pcName: widget.device.name)));
     if (ok != true || !mounted) return;
     _screenKey.currentState?.reloadUnlockKey();
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -89,7 +89,6 @@ class _SessionBodyState extends State<_SessionBody> {
               icon: Icon(_showScreen ? Icons.videocam : Icons.videocam_off),
               onPressed: () => setState(() => _showScreen = !_showScreen),
             ),
-          if (s.busy) IconButton(tooltip: 'Stop', icon: const Icon(Icons.stop_circle), onPressed: s.cancel),
           if (s.secure != Secure.notPaired) // Lock/Wake would be refused by the laptop anyway
             PopupMenuButton<String>(
               tooltip: 'Laptop',
@@ -140,6 +139,7 @@ class _SessionBodyState extends State<_SessionBody> {
                   aspectRatio: 16 / 10,
                   child: ScreenView(
                     key: _screenKey,
+                    session: s,
                     fetchToken: () => api.liveKitToken(widget.device.id),
                     onStart: s.startStream,
                     onStop: s.stopStream,
@@ -193,7 +193,8 @@ class _SessionBodyState extends State<_SessionBody> {
 
   void _maybeShowApproval(SessionController s) {
     final req = s.pendingApproval;
-    if (req == null || req.callId == _shownApproval) return;
+    // While full screen is open, it shows the request as a floating tile; the sheet waits until it closes.
+    if (req == null || req.callId == _shownApproval || s.fullScreenOpen) return;
     _shownApproval = req.callId;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final res = await showApprovalSheet(context, req);

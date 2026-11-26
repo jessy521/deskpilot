@@ -18,14 +18,21 @@ dependencies = [
   # Remote control (take-over mode): Quartz events + Accessibility trust check on macOS
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
   "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
+  # Live screen: ScreenCaptureKit capture (Retina, GPU-scaled, with the pointer; ~1 ms per frame)
+  "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-CoreMedia>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-libdispatch>=10; sys_platform == 'darwin'",
   # Windows: UI Automation (reading and pressing controls inside apps) through COM
   "comtypes>=1.4; sys_platform == 'win32'",
+  # Live screen: DXGI Desktop Duplication (GPU copy, only changed frames; ~2 ms per frame)
+  "dxcam>=0.3; sys_platform == 'win32'",
   # Windows: the tray icon (the pairing window uses Tk, which ships with Python)
   "pystray>=0.19; sys_platform == 'win32'",
-  "pillow>=10; sys_platform == 'win32'",
+  "pillow>=10; sys_platform == 'win32' or sys_platform == 'darwin'",  # tray icon (Windows); screenshots (macOS)
   "rich>=13",
   "cryptography>=43",     # end-to-end encryption between phone and laptop (X25519, HKDF, AES-GCM)
   "segno>=1.6",           # QR code for pairing (terminal)
+  "mcp>=2.3",             # MCP client: tools from the user's MCP servers (see docs/MCP.md)
 ]
 
 [project.optional-dependencies]

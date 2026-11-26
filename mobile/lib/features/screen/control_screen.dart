@@ -6,7 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart';
 
+import '../../models/models.dart';
+import '../approvals/approval_sheet.dart';
+import '../chat/session_controller.dart';
 import 'screen_controller.dart';
+import 'stream_stats.dart';
 
 /// Full-screen laptop view with take-over mode.
 ///
@@ -15,11 +19,14 @@ import 'screen_controller.dart';
 /// Zoom (only when unlocked with the lock button): pinch = zoom, two-finger drag = pan the view.
 /// Control off: view only; one-finger drag pans a zoomed view.
 class ControlScreen extends StatefulWidget {
-  final ScreenController controller;
+  /// The live connection; replaced when the screen view reconnects after a drop (null while it does).
+  final ValueListenable<ScreenController?> controller;
   final bool autoControl; // switch control on as soon as the stream is live (agent hand-over)
   final VoidCallback? onWake;
   final ValueListenable<bool>? wakeNeeded; // show Wake only while the Mac is locked or its display is off
-  const ControlScreen({super.key, required this.controller, this.autoControl = false, this.onWake, this.wakeNeeded});
+  final SessionController? session; // the chat: its approval requests show here as a floating tile
+  const ControlScreen(
+      {super.key, required this.controller, this.autoControl = false, this.onWake, this.wakeNeeded, this.session});
 
   @override
   State<ControlScreen> createState() => _ControlScreenState();
@@ -28,7 +35,22 @@ class ControlScreen extends StatefulWidget {
 enum _TwoFinger { undecided, zoom, scroll, pan }
 
 class _ControlScreenState extends State<ControlScreen> {
-  ScreenController get c => widget.controller;
+  late ScreenController _c = widget.controller.value!;
+  ScreenController get c => _c;
+
+  /// The screen view reconnected: follow the new connection, and take control again if we had it.
+  void _swapped() {
+    final next = widget.controller.value;
+    if (next == null || identical(next, _c)) return;
+    final wasControlling = _c.controlOn || _c.hadControl;
+    _c.removeListener(_changed);
+    _c = next..addListener(_changed);
+    if (wasControlling) _autoPending = true;
+    _resume = wasControlling;
+    _changed();
+  }
+
+  bool _resume = false; // control was on before a reconnect: switch it on again once the video is back
 
   // view transform (zoom/pan) applied on top of the fitted video box
   double _scale = 1;
@@ -64,12 +86,18 @@ class _ControlScreenState extends State<ControlScreen> {
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     c.addListener(_changed);
+    widget.controller.addListener(_swapped);
+    widget.session?.setFullScreen(true);
+    widget.session?.addListener(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) => _changed());
   }
 
   @override
   void dispose() {
     c.removeListener(_changed);
+    widget.controller.removeListener(_swapped);
+    widget.session?.removeListener(_changed);
+    widget.session?.setFullScreen(false); // a request still waiting then opens as the usual sheet in the chat
     if (c.controlOn) c.setControl(false);
     _longPress?.cancel();
     _text.dispose();
@@ -82,8 +110,9 @@ class _ControlScreenState extends State<ControlScreen> {
   bool _autoPending = true;
 
   void _changed() {
-    if (widget.autoControl && _autoPending && c.track != null && c.controlAllowed && !c.controlOn) {
+    if ((widget.autoControl || _resume) && _autoPending && c.track != null && c.controlAllowed && !c.controlOn) {
       _autoPending = false;
+      _resume = false;
       c.setControl(true);
     }
     setState(() {});
@@ -345,7 +374,15 @@ class _ControlScreenState extends State<ControlScreen> {
             ),
           ),
         ),
+        if (track != null && c.showStats && c.stats != null)
+          Positioned(
+              top: 0,
+              right: 0,
+              child: SafeArea(child: Padding(padding: const EdgeInsets.all(6), child: StreamStatsBadge(c.stats!)))),
         if (_showKeys) Positioned(left: 0, right: 0, bottom: 0, child: SafeArea(top: false, child: _keysRow())),
+        if (widget.session?.pendingApproval case final req?)
+          Positioned(
+              top: 0, left: 0, right: 0, child: SafeArea(bottom: false, child: _ApprovalTile(req, widget.session!))),
       ]),
     );
   }
@@ -407,6 +444,9 @@ class _ControlScreenState extends State<ControlScreen> {
                       _offset = Offset.zero;
                     })),
           ],
+          _gap,
+          _roundButton(Icons.speed, c.showStats ? 'Hide stream speed' : 'Show stream speed', c.toggleStats,
+              active: c.showStats),
           if (warn != null) ...[
             _gap,
             _roundButton(Icons.warning_amber_rounded, 'Needs attention', () => _explain(warn),
@@ -492,4 +532,51 @@ class _KeyChip extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// An approval request shown over the full-screen view: what's asked, and Deny / Approve right here, so the
+/// screen stays visible and nothing covers the buttons. Details opens the full card (it scrolls).
+class _ApprovalTile extends StatelessWidget {
+  final ApprovalRequest req;
+  final SessionController session;
+  const _ApprovalTile(this.req, this.session);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final high = req.risk == 'high';
+    final explained = req.reason.isNotEmpty && !req.reason.startsWith('Agent wants to run');
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Card(
+          margin: const EdgeInsets.all(8),
+          color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+            child: Row(children: [
+              Icon(high ? Icons.warning_amber : Icons.help_outline, color: high ? scheme.error : scheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(explained ? req.reason : 'Allow ${req.name}?',
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyMedium),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final res = await showApprovalSheet(context, req);
+                  if (res != null && session.pendingApproval?.callId == req.callId) {
+                    session.respondApproval(res.$1, remember: res.$2);
+                  }
+                },
+                child: const Text('Details'),
+              ),
+              TextButton(onPressed: () => session.respondApproval(false), child: const Text('Deny')),
+              const SizedBox(width: 4),
+              FilledButton(onPressed: () => session.respondApproval(true), child: const Text('Approve')),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -173,6 +173,61 @@ def cmd_unlock(args: argparse.Namespace) -> None:
     raise SystemExit(cli(args.action, args.print, args.dialogs))
 
 
+def cmd_mcp(args: argparse.Namespace) -> None:
+    """Manage MCP servers (their tools become agent tools). Restart the agent after changes."""
+    import getpass
+
+    from .config import MCPServerConfig, set_secret
+
+    s = Settings.load()
+    if args.action == "add":
+        if not args.name or not (args.url or args.command):
+            raise SystemExit("usage: lapwing mcp add NAME --url URL | lapwing mcp add NAME -- COMMAND [ARGS…]")
+        env = dict(kv.split("=", 1) for kv in args.env or [])
+        headers = dict(kv.split("=", 1) for kv in args.header or [])
+        cmd = args.command[1:] if args.command and args.command[0] == "--" else args.command
+        s.mcp_servers[args.name] = MCPServerConfig(
+            url=args.url, command=cmd[0] if cmd else None, args=cmd[1:] if cmd else [], env=env, headers=headers,
+            approve=args.approve)
+        s.save()
+        print(f"Added {args.name}. Checking it…")
+        args.action = "list"
+    if args.action == "remove":
+        if s.mcp_servers.pop(args.name or "", None) is None:
+            raise SystemExit(f"no MCP server named {args.name!r}")
+        s.save()
+        print(f"Removed {args.name}. Restart the agent to apply.")
+        return
+    if args.action == "secret":
+        if not args.name:
+            raise SystemExit("usage: lapwing mcp secret NAME   (then use \"keychain:NAME\" in env or headers)")
+        set_secret(f"mcp:{args.name}", getpass.getpass(f"Value for {args.name} (hidden): "))
+        print(f'Saved. Use "keychain:{args.name}" as an env or header value.')
+        return
+    if not s.mcp_servers:
+        print("No MCP servers. Add one, e.g.:\n"
+              "  lapwing mcp add files -- npx -y @modelcontextprotocol/server-filesystem ~/Documents")
+        return
+
+    async def check() -> None:
+        from .mcp_bridge import MCPManager
+        from .tools import Registry
+
+        only = {args.name: s.mcp_servers[args.name]} if args.name in s.mcp_servers else s.mcp_servers
+        reg = Registry([])
+        m = MCPManager(s.model_copy(update={"mcp_servers": only}), reg)
+        m.start()
+        await m.wait_ready()
+        for name in only:
+            print(f"{name}: {m.status.get(name, 'disabled')}")
+            for t in sorted(n for n in reg.names() if n.startswith(f"{name}__")):
+                tool = reg.get(t)
+                print(f"  {t}  [{tool.risk_for({})}]  {tool.description[len(name) + 3:][:70]}")
+        await m.stop()
+
+    asyncio.run(check())
+
+
 def cmd_tray(_: argparse.Namespace) -> None:
     from .osinfo import IS_WINDOWS
 
@@ -205,6 +260,18 @@ def main() -> None:
     sub.add_parser("check", help="test screen capture and the live screen step by step").set_defaults(fn=cmd_check)
     sub.add_parser("unpair", help="forget this laptop's pairing and keys").set_defaults(fn=cmd_unpair)
     sub.add_parser("tray", help="Windows: run as an icon by the clock (starts the agent)").set_defaults(fn=cmd_tray)
+    p = sub.add_parser("mcp", help="connect MCP servers: their tools become agent tools")
+    p.add_argument("action", choices=["list", "add", "remove", "secret"])
+    p.add_argument("name", nargs="?")
+    p.add_argument("--url", help="remote server (Streamable HTTP)")
+    p.add_argument("--env", action="append", metavar="KEY=VALUE",
+                   help="for local servers; value may be keychain:NAME")
+    p.add_argument("--header", action="append", metavar="KEY=VALUE",
+                   help="for remote servers; value may be keychain:NAME")
+    p.add_argument("--approve", choices=["once", "always", "never"], default="once",
+                   help="once per task (default), every call, or never ask")
+    p.add_argument("command", nargs=argparse.REMAINDER, help="-- COMMAND ARGS… for a local server")
+    p.set_defaults(fn=cmd_mcp)
     p = sub.add_parser("unlock", help="Windows: let your phone type on the lock screen (needs an admin's OK)")
     p.add_argument("action", choices=["enable", "disable", "status"])
     p.add_argument("--print", action="store_true", help="print the phone's code instead of showing a QR window")

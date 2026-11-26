@@ -8,16 +8,40 @@ import httpx
 from rich.console import Console
 from rich.prompt import Confirm, Prompt
 
-from ..agent.llm import DEFAULT_PROVIDERS, build_router
-from ..config import Settings, set_secret
+from ..agent.llm import CLAUDE, DEFAULT_PROVIDERS, build_router
+from ..config import ProviderConfig, Settings, set_secret
 
 console = Console()
 
 KEY_PAGES = {
+    "claude": "https://console.anthropic.com/settings/keys",
     "gemini": "https://aistudio.google.com/apikey",
     "groq": "https://console.groq.com/keys",
     "openrouter": "https://openrouter.ai/keys",
 }
+
+KEY_PROVIDERS = {p.name: p for p in (CLAUDE, *DEFAULT_PROVIDERS) if p.needs_key}
+
+
+def add_key(settings: Settings, name: str, key: str) -> ProviderConfig:
+    """Store a provider's API key in the keychain and make sure the provider is in the config: Claude goes
+    first (the main model, the free ones stay as fallbacks), others are added at the end."""
+    p = KEY_PROVIDERS[name]
+    set_secret(f"llm_key:{name}", key)
+    providers = list(settings.providers or DEFAULT_PROVIDERS)
+    existing = next((x for x in providers if x.name == name), None)
+    if existing is None:
+        if name == CLAUDE.name:
+            providers.insert(0, p)
+        else:
+            providers.append(p)
+    elif name == CLAUDE.name and providers[0].name != name:
+        providers.remove(existing)
+        providers.insert(0, existing)
+    settings.providers = providers
+    settings.save()
+    return existing or p
+
 
 TEST_TOOL = [{"type": "function", "function": {
     "name": "get_time", "description": "Get the current time",
@@ -40,7 +64,7 @@ def run_wizard() -> None:
                   "for sensitive work.\n")
 
     chosen = []
-    for p in DEFAULT_PROVIDERS:
+    for p in (CLAUDE, *DEFAULT_PROVIDERS):  # Claude: paid, smartest; offered first, off by default
         if not p.needs_key:
             if ollama_running():
                 if Confirm.ask(f"Ollama detected. Use local model [cyan]{p.model}[/]?", default=True):
