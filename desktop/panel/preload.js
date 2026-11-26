@@ -1,0 +1,10 @@
+// The only things the page can do: call the bridge's commands, pair a phone, open https links.
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('lapwing', {
+  call: (cmd, args) => ipcRenderer.invoke('call', cmd, args),
+  pairStart: () => ipcRenderer.invoke('pair-start'),
+  pairCancel: () => ipcRenderer.invoke('pair-cancel'),
+  onPair: (fn) => ipcRenderer.on('pair-event', (_e, ev) => fn(ev)),
+  open: (url) => ipcRenderer.invoke('open', url),
+});

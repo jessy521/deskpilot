@@ -1,0 +1,14 @@
+{
+  "name": "lapwing-panel",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Lapwing desktop control panel: models and keys, phones, activity, settings",
+  "main": "main.js",
+  "scripts": {
+    "postinstall": "install-electron",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.3.2"
+  }
+}

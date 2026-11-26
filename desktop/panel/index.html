@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'">
+  <title>Lapwing</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <nav class="side">
+    <div class="brand"><span class="dot" id="agentDot"></span> Lapwing</div>
+    <button class="nav active" data-page="overview">Overview</button>
+    <button class="nav" data-page="models">Models &amp; keys</button>
+    <button class="nav" data-page="phones">Phones</button>
+    <button class="nav" data-page="activity">Activity</button>
+    <button class="nav" data-page="mcp">MCP servers</button>
+    <button class="nav" data-page="settings">Settings</button>
+    <div class="grow"></div>
+    <button class="restart" id="restartBtn" title="Quit and reopen the agent so it uses your changes">Restart agent</button>
+  </nav>
+  <main>
+    <div class="banner hidden" id="banner"><span id="bannerText"></span>
+      <button id="bannerRestart">Restart agent now</button></div>
+    <div class="toast hidden" id="toast"></div>
+    <section id="page"></section>
+  </main>
+  <div class="modal hidden" id="modal"><div class="sheet" id="sheet"></div></div>
+  <script src="renderer.js"></script>
+</body>
+</html>
