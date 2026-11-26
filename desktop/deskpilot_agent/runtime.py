@@ -8,6 +8,7 @@ from .agent.llm import build_router
 from .agent.loop import Agent
 from .approvals import ApprovalBroker
 from .config import Settings, device_token
+from .connection.journal import Journal
 from .connection.secure import SecureLink
 from .connection.ws_client import ControlChannel, Removed
 from .mcp_bridge import MCPManager
@@ -34,7 +35,9 @@ class Runtime:
         self.channel = ControlChannel(settings.server_url, token, self.on_message)
         # everything to/from phones is end-to-end encrypted, one key per paired phone
         self.link = SecureLink(settings, self.channel.send)
-        send = self.link.send
+        # numbers and keeps the messages a phone must not miss, to replay after it reconnects
+        self.journal = Journal(self.link.send, lambda: self.approvals.pending_requests())
+        send = self.journal.send
         self._bg: set[asyncio.Task] = set()
         self._phones_online = -1
         self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
@@ -45,7 +48,7 @@ class Runtime:
         self.screen = ScreenProcess(
             # each streaming session gets a new video key; every paired phone receives it encrypted
             on_media_key=lambda key: self._bg_task(self.link.send("stream.key", {"key": key})),
-            on_failed=lambda msg: self._bg_task(self.link.send("error", {"code": "screen", "message": msg})))
+            on_failed=lambda msg: self._bg_task(self.journal.send("error", {"code": "screen", "message": msg})))
         log.info("paired phones: %s", ", ".join(p.name for p in self.link.phones.values()) or "none yet")
 
     async def on_message(self, env: dict) -> None:
@@ -58,6 +61,12 @@ class Runtime:
         t, p, sid, phone = env["type"], env["payload"], env.get("session_id"), env.get("phone")
         send = self.link.send
         match t:
+            case "session.sync":  # a phone (re)connected: replay what it missed, then the current state
+                if phone:
+                    after = p.get("after")
+                    n = await self.journal.sync(after if isinstance(after, int) else None, phone)
+                    if n:
+                        log.info("caught a phone up on %d message(s) it missed", n)
             case "chat.user":
                 text = str(p.get("text", ""))[:4000]
                 if self.agent.busy():

@@ -19,7 +19,8 @@ import 'stream_stats.dart';
 /// Zoom (only when unlocked with the lock button): pinch = zoom, two-finger drag = pan the view.
 /// Control off: view only; one-finger drag pans a zoomed view.
 class ControlScreen extends StatefulWidget {
-  final ScreenController controller;
+  /// The live connection; replaced when the screen view reconnects after a drop (null while it does).
+  final ValueListenable<ScreenController?> controller;
   final bool autoControl; // switch control on as soon as the stream is live (agent hand-over)
   final VoidCallback? onWake;
   final ValueListenable<bool>? wakeNeeded; // show Wake only while the Mac is locked or its display is off
@@ -34,7 +35,22 @@ class ControlScreen extends StatefulWidget {
 enum _TwoFinger { undecided, zoom, scroll, pan }
 
 class _ControlScreenState extends State<ControlScreen> {
-  ScreenController get c => widget.controller;
+  late ScreenController _c = widget.controller.value!;
+  ScreenController get c => _c;
+
+  /// The screen view reconnected: follow the new connection, and take control again if we had it.
+  void _swapped() {
+    final next = widget.controller.value;
+    if (next == null || identical(next, _c)) return;
+    final wasControlling = _c.controlOn || _c.hadControl;
+    _c.removeListener(_changed);
+    _c = next..addListener(_changed);
+    if (wasControlling) _autoPending = true;
+    _resume = wasControlling;
+    _changed();
+  }
+
+  bool _resume = false; // control was on before a reconnect: switch it on again once the video is back
 
   // view transform (zoom/pan) applied on top of the fitted video box
   double _scale = 1;
@@ -70,6 +86,7 @@ class _ControlScreenState extends State<ControlScreen> {
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     c.addListener(_changed);
+    widget.controller.addListener(_swapped);
     widget.session?.setFullScreen(true);
     widget.session?.addListener(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) => _changed());
@@ -78,6 +95,7 @@ class _ControlScreenState extends State<ControlScreen> {
   @override
   void dispose() {
     c.removeListener(_changed);
+    widget.controller.removeListener(_swapped);
     widget.session?.removeListener(_changed);
     widget.session?.setFullScreen(false); // a request still waiting then opens as the usual sheet in the chat
     if (c.controlOn) c.setControl(false);
@@ -92,8 +110,9 @@ class _ControlScreenState extends State<ControlScreen> {
   bool _autoPending = true;
 
   void _changed() {
-    if (widget.autoControl && _autoPending && c.track != null && c.controlAllowed && !c.controlOn) {
+    if ((widget.autoControl || _resume) && _autoPending && c.track != null && c.controlAllowed && !c.controlOn) {
       _autoPending = false;
+      _resume = false;
       c.setControl(true);
     }
     setState(() {});
@@ -356,11 +375,14 @@ class _ControlScreenState extends State<ControlScreen> {
           ),
         ),
         if (track != null && c.showStats && c.stats != null)
-          Positioned(top: 0, right: 0, child: SafeArea(child: Padding(
-              padding: const EdgeInsets.all(6), child: StreamStatsBadge(c.stats!)))),
+          Positioned(
+              top: 0,
+              right: 0,
+              child: SafeArea(child: Padding(padding: const EdgeInsets.all(6), child: StreamStatsBadge(c.stats!)))),
         if (_showKeys) Positioned(left: 0, right: 0, bottom: 0, child: SafeArea(top: false, child: _keysRow())),
         if (widget.session?.pendingApproval case final req?)
-          Positioned(top: 0, left: 0, right: 0, child: SafeArea(bottom: false, child: _ApprovalTile(req, widget.session!))),
+          Positioned(
+              top: 0, left: 0, right: 0, child: SafeArea(bottom: false, child: _ApprovalTile(req, widget.session!))),
       ]),
     );
   }

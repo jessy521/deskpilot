@@ -34,6 +34,7 @@ STATE_TOPIC = "input_state"
 CONTROL_FPS = 30  # capture rate while the phone is driving, for responsive feedback
 MAX_BITRATE = 6_000_000  # bps ceiling; WebRTC's congestion control goes lower on slow links
 STATS_EVERY_S = 10  # log encoder stats (codec, hardware or not, fps, bitrate) this often
+LEAVE_GRACE_S = 45  # keep streaming this long after the phone drops out of the room, so it can rejoin
 UNAVAILABLE_FPS = 1  # while the screen can't be captured (Windows lock screen): placeholder rate
 LOCK_SCREEN_FPS = 5  # while showing the Windows lock screen through the unlock helper
 
@@ -473,14 +474,39 @@ class ScreenPublisher:
             control.extra = state
             publish_state(control.state())
 
+        leave_timer: list[asyncio.TimerHandle] = []
+
+        def _stop_if_still_empty() -> None:
+            # Safety net: the phone vanished without sending stream.stop and didn't come back → stop publishing.
+            # Skip it if a viewer asked to start moments ago: they just haven't joined the room yet.
+            just_started = asyncio.get_running_loop().time() - self._last_start < 20
+            if not room.remote_participants and me and not me.done() and not just_started:
+                log.info("screen stream: the phone didn't come back; stopping")
+                self._viewers = 0
+                me.cancel()
+
         @room.on("participant_disconnected")
         def _on_leave(_p: rtc.RemoteParticipant) -> None:
             control.stop()
-            # Safety net: phone vanished without sending stream.stop → stop publishing.
-            # Skip it if a viewer asked to start moments ago: they just haven't joined the room yet.
-            just_started = asyncio.get_running_loop().time() - self._last_start < 20
-            if not room.remote_participants and me and not just_started:
-                self._viewers = 0
+            if not room.remote_participants and not leave_timer:
+                # A phone that lost its network (lift, tunnel, Wi-Fi handover) rejoins by itself: keep the stream
+                # up for a while so the picture comes straight back instead of starting over.
+                leave_timer.append(asyncio.get_running_loop().call_later(LEAVE_GRACE_S, _stop_if_still_empty))
+
+        @room.on("participant_connected")
+        def _on_join(_p: rtc.RemoteParticipant) -> None:
+            while leave_timer:
+                leave_timer.pop().cancel()
+
+        closing = False
+
+        @room.on("disconnected")
+        def _on_disconnected(*reason) -> None:
+            # LiveKit gave up reconnecting (network gone for a while). End this stream; `finally` starts a fresh
+            # one (new connection, new video key) while a phone still wants to watch.
+            if not closing and me and not me.done():
+                log.warning("screen stream: lost the LiveKit connection (%s); starting over",
+                            reason[0] if reason else "?")
                 me.cancel()
 
         pub = None
@@ -553,6 +579,9 @@ class ScreenPublisher:
         except asyncio.CancelledError:
             pass
         finally:
+            closing = True  # our own disconnect below isn't a lost connection
+            while leave_timer:
+                leave_timer.pop().cancel()
             control.stop()
             grabber.close()
             if pub is not None:

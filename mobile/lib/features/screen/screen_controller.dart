@@ -19,6 +19,17 @@ class ScreenController extends ChangeNotifier {
   final String mediaKey;
   final PairKeys keys;
 
+  /// Called once when this connection is gone for good (LiveKit gave up reconnecting, or it never connected);
+  /// the owner then starts a new one.
+  final VoidCallback? onLost;
+
+  /// LiveKit is restoring a dropped connection by itself (the video may freeze for a moment).
+  bool reconnecting = false;
+  bool _lost = false;
+
+  /// Control mode was on when this connection dropped: the next connection turns it back on.
+  bool hadControl = false;
+
   Room? _room;
   Future<void> _sendChain = Future.value();
   EventsListener<RoomEvent>? _listener;
@@ -28,6 +39,24 @@ class ScreenController extends ChangeNotifier {
     if (identical(t, _track)) return;
     _track = t;
     _watchStats(t);
+    if (t != null) {
+      _noVideo?.cancel();
+    } else {
+      _expectVideo(); // the laptop's video went away while we're still in the room
+    }
+  }
+
+  /// Connected but no video for a while: the laptop isn't in the room (it stopped streaming while this phone
+  /// was offline, and LiveKit put us back into an empty room). Treat it as lost, so the owner asks again.
+  static const _noVideoTimeout = Duration(seconds: 8);
+  Timer? _noVideo;
+
+  void _expectVideo() {
+    if (_disposed || _lost) return;
+    _noVideo?.cancel();
+    _noVideo = Timer(_noVideoTimeout, () {
+      if (_track == null) _gone();
+    });
   }
 
   /// Live speed of the stream (null until the first sample, ~2 s after video starts).
@@ -49,7 +78,7 @@ class ScreenController extends ChangeNotifier {
   bool locked = false, unlockOn = false;
   UnlockKeys? unlock;
 
-  ScreenController({required this.fetchToken, required this.mediaKey, required this.keys}) {
+  ScreenController({required this.fetchToken, required this.mediaKey, required this.keys, this.onLost}) {
     loadUnlockKey();
     _connect();
   }
@@ -78,10 +107,21 @@ class ScreenController extends ChangeNotifier {
           if (e.track is VideoTrack) _set(() => track = e.track as VideoTrack);
         })
         ..on<TrackUnsubscribedEvent>((_) => _set(() => track = null))
-        ..on<RoomDisconnectedEvent>((_) => _set(() {
-              track = null;
-              controlOn = false;
-            }))
+        ..on<RoomReconnectingEvent>((_) => _set(() => reconnecting = true))
+        ..on<RoomReconnectedEvent>((_) {
+          _set(() => reconnecting = false);
+          send({'t': 'hello'}); // control state may have changed meanwhile
+          if (_track == null) _expectVideo();
+        })
+        ..on<RoomDisconnectedEvent>((_) {
+          hadControl = controlOn;
+          _set(() {
+            track = null;
+            controlOn = false;
+            reconnecting = false;
+          });
+          _gone();
+        })
         ..on<DataReceivedEvent>(_onData);
       await room.connect(t['url'] as String, t['token'] as String);
       if (_disposed) {
@@ -96,9 +136,17 @@ class ScreenController extends ChangeNotifier {
         }
       }
       send({'t': 'hello'}); // ask the laptop for screen size / control state
+      if (_track == null) _expectVideo();
     } catch (e) {
       _set(() => error = 'Screen unavailable: $e');
+      _gone();
     }
+  }
+
+  void _gone() {
+    if (_disposed || _lost) return;
+    _lost = true;
+    onLost?.call();
   }
 
   void _onData(DataReceivedEvent e) async {
@@ -213,6 +261,7 @@ class ScreenController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _trustPoll?.cancel();
+    _noVideo?.cancel();
     if (controlOn) setControl(false);
     _statsListener?.dispose();
     _listener?.dispose();
