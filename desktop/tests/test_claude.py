@@ -93,6 +93,7 @@ async def test_pointing_with_claude_never_switches_thinking_off(monkeypatch):
         return type("R", (), {"choices": [type("C", (), {"message": M})]})
 
     monkeypatch.setattr(llm, "get_secret", lambda n: "key")
+    monkeypatch.setattr("deskpilot_agent.config.get_secret", lambda n: "key")  # never the real keychain
     monkeypatch.setattr(litellm, "acompletion", fake_completion)
     got = await vision.ask_point(Settings(providers=[llm.CLAUDE]), b"\xff\xd8img", "Play")
     assert got == (250, 500, "Play")

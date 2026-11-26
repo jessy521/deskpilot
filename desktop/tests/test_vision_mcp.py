@@ -463,6 +463,7 @@ class FakePasteboard:
         return True
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS clipboard (AppKit); Windows pastes via win.paste_text")
 def test_code_is_pasted_and_the_clipboard_put_back(monkeypatch):
     import AppKit
 
