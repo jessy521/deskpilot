@@ -1,0 +1,246 @@
+.stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  container-type: size;
+}
+
+/* Laptop */
+.laptop {
+  position: absolute;
+  left: 53%;
+  top: 50%;
+  width: 36cqw;
+  transform: translate(-50%, -52%);
+}
+
+.screen {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: 1.3cqw;
+  padding: 0.55cqw;
+  background: var(--ink);
+  border: 0.3cqw solid var(--paper);
+  overflow: hidden;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 0.35cqw;
+  height: 1.9cqw;
+  padding: 0 0.8cqw;
+  border-radius: 0.8cqw 0.8cqw 0 0;
+  border-bottom: 0.12cqw solid var(--paper-line);
+  font-size: 0.72cqw;
+  color: var(--paper-soft);
+}
+
+.bar i {
+  width: 0.55cqw;
+  height: 0.55cqw;
+  border-radius: 50%;
+  border: 0.1cqw solid var(--paper);
+}
+
+.bar span {
+  margin-left: 0.8cqw;
+}
+
+.term {
+  height: calc(100% - 1.9cqw);
+  padding: 1.1cqw 1.2cqw;
+  border-radius: 0 0 0.8cqw 0.8cqw;
+  background: transparent;
+  color: var(--paper);
+  font: 0.86cqw/1.75 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.term b {
+  color: var(--amber);
+  font-weight: 400;
+}
+
+.dim {
+  color: rgba(245, 241, 232, 0.5);
+}
+
+.ok {
+  color: var(--amber);
+}
+
+.live {
+  position: absolute;
+  right: 1.4cqw;
+  top: 2.9cqw;
+  display: flex;
+  align-items: center;
+  gap: 0.35cqw;
+  padding: 0.3cqw 0.6cqw;
+  border-radius: 100px;
+  border: 0.1cqw solid var(--paper);
+  color: var(--paper);
+  font-size: 0.7cqw;
+  letter-spacing: 0.08em;
+}
+
+.live span {
+  width: 0.45cqw;
+  height: 0.45cqw;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+.pointer {
+  position: absolute;
+  left: 58%;
+  top: 64%;
+  width: 1cqw;
+  height: auto;
+}
+
+.base {
+  position: relative;
+  left: 50%;
+  width: 116%;
+  height: 1.1cqw;
+  transform: translateX(-50%);
+  border-radius: 0 0 1.4cqw 1.4cqw;
+  border: 0.3cqw solid var(--paper);
+  border-top: 0;
+  background: var(--ink);
+}
+
+.base::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 14%;
+  height: 40%;
+  transform: translateX(-50%);
+  border-radius: 0 0 0.6cqw 0.6cqw;
+  background: var(--paper);
+}
+
+/* Phone */
+.phone {
+  position: absolute;
+  left: 64.5%;
+  top: 50%;
+  width: 10.5cqw;
+  aspect-ratio: 9 / 19.5;
+  padding: 0.45cqw;
+  border-radius: 2cqw;
+  border: 0.3cqw solid var(--paper);
+  background: var(--ink);
+  transform: translateY(-38%) rotate(7deg);
+}
+
+.phoneScreen {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5cqw;
+  height: 100%;
+  padding: 0.9cqw 0.7cqw;
+  border-radius: 1.6cqw;
+  background: var(--paper);
+  font-size: 0.62cqw;
+  line-height: 1.3;
+  color: var(--ink);
+  overflow: hidden;
+}
+
+.phoneHead {
+  display: flex;
+  align-items: center;
+  gap: 0.35cqw;
+  font-weight: 500;
+}
+
+.phoneMark {
+  width: 1cqw;
+  height: auto;
+}
+
+.dot {
+  margin-left: auto;
+  width: 0.45cqw;
+  height: 0.45cqw;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 0.1cqw var(--ink);
+}
+
+.mini {
+  aspect-ratio: 16 / 10;
+  border-radius: 0.5cqw;
+  background: var(--ink);
+  padding: 0.3cqw;
+}
+
+.miniBar {
+  height: 0.5cqw;
+  border-radius: 0.2cqw;
+  background: rgba(245, 241, 232, 0.4);
+}
+
+.miniLines {
+  display: grid;
+  gap: 0.3cqw;
+  padding: 0.4cqw 0.2cqw;
+}
+
+.miniLines i {
+  height: 0.22cqw;
+  border-radius: 1px;
+  background: rgba(245, 241, 232, 0.6);
+}
+
+.miniLines i:nth-child(2) {
+  width: 70%;
+}
+
+.miniLines i:nth-child(3) {
+  width: 55%;
+}
+
+.miniLines i:nth-child(4) {
+  width: 40%;
+  background: var(--amber);
+}
+
+.bubble {
+  max-width: 85%;
+  padding: 0.4cqw 0.55cqw;
+  border-radius: 0.7cqw;
+}
+
+.me {
+  align-self: flex-end;
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.agent {
+  align-self: flex-start;
+  box-shadow: inset 0 0 0 0.08cqw var(--ink);
+}
+
+.approve {
+  display: flex;
+  gap: 0.35cqw;
+}
+
+.approve span {
+  flex: 1;
+  padding: 0.3cqw 0;
+  border-radius: 100px;
+  text-align: center;
+  box-shadow: inset 0 0 0 0.08cqw var(--ink);
+}
+
+.approve .allow {
+  background: var(--amber);
+  box-shadow: inset 0 0 0 0.08cqw var(--ink);
+}

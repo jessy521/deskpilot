@@ -1,0 +1,137 @@
+.hero {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  color: var(--ink);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.hero > * {
+  pointer-events: auto;
+}
+
+.column {
+  position: absolute;
+  left: var(--edge);
+  bottom: calc(137 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(96 * var(--u) - var(--cap-serif) * var(--display-size));
+}
+
+.badge {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  opacity: 0;
+}
+
+.square {
+  flex: none;
+  width: calc(11 * var(--u));
+  height: calc(11 * var(--u));
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.badgeText {
+  display: block;
+  --lh: 1.15em;
+  font-size: var(--small-size);
+  letter-spacing: -0.01em;
+}
+
+.headline {
+  --lh: var(--display-leading);
+  font-family: var(--serif);
+  font-size: var(--display-size);
+  letter-spacing: -0.015em;
+  opacity: 0;
+}
+
+.line {
+  display: block;
+  white-space: nowrap;
+}
+
+.accent {
+  font-style: italic;
+  color: var(--amber-deep);
+}
+
+.buttons {
+  position: absolute;
+  left: var(--edge);
+  bottom: var(--bottom);
+  display: flex;
+  gap: calc(12 * var(--u));
+  opacity: 0;
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--button-h);
+  padding: 0 calc(20 * var(--u));
+  border-radius: var(--radius-pill);
+  font-size: var(--small-size);
+  letter-spacing: -0.01em;
+  transition: transform var(--fast) var(--ease-out);
+}
+
+.button span {
+  display: block;
+}
+
+.button:hover {
+  transform: scale(1.03);
+}
+
+.solid {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.outline {
+  border: 1px solid var(--ink);
+  background: var(--paper);
+}
+
+.lead {
+  position: absolute;
+  right: var(--edge);
+  bottom: var(--bottom);
+  width: calc(420 * var(--u));
+  --lh: var(--body-leading);
+  font-size: var(--body-size);
+  letter-spacing: -0.01em;
+  color: var(--ink-soft);
+  opacity: 0;
+}
+
+@media (max-width: 1023px) {
+  .column {
+    bottom: auto;
+    top: calc(104 * var(--u) - var(--cap) * var(--small-size));
+    right: var(--edge);
+    max-width: calc(375 * var(--u));
+    gap: calc(66 * var(--u) - var(--cap-serif) * var(--display-size));
+  }
+  .lead {
+    left: var(--edge);
+    right: var(--edge);
+    width: auto;
+    max-width: calc(369 * var(--u));
+    bottom: calc(116 * var(--u));
+  }
+  .buttons {
+    right: var(--edge);
+  }
+  .button {
+    flex: 1;
+  }
+}

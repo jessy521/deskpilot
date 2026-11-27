@@ -1,0 +1,62 @@
+/* The scene box is placed by the phone in it, so the phone keeps its place on every screen. */
+.scene {
+  --img-w: max(calc(1612 * var(--u)), 100vw, calc(100svh * 1.154 * 4096 / 2640));
+  position: absolute;
+  width: var(--img-w);
+  aspect-ratio: 4096 / 2640;
+  left: calc(50% - var(--img-w) / 2);
+  top: calc(49.87% - var(--img-w) * 2640 / 4096 * 0.5657);
+  background: var(--paper);
+}
+
+.art {
+  width: 100%;
+  height: 100%;
+}
+
+.bird {
+  animation: flap 2.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.bird:nth-of-type(2) {
+  animation-delay: -0.8s;
+}
+
+.bird:nth-of-type(3) {
+  animation-delay: -1.6s;
+}
+
+@keyframes flap {
+  50% {
+    transform: scaleY(0.55);
+  }
+}
+
+@media (max-width: 1023px) {
+  .scene {
+    --img-w: max(
+      calc(1462 * min(calc(100vw / 415), calc(100svh / 900))),
+      100vw,
+      calc(100svh * 1.049 * 4096 / 2640)
+    );
+    left: calc(50% + 8.5 * var(--u) - var(--img-w) / 2);
+    top: calc(54.43% - var(--img-w) * 2640 / 4096 * 0.5657);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bird {
+    animation: none;
+  }
+  .plane {
+    display: none;
+  }
+}
+
+.label {
+  fill: var(--ink-soft);
+  font-family: var(--serif);
+  font-style: italic;
+}

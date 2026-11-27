@@ -1,0 +1,206 @@
+.nav {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 20;
+  height: 0;
+  color: var(--ink);
+  opacity: 0;
+  transition: color var(--theme) var(--ease-out);
+}
+
+.nav[data-theme='paper'] {
+  color: var(--paper);
+}
+
+.logo {
+  position: absolute;
+  left: var(--edge);
+  top: calc(26 * var(--u));
+  display: flex;
+  align-items: center;
+  gap: calc(9 * var(--u));
+  transition: opacity var(--fast) var(--ease-out);
+}
+
+.mark {
+  width: calc(30 * var(--u));
+  height: calc(22 * var(--u));
+}
+
+.logoText {
+  display: block;
+  font-family: var(--serif);
+  font-size: calc(28 * var(--u));
+  letter-spacing: -0.01em;
+}
+
+.links {
+  position: absolute;
+  left: 50%;
+  top: calc(20 * var(--u));
+  transform: translateX(-50%);
+  display: flex;
+  gap: calc(31 * var(--u));
+  padding: calc(15 * var(--u)) calc(20 * var(--u));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--glass);
+  backdrop-filter: blur(16px);
+  transition:
+    background-color var(--theme) var(--ease-out),
+    border-color var(--theme) var(--ease-out);
+}
+
+.nav[data-theme='paper'] .links,
+.nav[data-theme='paper'] .account {
+  border-color: var(--paper-line);
+  background: var(--glass-dark);
+}
+
+.link {
+  position: relative;
+  display: block;
+  font-size: var(--nav-size);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  transition: opacity var(--fast) var(--ease-out);
+}
+
+.link span {
+  display: block;
+}
+
+.link::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 5 * var(--u));
+  width: calc(5 * var(--u));
+  height: calc(5 * var(--u));
+  border-radius: 50%;
+  background: var(--amber);
+  transform: translateX(-50%) scale(0);
+  transition: transform var(--theme) var(--ease-out);
+}
+
+.link[data-active]::after {
+  transform: translateX(-50%) scale(1);
+}
+
+.link:hover,
+.logo:hover {
+  opacity: 0.6;
+}
+
+.right {
+  position: absolute;
+  right: var(--edge);
+  top: calc(22 * var(--u));
+  display: flex;
+  gap: calc(8 * var(--u));
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: calc(5 * var(--u));
+  height: var(--pill-h);
+  padding: 0 calc(12 * var(--u)) 0 calc(8 * var(--u));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--glass);
+  backdrop-filter: blur(16px);
+  font-size: var(--ui-size);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  transition:
+    opacity var(--fast) var(--ease-out),
+    background-color var(--theme) var(--ease-out),
+    border-color var(--theme) var(--ease-out);
+}
+
+.account span,
+.cta span {
+  display: block;
+}
+
+.account:hover {
+  opacity: 0.8;
+}
+
+.icon {
+  width: var(--icon);
+  height: var(--icon);
+}
+
+.cta {
+  display: flex;
+  align-items: center;
+  height: var(--cta-h);
+  padding: 0 calc(16 * var(--u));
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--ui-size);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  transition:
+    background-color var(--theme) var(--ease-out),
+    color var(--theme) var(--ease-out),
+    transform var(--fast) var(--ease-out);
+}
+
+.nav[data-theme='paper'] .cta {
+  background: var(--amber);
+  color: var(--ink);
+}
+
+.cta:hover {
+  transform: scale(1.03);
+}
+
+@media (max-width: 1023px) {
+  .logo {
+    top: calc(25 * var(--u));
+  }
+  .links {
+    display: none;
+  }
+  .right {
+    top: calc(20 * var(--u));
+  }
+}
+
+/* A soft band in the section's own colour, so content scrolling under the nav never collides with it. */
+.nav::before,
+.nav::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: calc(84 * var(--u));
+  pointer-events: none;
+  transition: opacity var(--theme) var(--ease-out);
+}
+
+.nav::before {
+  background: linear-gradient(to bottom, var(--paper) 45%, rgba(245, 241, 232, 0));
+}
+
+.nav::after {
+  background: linear-gradient(to bottom, var(--ink) 45%, rgba(30, 34, 48, 0));
+  opacity: 0;
+}
+
+.nav[data-theme='paper']::before {
+  opacity: 0;
+}
+
+.nav[data-theme='paper']::after {
+  opacity: 1;
+}
+
+.nav > * {
+  z-index: 1;
+}

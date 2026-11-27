@@ -1,0 +1,68 @@
+:root {
+  /* Scale: 1 design px. Desktop is drawn at 1440 × 900, mobile at 415 × 900. */
+  --u: min(calc(100vw / 1440), calc(100svh / 760));
+
+  /* Paper and ink */
+  --paper: #f5f1e8;
+  --paper-2: #ece6d8;
+  --paper-3: #e2dac8;
+  --ink: #1e2230;
+  --ink-2: #2b3042;
+  --ink-soft: #4b4f5e;
+  --mist: #8a8476;
+  --amber: #f2b544;
+  --amber-deep: #b97c17;
+  --sun: rgba(242, 181, 68, 0.42);
+  --line: rgba(30, 34, 48, 0.14);
+  --line-strong: rgba(30, 34, 48, 0.55);
+  --paper-line: rgba(245, 241, 232, 0.16);
+  --paper-soft: rgba(245, 241, 232, 0.72);
+  --glass: rgba(245, 241, 232, 0.66);
+  --glass-dark: rgba(30, 34, 48, 0.5);
+  --cursor-fill: rgba(242, 181, 68, 0.3);
+  --cursor-edge: rgba(30, 34, 48, 0.45);
+
+  /* Type: Instrument Serif for display, Geist for everything else */
+  --font: 'Geist', system-ui, sans-serif;
+  --serif: 'Instrument Serif', Georgia, serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --fit: 0.915;
+  --cap: 0.71;
+  --cap-serif: 0.69;
+  --display-size: calc(102 * var(--u));
+  --display-leading: calc(92 * var(--u));
+  --body-size: calc(20 * var(--fit) * var(--u));
+  --body-leading: calc(25 * var(--u));
+  --small-size: calc(16 * var(--fit) * var(--u));
+  --nav-size: calc(14 * var(--fit) * var(--u));
+  --ui-size: calc(16 * var(--fit) * var(--u));
+  --counter-size: calc(28 * var(--fit) * var(--u));
+
+  /* Spacing and shape */
+  --edge: calc(20 * var(--u));
+  --bottom: calc(40 * var(--u));
+  --pill-h: calc(39 * var(--u));
+  --cta-h: calc(39 * var(--u));
+  --button-h: calc(47 * var(--u));
+  --icon: calc(23 * var(--u));
+  --radius-pill: 100px;
+  --radius-small: 2px;
+  --radius-card: 24px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 200ms;
+  --theme: 400ms;
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --u: min(calc(100vw / 415), calc(100svh / 760));
+    --display-size: calc(56 * var(--u));
+    --display-leading: calc(52 * var(--u));
+    --body-size: calc(18 * var(--fit) * var(--u));
+    --body-leading: calc(22 * var(--u));
+    --ui-size: calc(14 * var(--fit) * var(--u));
+    --cta-h: calc(38 * var(--u));
+  }
+}
