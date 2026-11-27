@@ -13,6 +13,7 @@ from .connection.journal import Journal
 from .connection.secure import SecureLink
 from .connection.ws_client import ControlChannel, Removed
 from .mcp_bridge import MCPManager
+from .sleepwatch import SleepWatch
 from .stream.process import ScreenProcess
 from .tools import default_registry
 from .tools.files import SendFileToPhone
@@ -38,6 +39,7 @@ class Runtime:
         self.channel = ControlChannel(settings.server_url, token, self.on_message)
         # everything to/from phones is end-to-end encrypted, one key per paired phone
         self.link = SecureLink(settings, self.channel.send)
+        self.sleep = SleepWatch(self.channel)  # "asleep" status and waking from the phone
         # numbers and keeps the messages a phone must not miss, to replay after it reconnects
         self.journal = Journal(self.link.send, lambda: self.approvals.pending_requests())
         send = self.journal.send
@@ -60,6 +62,9 @@ class Runtime:
     async def on_message(self, env: dict) -> None:
         if env.get("type") == "phones.online":  # from the backend: how many phone apps are open (no content)
             self._presence(int((env.get("payload") or {}).get("count", 0)))
+            return
+        if env.get("type") == "wake":  # from the backend: a phone asked to wake this computer (no content)
+            await self.sleep.wake()
             return
         env = await self.link.receive(env)  # decrypts; drops anything not from a paired phone
         if env is None:
@@ -182,6 +187,7 @@ class Runtime:
         # warm the app/PATH index in the background so the first "open X" is instant
         self._warm = asyncio.create_task(asyncio.to_thread(_warm_discovery))
         self.mcp.start()
+        self.sleep.install(asyncio.get_running_loop())
         try:
             await self.channel.run_forever()
         except Removed:

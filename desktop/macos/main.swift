@@ -5,6 +5,8 @@
 // Lapwing, and grants belong to Lapwing rather than to Terminal or whichever app launched it.
 import AppKit
 import CoreImage
+import IOKit.ps
+import IOKit.pwr_mgt
 import ServiceManagement
 
 let deskpilotDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".deskpilot")
@@ -37,6 +39,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let loginItem = NSMenuItem(title: "Start at login", action: #selector(toggleLogin), keyEquivalent: "")
     private let awakeItem = NSMenuItem(title: "Keep Mac awake", action: #selector(toggleAwake), keyEquivalent: "")
     private var caffeinate: Process?
+    private let chargingItem = NSMenuItem(title: "Stay reachable while charging", action: #selector(toggleCharging),
+                                          keyEquivalent: "")
+    private let charging = ChargingAwake()
+    private var agentHandlesSleep = false  // the agent said "sleep signals ready"
+    private var rootPort: io_connect_t = 0
+    private var powerPort: IONotificationPortRef?
+    private var powerNotifier: io_object_t = 0
 
     // MARK: lifecycle
 
@@ -65,6 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         awakeItem.toolTip = "Stops the Mac sleeping while Lapwing runs, so your phone can always reach it. "
             + "The display can still turn off. Closing the lid on battery still sleeps."
         menu.addItem(awakeItem)
+        chargingItem.target = self
+        chargingItem.toolTip = "On the charger, the Mac stays awake even with the lid closed, so your phone can "
+            + "always reach it. On battery it sleeps as usual. Asks for your admin password to turn on or off."
+        menu.addItem(chargingItem)
         menu.addItem(.separator())
         let quit = item("Quit Lapwing", #selector(quitApp))
         quit.keyEquivalent = "q"
@@ -72,6 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
         UserDefaults.standard.register(defaults: ["keepAwake": true])
         setKeepAwake(UserDefaults.standard.bool(forKey: "keepAwake"))
+        charging.onChange = { [weak self] in self?.refresh() }
+        charging.start()
+        watchSleep()
         refresh()
         // SIGTERM (pkill, logout, rebuild) → shut the agent down too instead of orphaning it
         signal(SIGTERM, SIG_IGN)
@@ -85,6 +101,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         if let p = process, p.isRunning { kill(p.processIdentifier, SIGKILL) }
         caffeinate?.terminate()
+        charging.stop()  // never leave sleep disabled behind us
+    }
+
+    // MARK: sleep and wake
+
+    /// Tells the agent when the Mac is about to sleep (SIGUSR1) and when it is fully awake again (SIGUSR2), so
+    /// phones show "Asleep" with a Wake button instead of "Offline" (see deskpilot_agent/sleepwatch.py). Dark
+    /// wakes, when the Mac briefly checks in with the screen off, deliberately send nothing.
+    private func watchSleep() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        // IOKit rather than NSWorkspace for "will sleep": it lets us hold the sleep for a moment, so the agent's
+        // "asleep" reaches the server before the network goes down
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        rootPort = IORegisterForSystemPower(ctx, &powerPort, { ctx, _, type, arg in
+            guard let ctx else { return }
+            Unmanaged<AppDelegate>.fromOpaque(ctx).takeUnretainedValue().power(type, arg)
+        }, &powerNotifier)
+        if rootPort != 0, let port = powerPort {
+            CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(),
+                               .commonModes)
+        }
+    }
+
+    private static let canSystemSleep: UInt32 = 0xe000_0270  // kIOMessageCanSystemSleep
+    private static let systemWillSleep: UInt32 = 0xe000_0280  // kIOMessageSystemWillSleep
+
+    private func power(_ type: UInt32, _ arg: UnsafeMutableRawPointer?) {
+        let id = Int(bitPattern: arg)
+        switch type {
+        case Self.canSystemSleep:
+            IOAllowPowerChange(rootPort, id)
+        case Self.systemWillSleep:
+            signalAgent(SIGUSR1)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in IOAllowPowerChange(rootPort, id) }
+        default:
+            break
+        }
+    }
+
+    @objc private func didWake(_ n: Notification) { signalAgent(SIGUSR2) }
+
+    /// Only once the agent said it handles these: unhandled, SIGUSR1/2 would end its process.
+    private func signalAgent(_ sig: Int32) {
+        if agentHandlesSleep, let p = process, p.isRunning { kill(p.processIdentifier, sig) }
+    }
+
+    @objc private func toggleCharging() {
+        charging.setEnabled(!charging.enabled)
+        refresh()
     }
 
     // MARK: keep awake
@@ -189,7 +255,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Status comes from the agent's own log lines (see ws_client.py and stream/screen.py).
     private func parse(_ line: String) {
-        if let r = line.range(of: "paired phones: ") {
+        if line.contains("sleep signals ready") {
+            agentHandlesSleep = true
+        } else if let r = line.range(of: "paired phones: ") {
             let name = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             pairedPhone = name == "none yet" ? nil : name
         } else if line.contains("phone connected: ") {
@@ -231,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func agentExited(_ code: Int32) {
         process = nil
+        agentHandlesSleep = false
         connected = false
         phoneOpen = false
         streaming = false
@@ -273,6 +342,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         phoneItem.isHidden = pairedPhone == nil
         pairItem.title = pairedPhone.map { "Disconnect \($0)…" } ?? "Pair a phone…"
         pauseItem.title = paused ? "Resume agent" : "Pause agent"
+        chargingItem.state = charging.enabled ? .on : .off
+        chargingItem.title = charging.holding ? "Stay reachable while charging (awake now)"
+            : "Stay reachable while charging"
     }
 
     /// The Lapwing mark as a menu bar template image: a paper plane taking off from a laptop, in
@@ -540,5 +612,97 @@ final class PairWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         if let p = process, p.isRunning { p.terminate() }  // the offer simply expires unused
         process = nil
+    }
+}
+
+/// "Stay reachable while charging": on the charger the Mac never sleeps, not even with the lid closed, so the
+/// phone can always reach it; on battery it sleeps as usual, because a closed Mac in a bag must not stay awake.
+/// `pmset -a disablesleep` needs root, so turning the option on installs a sudoers rule (admin password once)
+/// allowing exactly `pmset -a disablesleep 0` and `pmset -a disablesleep 1`; turning it off removes the rule.
+final class ChargingAwake {
+    static let rule = "/etc/sudoers.d/lapwing-pmset"
+    private static let key = "stayReachableCharging"
+    private var source: CFRunLoopSource?
+    private(set) var holding = false  // sleep is disabled right now
+    var onChange: (() -> Void)?
+
+    var installed: Bool { FileManager.default.fileExists(atPath: Self.rule) }
+    var enabled: Bool { UserDefaults.standard.bool(forKey: Self.key) && installed }
+
+    func start() {
+        // a crash or SIGKILL can leave sleep disabled: always start from "sleep allowed", then decide
+        if installed { setDisableSleep(false) }
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        if let src = IOPSNotificationCreateRunLoopSource({ ctx in
+            guard let ctx else { return }
+            Unmanaged<ChargingAwake>.fromOpaque(ctx).takeUnretainedValue().apply()
+        }, ctx)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
+            source = src
+        }
+        apply()
+    }
+
+    func stop() {
+        if installed { setDisableSleep(false) }
+        holding = false
+    }
+
+    /// Turn the option on or off; adding or removing the sudoers rule asks for the admin password.
+    func setEnabled(_ on: Bool) {
+        if on, !installed {
+            guard let script = installScript(), runAsAdmin(script) else { return }
+        }
+        if !on {
+            stop()
+            if installed { _ = runAsAdmin("/bin/rm -f \(Self.rule)") }
+        }
+        UserDefaults.standard.set(on, forKey: Self.key)
+        apply()
+    }
+
+    static func onCharger() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return (type as String) == kIOPMACPowerKey
+    }
+
+    /// Called on every power source change (plugged in, unplugged).
+    func apply() {
+        let want = enabled && Self.onCharger()
+        if want != holding {
+            setDisableSleep(want)
+            holding = want
+            NSLog("Lapwing: sleep %@ (%@)", want ? "disabled" : "allowed", want ? "on charger" : "on battery or off")
+        }
+        onChange?()
+    }
+
+    private func setDisableSleep(_ on: Bool) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        p.arguments = ["-n", "/usr/bin/pmset", "-a", "disablesleep", on ? "1" : "0"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
+    }
+
+    private func installScript() -> String? {
+        let user = NSUserName()
+        guard !user.isEmpty, user.allSatisfy({ $0.isLetter || $0.isNumber || "._-".contains($0) }) else { return nil }
+        let line = "\(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1"
+        return "t=$(/usr/bin/mktemp) && /bin/echo '\(line)' > \"$t\" && /usr/sbin/visudo -cf \"$t\" "
+            + "&& /usr/bin/install -m 0440 -o root -g wheel \"$t\" \(Self.rule); r=$?; /bin/rm -f \"$t\"; exit $r"
+    }
+
+    private func runAsAdmin(_ shell: String) -> Bool {
+        let quoted = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let src = "do shell script \"\(quoted)\" with administrator privileges "
+            + "with prompt \"Lapwing needs your password to keep this Mac awake while it is charging.\""
+        var error: NSDictionary?
+        NSAppleScript(source: src)?.executeAndReturnError(&error)
+        if let error { NSLog("Lapwing: admin step failed: %@", error) }
+        return error == nil
     }
 }

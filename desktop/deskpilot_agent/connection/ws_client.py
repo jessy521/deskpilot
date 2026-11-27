@@ -42,6 +42,30 @@ class ControlChannel:
         # keep strong refs so in-flight handler tasks aren't garbage-collected mid-run
         self._tasks: set[asyncio.Task] = set()
         self._outbox: deque[tuple[float, str]] = deque(maxlen=OUTBOX_MAX)
+        # The computer is asleep (between the OS's "will sleep" and "did wake"); it still connects during the
+        # short dark wakes in between, and says so on every connection so phones see "asleep", not "online".
+        self.asleep = False
+        self._fast = False  # reconnect without waiting: the computer just woke and the socket is dead
+
+    async def set_asleep(self, asleep: bool) -> None:
+        """Tell the backend the computer is going to sleep or is fully awake again (content-free)."""
+        self.asleep = asleep
+        await self.send("presence", self._presence())
+
+    def _presence(self) -> dict:
+        return {"state": "asleep" if self.asleep else "awake"}
+
+    def reconnect_now(self) -> None:
+        """Drop the connection and dial again at once. After a sleep the old socket is dead but would take
+        many seconds to notice, and a dark wake lasts under a minute."""
+        ws = self._ws
+        if ws is None:
+            return
+        self._fast = True
+        try:
+            ws.transport.abort()
+        except Exception:  # already gone
+            pass
 
     @property
     def connected(self) -> bool:
@@ -50,7 +74,8 @@ class ControlChannel:
     async def send(self, type_: str, payload: dict | None = None, session_id: str | None = None) -> None:
         data = envelope(type_, payload, session_id)
         if self._ws is None:
-            if type_ not in ("pong", "ping"):  # liveness answers are meaningless later
+            # liveness answers are meaningless later; presence is sent fresh on every connection
+            if type_ not in ("pong", "ping", "presence"):
                 self._outbox.append((time.monotonic(), data))
             return
         async with self._send_lock:
@@ -84,7 +109,9 @@ class ControlChannel:
                     max_size=4 << 20,  # voice clips
                 ) as ws:
                     backoff = 1.0
-                    log.info("connected to %s", self.url)
+                    log.info("connected to %s%s", self.url, " (asleep: dark wake)" if self.asleep else "")
+                    # first, so the backend hands over a waiting wake request and phones don't see "online"
+                    await ws.send(envelope("presence", self._presence()))
                     await self._flush(ws)  # before anything new, so the phone sees messages in order
                     self._ws = ws
                     async for raw in ws:
@@ -102,6 +129,9 @@ class ControlChannel:
                 log.warning("connection lost: %s", e)
             finally:
                 self._ws = None
+            if self._fast:
+                self._fast, backoff = False, 1.0
+                continue
             delay = min(backoff, MAX_BACKOFF_S) + random.uniform(0, 1)
             log.info("reconnecting in %.1fs", delay)
             await asyncio.sleep(delay)

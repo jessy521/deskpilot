@@ -244,9 +244,18 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     ListTile(
                       leading: const Icon(Icons.laptop_mac),
                       title: Text(d.name),
-                      subtitle: Text(d.online ? 'Online' : 'Offline'),
+                      subtitle: Text(d.online
+                          ? 'Online'
+                          : d.sleep.waking(DateTime.now())
+                              ? 'Waking…'
+                              : d.sleep.asleep
+                                  ? d.sleep.label(DateTime.now())
+                                  : 'Offline'),
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.circle, size: 12, color: d.online ? Colors.green : Colors.grey),
+                        if (!d.online && d.sleep.asleep)
+                          const Icon(Icons.bedtime, size: 16, color: Colors.amber)
+                        else
+                          Icon(Icons.circle, size: 12, color: d.online ? Colors.green : Colors.grey),
                         IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _laptopMenu(d)),
                       ]),
                       onTap: () async {

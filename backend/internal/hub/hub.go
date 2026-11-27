@@ -25,8 +25,28 @@ type Envelope struct {
 // Everything between a phone and its laptop is end-to-end encrypted (`e2ee.msg`); the backend relays
 // ciphertext and never sees what's inside. Nothing else is accepted, so there is no unencrypted path.
 // `e2ee.reject` tells a phone its key isn't known to the laptop (e.g. it was removed): no content.
-var phoneAllowed = map[string]bool{"e2ee.msg": true, "ping": true}
-var desktopAllowed = map[string]bool{"e2ee.msg": true, "e2ee.reject": true, "ping": true, "pong": true}
+// `presence` (laptop: "asleep"/"awake") and `wake` (phone: wake the laptop) carry no content either.
+var phoneAllowed = map[string]bool{"e2ee.msg": true, "ping": true, "wake": true}
+var desktopAllowed = map[string]bool{"e2ee.msg": true, "e2ee.reject": true, "ping": true, "pong": true,
+	"presence": true}
+
+// WakeExpiry is how long a phone's wake request waits for a sleeping laptop to check in. A Mac asleep
+// on battery checks in every minute or two at first, then every 15-30 minutes.
+const WakeExpiry = 30 * time.Minute
+
+// sleepState is what the hub knows about a laptop that said it was going to sleep.
+type sleepState struct {
+	since  time.Time // when it went to sleep
+	wakeAt time.Time // when a phone asked to wake it; zero = no request
+}
+
+// Status is a laptop's state as phones see it.
+type Status struct {
+	Online bool  `json:"online"`            // connected and awake
+	Asleep bool  `json:"asleep"`            // said it was going to sleep and hasn't woken fully since
+	Since  int64 `json:"since,omitempty"`   // unix ms it went to sleep
+	WakeAt int64 `json:"wake_at,omitempty"` // unix ms a phone asked to wake it (pending)
+}
 
 type Role int
 
@@ -46,14 +66,18 @@ type Hub struct {
 	mu       sync.RWMutex
 	desktops map[string]*Conn
 	phones   map[string]map[*Conn]struct{}
+	sleeping map[string]*sleepState
 	onSeen   func(deviceID string)
+	expiry   time.Duration // WakeExpiry; shorter in tests
 }
 
 func New(onSeen func(string)) *Hub {
 	return &Hub{
 		desktops: map[string]*Conn{},
 		phones:   map[string]map[*Conn]struct{}{},
+		sleeping: map[string]*sleepState{},
 		onSeen:   onSeen,
+		expiry:   WakeExpiry,
 	}
 }
 
@@ -62,6 +86,26 @@ func (h *Hub) Online(deviceID string) bool {
 	defer h.mu.RUnlock()
 	_, ok := h.desktops[deviceID]
 	return ok
+}
+
+// Status reports whether a laptop is online, asleep, and whether a wake request is waiting for it.
+func (h *Hub) Status(deviceID string) Status {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.statusLocked(deviceID)
+}
+
+func (h *Hub) statusLocked(deviceID string) Status {
+	st := Status{}
+	if s := h.sleeping[deviceID]; s != nil {
+		st.Asleep, st.Since = true, s.since.UnixMilli()
+		if !s.wakeAt.IsZero() && time.Since(s.wakeAt) < h.expiry {
+			st.WakeAt = s.wakeAt.UnixMilli()
+		}
+	}
+	// a laptop connected during a dark wake (screen off, back to sleep in under a minute) is not online
+	st.Online = h.desktops[deviceID] != nil && !st.Asleep
+	return st
 }
 
 // Serve runs a connection until it closes. Blocks.
@@ -100,8 +144,19 @@ func (h *Hub) Serve(ctx context.Context, ws *websocket.Conn, deviceID string, ro
 			slog.Warn("dropped message", "type", env.Type, "role", role)
 			continue
 		}
-		if env.Type == "ping" {
+		switch env.Type {
+		case "ping":
 			c.enqueue(mustJSON(Envelope{V: 1, Type: "pong", ID: env.ID, TS: now(), Payload: json.RawMessage("{}")}))
+			continue
+		case "presence":
+			var p struct {
+				State string `json:"state"`
+			}
+			_ = json.Unmarshal(env.Payload, &p)
+			h.presence(deviceID, p.State)
+			continue
+		case "wake":
+			h.wake(c)
 			continue
 		}
 		h.route(c, data)
@@ -137,9 +192,14 @@ func (h *Hub) register(c *Conn) {
 		}
 		h.phones[c.deviceID][c] = struct{}{}
 	}
-	online := h.desktops[c.deviceID] != nil
+	if c.role == Desktop {
+		// a sleeping laptop checking in during a dark wake: hand it the phone's wake request
+		if s := h.sleeping[c.deviceID]; s != nil && !s.wakeAt.IsZero() && time.Since(s.wakeAt) < h.expiry {
+			c.enqueue(wakeEnv())
+		}
+	}
 	h.mu.Unlock()
-	h.broadcastStatus(c.deviceID, online)
+	h.broadcastStatus(c.deviceID)
 	h.phonePresence(c.deviceID)
 }
 
@@ -152,10 +212,9 @@ func (h *Hub) unregister(c *Conn) {
 	} else {
 		delete(h.phones[c.deviceID], c)
 	}
-	online := h.desktops[c.deviceID] != nil
 	h.mu.Unlock()
 	if c.role == Desktop {
-		h.broadcastStatus(c.deviceID, online)
+		h.broadcastStatus(c.deviceID)
 	} else {
 		h.phonePresence(c.deviceID)
 	}
@@ -195,11 +254,58 @@ func (h *Hub) phonePresence(deviceID string) {
 	d.enqueue(mustJSON(Envelope{V: 1, Type: "phones.online", ID: deviceID, TS: now(), Payload: p}))
 }
 
-func (h *Hub) broadcastStatus(deviceID string, online bool) {
-	p, _ := json.Marshal(map[string]any{"device_id": deviceID, "online": online})
-	msg := mustJSON(Envelope{V: 1, Type: "device.status", ID: deviceID, TS: now(), Payload: p})
+// presence records a laptop saying it is going to sleep ("asleep", also repeated whenever it connects
+// during a dark wake) or that it is fully awake again ("awake", which also ends any wake request).
+func (h *Hub) presence(deviceID, state string) {
+	h.mu.Lock()
+	switch state {
+	case "asleep":
+		if h.sleeping[deviceID] == nil {
+			h.sleeping[deviceID] = &sleepState{since: time.Now()}
+		}
+	case "awake":
+		delete(h.sleeping, deviceID)
+	default:
+		h.mu.Unlock()
+		return
+	}
+	h.mu.Unlock()
+	h.broadcastStatus(deviceID)
+}
+
+// wake handles a phone asking to wake its laptop: sent now if the laptop is connected (awake or in a dark
+// wake), and also remembered while it sleeps so it gets it at its next check-in.
+func (h *Hub) wake(from *Conn) {
+	h.mu.Lock()
+	id := from.deviceID
+	d := h.desktops[id]
+	if d != nil {
+		d.enqueue(wakeEnv())
+	}
+	s := h.sleeping[id]
+	if s != nil {
+		s.wakeAt = time.Now()
+	}
+	h.mu.Unlock()
+	if d == nil && s == nil {
+		// no sleep notice: shut down, no internet, or the app isn't running. Nothing will collect it.
+		from.enqueue(mustJSON(errorEnv("device_offline", "laptop is offline")))
+		return
+	}
+	h.broadcastStatus(id)
+}
+
+func wakeEnv() []byte {
+	return mustJSON(Envelope{V: 1, Type: "wake", ID: "wake", TS: now(), Payload: json.RawMessage("{}")})
+}
+
+func (h *Hub) broadcastStatus(deviceID string) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	st := h.statusLocked(deviceID)
+	p, _ := json.Marshal(map[string]any{"device_id": deviceID, "online": st.Online, "asleep": st.Asleep,
+		"since": st.Since, "wake_at": st.WakeAt})
+	msg := mustJSON(Envelope{V: 1, Type: "device.status", ID: deviceID, TS: now(), Payload: p})
 	for c := range h.phones[deviceID] {
 		c.enqueue(msg)
 	}

@@ -65,7 +65,7 @@ packet. The user is usually away from home and nothing else at home is left on, 
   **Wake** button), and **Offline** (no sleep notice was received: shut down, no internet, or the app
   quit).
 - After the user presses Wake, the phone shows "Waking… your Mac checks in every minute or two; after
-  a long sleep it can take up to 30 minutes", with a Cancel button.
+  a long sleep it can take up to 30 minutes". (No Cancel: a request simply runs out after 30 minutes.)
 - When the Mac comes online, the phone connects as usual.
 - If the request expires, the phone says the Mac didn't wake, probably because it is in deep sleep,
   and that opening the lid or plugging it in fixes it.

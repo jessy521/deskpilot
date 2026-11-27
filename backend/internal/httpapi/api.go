@@ -268,11 +268,11 @@ func (api *API) listDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	type out struct {
 		store.Device
-		Online bool `json:"online"`
+		hub.Status
 	}
 	res := make([]out, 0, len(devs))
 	for _, d := range devs {
-		res = append(res, out{d, api.hub.Online(d.ID)})
+		res = append(res, out{d, api.hub.Status(d.ID)})
 	}
 	writeJSON(w, 200, res)
 }

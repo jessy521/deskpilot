@@ -95,14 +95,24 @@ class _SessionBodyState extends State<_SessionBody> {
               onOpened: s.refreshLaptopState,
               onSelected: (v) async {
                 if (v == 'wake') s.wakeLaptop();
+                if (v == 'wake_sleep') s.wakeFromSleep();
                 if (v == 'lock' && await _confirmLock(context)) s.lockLaptop();
                 if (v == 'unlock') _scanUnlockCode();
                 if (v == 'clip_send') s.sendClipboard();
                 if (v == 'clip_get') s.fetchClipboard();
               },
               itemBuilder: (_) => [
-                // Asleep (or offline): a sleeping Mac can't be woken over the internet, so offer nothing
-                if (!s.deviceOnline || s.responding == false)
+                // Asleep: the backend passes a wake request on at the laptop's next check-in
+                if (!s.deviceOnline && s.sleep.asleep)
+                  PopupMenuItem(
+                      value: 'wake_sleep',
+                      enabled: !s.sleep.waking(DateTime.now()),
+                      child: ListTile(
+                          leading: const Icon(Icons.bedtime),
+                          title: Text(s.sleep.waking(DateTime.now()) ? 'Waking…' : 'Wake laptop'),
+                          subtitle: Text(s.sleep.label(DateTime.now()))))
+                // Offline, or not answering: nothing the phone can do
+                else if (!s.deviceOnline || s.responding == false)
                   const PopupMenuItem(
                       enabled: false,
                       child: ListTile(
@@ -157,7 +167,7 @@ class _SessionBodyState extends State<_SessionBody> {
                     mediaKey: s.mediaKey,
                     onWake: s.wakeLaptop,
                     unreachable: !s.deviceOnline
-                        ? 'Your laptop is offline.'
+                        ? (s.sleep.asleep ? 'Your laptop is asleep. Tap Wake above.' : 'Your laptop is offline.')
                         : s.responding == false
                             ? 'Your laptop isn\'t responding. It\'s probably asleep: open the lid or press a key on '
                                 'it. The screen appears by itself once it\'s awake.'
@@ -165,6 +175,7 @@ class _SessionBodyState extends State<_SessionBody> {
                     wakeNeeded: s.wakeNeeded,
                   ),
                 ),
+              if (!s.deviceOnline && (s.sleep.asleep || s.wakeError != null)) _SleepBanner(s),
               if (s.busy) const LinearProgressIndicator(minHeight: 2),
               const Expanded(child: ChatView()),
             ]),
@@ -188,6 +199,8 @@ class _SessionBodyState extends State<_SessionBody> {
 
   String _statusLine(SessionController s) {
     if (!s.connected) return 'Connecting…';
+    if (!s.deviceOnline && s.sleep.waking(DateTime.now())) return 'Waking…';
+    if (!s.deviceOnline && s.sleep.asleep) return s.sleep.label(DateTime.now());
     if (!s.deviceOnline) return 'Laptop offline';
     if (s.secure == Secure.notPaired) return 'Not paired with this phone';
     if (s.responding == false) return 'Not responding · it may be asleep';
@@ -250,6 +263,47 @@ class _NotPaired extends StatelessWidget {
             ),
           ]),
         ),
+      ),
+    );
+  }
+}
+
+/// Shown while the laptop is asleep: when it went to sleep, a Wake button, and how waking is going.
+class _SleepBanner extends StatelessWidget {
+  final SessionController s;
+  const _SleepBanner(this.s);
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final scheme = Theme.of(context).colorScheme;
+    final sleep = s.sleep;
+    final String text;
+    Widget? action;
+    if (s.wakeError != null) {
+      text = s.wakeError!;
+    } else if (sleep.waking(now)) {
+      text = 'Waking… Your laptop checks in every minute or two while asleep (less often after a long sleep), '
+          'and wakes up then. This page connects by itself.';
+      action = const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2));
+    } else if (sleep.wakeFailed(now)) {
+      text = 'Your laptop didn\'t wake. After a few hours asleep on battery it stops checking in: open its lid '
+          'or plug it in. "Stay reachable while charging" in its menu bar keeps it awake on the charger.';
+      action = FilledButton.tonal(onPressed: s.wakeFromSleep, child: const Text('Try again'));
+    } else {
+      text = '${sleep.label(now)}.';
+      action = FilledButton(onPressed: s.wakeFromSleep, child: const Text('Wake'));
+    }
+    return Material(
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+        child: Row(children: [
+          Icon(s.wakeError != null ? Icons.power_off : Icons.bedtime, color: scheme.onSecondaryContainer),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: TextStyle(color: scheme.onSecondaryContainer))),
+          if (action != null) ...[const SizedBox(width: 12), action],
+        ]),
       ),
     );
   }

@@ -34,6 +34,13 @@ class SessionController extends ChangeNotifier {
 
   bool connected = false;
   bool deviceOnline = true;
+
+  /// Whether the laptop said it went to sleep, and whether a wake request is waiting (see sleep_state.dart).
+  SleepState sleep = SleepState.none;
+
+  /// Set when a wake request couldn't even be queued: the laptop is off or has no internet.
+  String? wakeError;
+  Timer? _wakeTimer;
   String agentState = 'idle';
   String? agentDetail;
   ApprovalRequest? pendingApproval;
@@ -127,6 +134,28 @@ class SessionController extends ChangeNotifier {
     return c.future.timeout(const Duration(seconds: 60), onTimeout: () {
       _voice.remove(id);
       throw TimeoutException('the laptop didn\'t answer');
+    });
+  }
+
+  /// Wake a sleeping laptop. This goes to the backend itself, not the laptop (it's asleep), and carries no
+  /// content; the backend hands it over the next time the laptop checks in.
+  void wakeFromSleep() {
+    wakeError = null;
+    sleep = sleep.requested(DateTime.now());
+    _socket.send(Envelope(type: 'wake', payload: const {}));
+    _watchWake();
+    notifyListeners();
+  }
+
+  /// Redraw when a pending wake request runs out, so the screen can say the laptop didn't wake.
+  void _watchWake() {
+    _wakeTimer?.cancel();
+    final at = sleep.wakeAt;
+    if (at == null) return;
+    final left = at.add(SleepState.wakeExpiry).difference(DateTime.now());
+    if (left.isNegative) return;
+    _wakeTimer = Timer(left + const Duration(seconds: 1), () {
+      if (!_disposed) notifyListeners();
     });
   }
 
@@ -258,8 +287,16 @@ class SessionController extends ChangeNotifier {
     await _ready;
     final p = env.payload;
     switch (env.type) {
-      case 'device.status': // from the backend itself: only online/offline
+      case 'device.status': // from the backend itself: online, asleep, wake requested (no content)
         _apply(env);
+        return;
+      case 'error': // from the backend itself
+        if (p['code'] == 'device_offline' && sleep.wakeAt != null) {
+          sleep = SleepState.none;
+          wakeError = 'Your laptop is off or has no internet, so it can\'t be woken. Lapwing can only wake '
+              'a laptop that went to sleep.';
+          notifyListeners();
+        }
         return;
       case 'e2ee.reject': // the laptop doesn't know this phone's key (e.g. removed on the laptop)
         if (p['to'] == phoneId) {
@@ -309,6 +346,9 @@ class SessionController extends ChangeNotifier {
       case 'device.status':
         final wasOnline = deviceOnline;
         deviceOnline = p['online'] == true;
+        sleep = SleepState.fromJson(p);
+        if (sleep.asleep || deviceOnline) wakeError = null;
+        _watchWake();
         if (!deviceOnline) {
           responding = false;
           _probeTimer?.cancel();
@@ -411,6 +451,7 @@ class SessionController extends ChangeNotifier {
   void dispose() {
     wakeNeeded.dispose();
     _probeTimer?.cancel();
+    _wakeTimer?.cancel();
     mediaKey.dispose();
     _send('stream.stop', {});
     _disposed = true;
