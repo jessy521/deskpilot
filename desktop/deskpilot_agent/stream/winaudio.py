@@ -41,9 +41,16 @@ class Loopback:
         self._stop.set()
 
     def _run(self) -> None:
+        import ctypes
+
+        com = False
         try:
             import numpy as np
-            import soundcard as sc
+            import soundcard as sc  # first: its COM setup fails if COM is already on (S_FALSE = error)
+
+            # COM must be on in every thread that uses audio devices, and soundcard only starts it in the thread that
+            # imported it; without this: "Error 0x800401f0" (CO_E_NOTINITIALIZED).
+            com = ctypes.windll.ole32.CoInitializeEx(None, 0) in (0, 1)  # COINIT_MULTITHREADED; S_OK / S_FALSE
 
             speaker = sc.default_speaker()
             mic = sc.get_microphone(id=str(speaker.name), include_loopback=True)
@@ -59,3 +66,5 @@ class Loopback:
             log.warning("screen capture: computer sound stopped (%s)", self.error)
         finally:
             self._ready.set()
+            if com:
+                ctypes.windll.ole32.CoUninitialize()

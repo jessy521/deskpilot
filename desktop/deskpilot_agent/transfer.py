@@ -54,7 +54,9 @@ def inbox() -> Path:
 
 def safe_name(name: str) -> str:
     """A plain file name: no folders, no control characters, not empty, not hidden."""
-    name = re.sub(r"[\x00-\x1f\x7f/\\:*?\"<>|]", "_", Path(str(name)).name).strip().lstrip(".")
+    # last part after any / or \ ourselves: on Windows Path() would also read "a:b" as drive a:
+    name = re.split(r"[/\\]", str(name))[-1]
+    name = re.sub(r"[\x00-\x1f\x7f:*?\"<>|]", "_", name).strip().lstrip(".")
     return name[:180] or "file"
 
 
