@@ -444,6 +444,12 @@ class _ControlScreenState extends State<ControlScreen> {
                       _offset = Offset.zero;
                     })),
           ],
+          if (c.hasAudio) ...[
+            _gap,
+            _roundButton(ScreenController.soundOn ? Icons.volume_up : Icons.volume_off,
+                ScreenController.soundOn ? 'Mute the computer\'s sound' : 'Play the computer\'s sound', c.toggleSound,
+                active: ScreenController.soundOn),
+          ],
           if (widget.session != null) ...[_gap, _roundButton(Icons.content_paste, 'Clipboard', _clipboardMenu)],
           _gap,
           _roundButton(Icons.speed, c.showStats ? 'Hide stream speed' : 'Show stream speed', c.toggleStats,

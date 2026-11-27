@@ -25,6 +25,26 @@ class ScreenController extends ChangeNotifier {
 
   /// LiveKit is restoring a dropped connection by itself (the video may freeze for a moment).
   bool reconnecting = false;
+
+  /// The computer's sound (a second track). [soundOn] is remembered for later streams; off also stops the
+  /// download, not just the volume.
+  static bool soundOn = true;
+  RemoteTrackPublication? _audio;
+  bool get hasAudio => _audio != null;
+
+  Future<void> toggleSound() async {
+    soundOn = !soundOn;
+    final pub = _audio;
+    if (pub != null) await (soundOn ? pub.enable() : pub.disable());
+    _set(() {});
+  }
+
+  void _gotAudio(RemoteTrackPublication pub) {
+    _audio = pub;
+    if (!soundOn) pub.disable();
+    _set(() {});
+  }
+
   bool _lost = false;
 
   /// Control mode was on when this connection dropped: the next connection turns it back on.
@@ -97,6 +117,12 @@ class ScreenController extends ChangeNotifier {
   Future<void> _connect() async {
     try {
       final t = await fetchToken();
+      // Listening only: a media session (plays through the speaker, mixes with other apps) instead of a call.
+      try {
+        // experimental in livekit_client 2.14 (pinned in pubspec.lock); re-check on upgrade
+        // ignore: experimental_member_use
+        await AudioManager.instance.setAudioSessionOptions(const AudioSessionOptions.mediaPlayback());
+      } catch (_) {}
       // the laptop's key for this streaming session: LiveKit's servers relay video they cannot decode
       final kp = await BaseKeyProvider.create();
       await kp.setSharedKey(mediaKey);
@@ -105,6 +131,7 @@ class ScreenController extends ChangeNotifier {
       _listener = room.createListener()
         ..on<TrackSubscribedEvent>((e) {
           if (e.track is VideoTrack) _set(() => track = e.track as VideoTrack);
+          if (e.track is RemoteAudioTrack) _gotAudio(e.publication);
         })
         ..on<TrackUnsubscribedEvent>((_) => _set(() => track = null))
         ..on<RoomReconnectingEvent>((_) => _set(() => reconnecting = true))
@@ -133,6 +160,9 @@ class ScreenController extends ChangeNotifier {
       for (final p in room.remoteParticipants.values) {
         for (final pub in p.videoTrackPublications) {
           if (pub.track != null) _set(() => track = pub.track as VideoTrack);
+        }
+        for (final pub in p.audioTrackPublications) {
+          if (pub.track != null) _gotAudio(pub);
         }
       }
       send({'t': 'hello'}); // ask the laptop for screen size / control state

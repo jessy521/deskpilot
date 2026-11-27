@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +26,10 @@ try:  # optional: only on macOS with the frameworks installed
     import ScreenCaptureKit as SC
 except ImportError:  # pragma: no cover - depends on the platform
     SC = None
+
+
+AUDIO_RATE = 48000
+AUDIO_CHANNELS = 2
 
 
 def available() -> bool:
@@ -61,6 +66,8 @@ if SC is not None:
         def stream_didOutputSampleBuffer_ofType_(self, _stream, sbuf, typ):
             if typ == SC.SCStreamOutputTypeScreen:
                 self.owner._on_frame(sbuf)
+            elif typ == SC.SCStreamOutputTypeAudio:
+                self.owner._on_audio(sbuf)
 
         def stream_didStopWithError_(self, _stream, error):
             self.owner._on_stop(error)
@@ -69,7 +76,10 @@ if SC is not None:
 class ScreenCapture:
     """Continuous capture of one display, scaled to `max_width` (keeping the aspect ratio, even sizes)."""
 
-    def __init__(self, max_width: int, max_fps: int = 60):
+    def __init__(self, max_width: int, max_fps: int = 60,
+                 on_audio: Callable[[bytes, int], None] | None = None):
+        """`on_audio(pcm, samples)`: the computer's sound as 48 kHz stereo 16-bit interleaved PCM, called on a
+        capture thread every ~20 ms (None: no audio)."""
         if SC is None:
             raise CaptureError("ScreenCaptureKit isn't available")
         self.max_width = max_width
@@ -81,6 +91,7 @@ class ScreenCapture:
         self.error: str | None = None
         self._stream = None
         self._out = None
+        self.on_audio = on_audio
 
     # ---- lifecycle ----
     def start(self, timeout: float = 5.0) -> None:
@@ -108,6 +119,11 @@ class ScreenCapture:
         cfg.setMinimumFrameInterval_(CM.CMTimeMake(1, self.max_fps))
         cfg.setShowsCursor_(True)
         cfg.setQueueDepth_(4)
+        if self.on_audio is not None:
+            cfg.setCapturesAudio_(True)
+            cfg.setSampleRate_(AUDIO_RATE)
+            cfg.setChannelCount_(AUDIO_CHANNELS)
+            cfg.setExcludesCurrentProcessAudio_(True)  # Lapwing's own sounds stay out
 
         self._out = _Output.alloc().initWithOwner_(self)
         self._stream = SC.SCStream.alloc().initWithFilter_configuration_delegate_(filt, cfg, self._out)
@@ -116,9 +132,17 @@ class ScreenCapture:
             self._out, SC.SCStreamOutputTypeScreen, queue, None)
         if not ok:
             raise CaptureError(f"can't add stream output ({err})")
+        audio_queue = None
+        if self.on_audio is not None:
+            audio_queue = dispatch.dispatch_queue_create(b"lapwing.audio", None)
+            ok, err = self._stream.addStreamOutput_type_sampleHandlerQueue_error_(
+                self._out, SC.SCStreamOutputTypeAudio, audio_queue, None)
+            if not ok:
+                log.warning("screen capture: no computer sound (%s)", err)
+                self.on_audio = None
         # Keep every object the stream uses alive for as long as it runs: with a delegate set, letting these
         # go (even though SCStream should retain them) leaves the stream running but delivering no frames.
-        self._keep = (content, display, filt, cfg, queue)
+        self._keep = (content, display, filt, cfg, queue, audio_queue)
         self._stream.startCaptureWithCompletionHandler_(self._started)
         # The completion handler isn't always called without a main run loop; the first frame is the real signal.
         if self.next_frame(0, timeout) is None:
@@ -168,6 +192,32 @@ class ScreenCapture:
             self._frame = data
             self.seq += 1
             self._new.notify_all()
+
+    def _on_audio(self, sbuf) -> None:
+        """Float PCM from ScreenCaptureKit (one plane per channel) → interleaved 16-bit for LiveKit."""
+        cb = self.on_audio
+        if cb is None:
+            return
+        try:
+            n = int(CM.CMSampleBufferGetNumSamples(sbuf))
+            asbd = CM.CMAudioFormatDescriptionGetStreamBasicDescription(CM.CMSampleBufferGetFormatDescription(sbuf))
+            flags, channels = int(asbd[2]), int(asbd[6])  # mFormatFlags, mChannelsPerFrame
+            block = CM.CMSampleBufferGetDataBuffer(sbuf)
+            r = CM.CMBlockBufferCopyDataBytes(block, 0, CM.CMBlockBufferGetDataLength(block), None)
+            data = r[1] if isinstance(r, tuple) else r
+            if n <= 0 or not data or not (flags & 1):  # kAudioFormatFlagIsFloat
+                return
+            import numpy as np
+
+            a = np.frombuffer(bytes(data), np.float32)
+            if a.size != n * channels:
+                return
+            a = a.reshape(channels, n).T if flags & 32 else a.reshape(n, channels)  # kAudioFormatFlagIsNonInterleaved
+            if channels == 1:
+                a = np.repeat(a, 2, axis=1)
+            cb((np.clip(a[:, :2], -1, 1) * 32767).astype(np.int16).tobytes(), n)
+        except Exception as e:  # a bad buffer must never take the screen down
+            log.debug("screen capture: audio buffer skipped (%s)", e)
 
     def _on_stop(self, error) -> None:
         with self._new:

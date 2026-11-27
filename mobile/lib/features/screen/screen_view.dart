@@ -182,6 +182,16 @@ class ScreenViewState extends State<ScreenView> {
           child: Stack(children: [
             Center(child: child),
             if (c.track != null && c.reconnecting) const _ReconnectingPill(),
+            if (c.track != null && c.hasAudio)
+              Positioned(
+                left: 4,
+                bottom: 4,
+                child: IconButton.filledTonal(
+                  tooltip: ScreenController.soundOn ? 'Mute the computer\'s sound' : 'Play the computer\'s sound',
+                  icon: Icon(ScreenController.soundOn ? Icons.volume_up : Icons.volume_off),
+                  onPressed: c.toggleSound,
+                ),
+              ),
             if (c.track != null && c.showStats && c.stats != null)
               Positioned(left: 6, top: 6, child: StreamStatsBadge(c.stats!)),
             if (c.track != null)

@@ -97,7 +97,7 @@ async def _main(out: TextIO) -> None:
     link = SecureLink(settings, no_send)
     emit = _emitter(out)
     pub = ScreenPublisher(settings.server_url, token, settings.stream_fps, settings.stream_max_width,
-                          settings.remote_control, phone_keys=link.keys_for,
+                          settings.remote_control, audio=settings.stream_audio, phone_keys=link.keys_for,
                           on_media_key=lambda key: emit({"ev": "media_key", "key": key}))
     stdin = sys.stdin
     await serve(pub, lambda: asyncio.to_thread(stdin.readline), emit)
