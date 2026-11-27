@@ -7,4 +7,7 @@ contextBridge.exposeInMainWorld('lapwing', {
   pairCancel: () => ipcRenderer.invoke('pair-cancel'),
   onPair: (fn) => ipcRenderer.on('pair-event', (_e, ev) => fn(ev)),
   open: (url) => ipcRenderer.invoke('open', url),
+  theme: () => ipcRenderer.invoke('theme'),
+  menu: (items) => ipcRenderer.invoke('menu', items),
+  onTheme: (fn) => ipcRenderer.on('theme', (_e, t) => fn(t)),
 });

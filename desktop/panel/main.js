@@ -1,10 +1,11 @@
 // Lapwing control panel: a window over the agent's own config, keychain and logs.
 // Every action goes through deskpilot_agent/panel_api.py (JSON in, JSON out), so the panel and the agent
 // never disagree. API keys only travel from this window to the keychain, never back.
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, systemPreferences, nativeTheme } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 
 const DESKTOP = path.resolve(__dirname, '..');
 // Installed on Windows, the panel lives in <Lapwing>\panel and the bridge is <Lapwing>\lapwing-cli.exe panel-api.
@@ -98,15 +99,22 @@ let win = null;
 let pairing = null;
 
 function createWindow() {
+  const mac = process.platform === 'darwin';
+  const win11 = MICA;
   win = new BrowserWindow({
-    width: 1120, height: 760, minWidth: 820, minHeight: 560,
+    width: 1080, height: 720, minWidth: 820, minHeight: 540,
     title: 'Lapwing',
     icon: ICON,
     autoHideMenuBar: true,
-    backgroundColor: '#101114',
+    show: false,
+    // the sidebar shows the system's own material through the page: macOS vibrancy, Windows 11 Mica
+    ...(mac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 }, vibrancy: 'sidebar',
+      visualEffectState: 'followWindow', backgroundColor: '#00000000' } : {}),
+    ...(win11 ? { backgroundMaterial: 'mica', backgroundColor: '#00000000' } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true,
       nodeIntegration: false },
   });
+  win.once('ready-to-show', () => win.show());
   win.loadFile(path.join(__dirname, 'index.html'));
   // links (key pages) open in the browser, never inside the panel
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -123,6 +131,26 @@ ipcMain.handle('call', (_e, cmd, args) => {
 ipcMain.handle('pair-start', () =>
   pairOnce((ev) => win && win.webContents.send('pair-event', ev)).finally(() => { pairing = null; }));
 ipcMain.handle('pair-cancel', () => { if (pairing) pairing.kill(); return true; });
+// Mica needs Windows 11 (build 22000+); elsewhere the sidebar gets a plain color instead of a material
+const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) >= 22000;
+
+// the look the page should match: platform and the user's own accent color
+function theme() {
+  let accent = null;
+  try { accent = '#' + systemPreferences.getAccentColor().slice(0, 6); } catch { /* not on Linux */ }
+  return { platform: process.platform, accent, dark: nativeTheme.shouldUseDarkColors,
+    material: process.platform === 'darwin' || MICA };
+}
+ipcMain.handle('theme', () => theme());
+// a real system popup menu for "⋯" buttons: [{ id, label }] in, the chosen id (or null) out
+ipcMain.handle('menu', (_e, items) => new Promise((resolve) => {
+  let chosen = null;
+  const menu = Menu.buildFromTemplate((Array.isArray(items) ? items : []).slice(0, 20).map((it) =>
+    it === '-' ? { type: 'separator' } : { label: String(it.label).slice(0, 80), click: () => { chosen = String(it.id); } }));
+  menu.popup({ window: win, callback: () => setImmediate(() => resolve(chosen)) });
+}));
+nativeTheme.on('updated', () => win && win.webContents.send('theme', theme()));
+systemPreferences.on?.('accent-color-changed', () => win && win.webContents.send('theme', theme()));
 ipcMain.handle('open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
 
 // one panel window: opening it again (tray, Start menu) brings the existing one forward

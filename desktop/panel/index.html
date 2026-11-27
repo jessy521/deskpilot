@@ -9,21 +9,25 @@
 </head>
 <body>
   <nav class="side">
-    <div class="brand"><span class="dot" id="agentDot"></span> Lapwing</div>
-    <button class="nav active" data-page="overview">Overview</button>
-    <button class="nav" data-page="models">Models &amp; keys</button>
-    <button class="nav" data-page="phones">Phones</button>
-    <button class="nav" data-page="activity">Activity</button>
-    <button class="nav" data-page="mcp">MCP servers</button>
-    <button class="nav" data-page="settings">Settings</button>
+    <div class="side-top"></div>
+    <div class="brand"><span class="dot" id="agentDot"></span><span>Lapwing</span></div>
+    <button class="nav active" data-page="overview"><span class="tile blue"><svg viewBox="0 0 16 16"><path d="M2.5 7.2 8 2.8l5.5 4.4V13a.5.5 0 0 1-.5.5H9.5V10h-3v3.5H3a.5.5 0 0 1-.5-.5z"/></svg></span>Overview</button>
+    <button class="nav" data-page="models"><span class="tile purple"><svg viewBox="0 0 16 16"><path d="M8 1.8c.4 3 1.2 3.8 4.2 4.2-3 .4-3.8 1.2-4.2 4.2-.4-3-1.2-3.8-4.2-4.2 3-.4 3.8-1.2 4.2-4.2zM12.2 10.3c.2 1.4.6 1.8 2 2-1.4.2-1.8.6-2 2-.2-1.4-.6-1.8-2-2 1.4-.2 1.8-.6 2-2z"/></svg></span>Models and keys</button>
+    <button class="nav" data-page="phones"><span class="tile green"><svg viewBox="0 0 16 16"><rect x="4.5" y="1.5" width="7" height="13" rx="1.6" class="line"/><path d="M7 12.4h2" class="line"/></svg></span>Phones</button>
+    <button class="nav" data-page="activity"><span class="tile orange"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8" class="line"/><path d="M8 4.8V8l2.2 1.6" class="line"/></svg></span>Activity</button>
+    <button class="nav" data-page="mcp"><span class="tile indigo"><svg viewBox="0 0 16 16"><path d="M6 1.8v3M10 1.8v3M4.5 4.8h7v2.7a3.5 3.5 0 0 1-7 0zM8 11v3.2" class="line"/></svg></span>Connected apps</button>
+    <button class="nav" data-page="settings"><span class="tile gray"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" class="line"/><circle cx="5.5" cy="4.5" r="1.4"/><circle cx="10.5" cy="8" r="1.4"/><circle cx="7" cy="11.5" r="1.4"/></svg></span>Settings</button>
     <div class="grow"></div>
-    <button class="restart" id="restartBtn" title="Quit and reopen the agent so it uses your changes">Restart agent</button>
+    <button class="side-restart" id="restartBtn" title="Quit and reopen the agent so it uses your changes">Restart agent</button>
   </nav>
   <main>
-    <div class="banner hidden" id="banner"><span id="bannerText"></span>
-      <button id="bannerRestart">Restart agent now</button></div>
-    <div class="toast hidden" id="toast"></div>
-    <section id="page"></section>
+    <header class="bar"><h1 id="title">Overview</h1></header>
+    <div class="content">
+      <div class="notice hidden" id="banner"><span id="bannerText"></span>
+        <button class="btn default" id="bannerRestart">Restart now</button></div>
+      <section id="page"></section>
+    </div>
+    <div class="hud hidden" id="toast"></div>
   </main>
   <div class="modal hidden" id="modal"><div class="sheet" id="sheet"></div></div>
   <script src="renderer.js"></script>
