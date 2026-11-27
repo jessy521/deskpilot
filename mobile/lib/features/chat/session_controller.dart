@@ -10,6 +10,7 @@ import '../../core/control_socket.dart';
 import '../../core/e2ee.dart';
 import '../../models/envelope.dart';
 import '../../models/models.dart';
+import 'file_transfer.dart';
 
 /// Whether this phone can talk to the laptop: it needs the pair key from scanning the laptop's QR.
 enum Secure { loading, ready, notPaired }
@@ -23,7 +24,7 @@ class SessionController extends ChangeNotifier {
   late final ControlSocket _socket;
   final String sessionId = const Uuid().v4();
 
-  final List<Object> timeline = []; // ChatMessage | ToolEvent
+  final List<Object> timeline = []; // ChatMessage | ToolEvent | FileItem
   final Map<String, ToolEvent> _tools = {};
   ChatMessage? _streaming;
 
@@ -92,6 +93,21 @@ class SessionController extends ChangeNotifier {
   }
 
   void cancel() => _send('agent.cancel', {});
+
+  // ---- files, both ways (see file_transfer.dart) ----
+  late final FileTransfers files = FileTransfers(
+    send: _send,
+    onNew: (item) {
+      timeline.add(item);
+      notifyListeners();
+    },
+    changed: () {
+      if (!_disposed) notifyListeners();
+    },
+  );
+
+  /// Send a file from this phone; it's saved in ~/Downloads/Lapwing on the laptop.
+  Future<void> sendFile(String path, String name) => files.sendFile(path, name);
 
   /// Ask the laptop for what this phone missed: numbered messages after [_lastSeq] (none on a fresh start),
   /// then its current status and any approval still waiting. It ends with `session.synced`.
@@ -274,6 +290,11 @@ class SessionController extends ChangeNotifier {
 
   void _apply(Envelope env) {
     final p = env.payload;
+    // first: a file chunk's `seq` is its chunk number, not the laptop's message number below
+    if (env.type.startsWith('file.')) {
+      files.handle(env.type, p);
+      return;
+    }
     final seq = p['seq'];
     if (seq is int) {
       final last = _lastSeq;

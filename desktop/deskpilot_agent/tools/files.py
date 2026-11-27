@@ -130,3 +130,29 @@ class EditFile(_PathTool):
             return ToolResult(False, str(e), "error")
         n = count if replace_all else 1
         return ToolResult(True, f"replaced {n} occurrence(s) in {p}", f"edited {p.name}")
+
+
+class SendFileToPhone(_PathTool):
+    """Send a file from this computer to the user's phone (it appears in the chat with a Save/Share button)."""
+    name = "send_file_to_phone"
+    description = ("Send a file from this computer to the user's phone, e.g. when they ask \"send me the PDF on my "
+                   "Desktop\". It shows up in their chat with a Save/Share button. Up to 200 MB; use list_dir or "
+                   "search_files first to find the exact path.")
+    parameters = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+    risk = "low"  # it goes only to the user's own paired phone, end-to-end encrypted
+
+    def __init__(self, settings, transfers):
+        super().__init__(settings)
+        self.transfers = transfers
+
+    async def run(self, path: str) -> ToolResult:
+        try:
+            p = self._resolve(path)
+            if not p.is_file():
+                return ToolResult(False, f"{p} is not a file", "not a file")
+        except (OSError, PermissionError) as e:
+            return ToolResult(False, str(e), "error")
+        r = await self.transfers.send_file(p)
+        if r.get("ok"):
+            return ToolResult(True, f"Sent {p.name} to the phone.", f"sent {p.name} to phone")
+        return ToolResult(False, f"Couldn't send {p.name}: {r.get('error')}", "not sent")

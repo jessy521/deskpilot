@@ -15,6 +15,8 @@ from .connection.ws_client import ControlChannel, Removed
 from .mcp_bridge import MCPManager
 from .stream.process import ScreenProcess
 from .tools import default_registry
+from .tools.files import SendFileToPhone
+from .transfer import FileTransfers
 
 log = logging.getLogger(__name__)
 
@@ -40,10 +42,12 @@ class Runtime:
         self.journal = Journal(self.link.send, lambda: self.approvals.pending_requests())
         send = self.journal.send
         self.clipboard = ClipboardSync(self.link.send, settings.clipboard_sync)
+        self.transfers = FileTransfers(self.link.send)  # files both ways; the agent can send files to the phone
         self._bg: set[asyncio.Task] = set()
         self._phones_online = -1
         self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
         tools = default_registry(settings)
+        tools.add(SendFileToPhone(settings, self.transfers))
         self.agent = Agent(settings, build_router(settings), tools, send, self.approvals)
         self.mcp = MCPManager(settings, tools)  # tools from the user's MCP servers join the registry once connected
         # The live screen runs in its own process, so a crash in capture/LiveKit/input can't stop chat.
@@ -63,6 +67,9 @@ class Runtime:
         t, p, sid, phone = env["type"], env["payload"], env.get("session_id"), env.get("phone")
         send = self.link.send
         match t:
+            case t if t.startswith("file."):
+                if phone:
+                    await self.transfers.handle(t, p, sid, phone)
             case "clipboard.set" | "clipboard.get":
                 if phone:
                     await self.clipboard.handle(t, p, sid, phone)
