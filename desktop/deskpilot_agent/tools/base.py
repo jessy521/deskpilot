@@ -30,6 +30,9 @@ class Tool(ABC):
     parameters: ClassVar[dict[str, Any]]
     risk: ClassVar[Risk] = "low"
     ui_hidden: ClassVar[bool] = False  # don't show this call as a tool chip on the phone
+    # Can reach any file or app (a shell, AppleScript, MCP servers): folder rules can't be checked inside it,
+    # so it's off for a phone whose permission rules restrict anything (see policy.py).
+    bypasses_rules: ClassVar[bool] = False
 
     def __init__(self, settings: Settings):
         self.settings = settings

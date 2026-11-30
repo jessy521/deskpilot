@@ -89,7 +89,7 @@ class Runtime:
                 if self.agent.busy():
                     self.agent.steer(text)  # joins the running task at its next step
                     return
-                self.agent.start(text, sid)
+                self.agent.start(text, sid, phone)
             case "agent.cancel":
                 self.agent.cancel()
             case "approval.response":
@@ -116,10 +116,16 @@ class Runtime:
         self.link.reload()  # pairing may have replaced the phone since startup
         if not self.link.phones:  # an unpaired phone's app being open isn't "connected": it's refused
             self._phones_online = -1
+            from . import policy
+
+            policy.mark_phone_online(False)
             return
         name = next(iter(self.link.phones.values())).name
         if count != self._phones_online:
             self._phones_online = count
+            from . import policy
+
+            policy.mark_phone_online(count > 0)  # loosening rules then needs Touch ID, not a click
             log.info("phone connected: %s" if count else "phone disconnected: %s", name)
 
     def _bg_task(self, coro) -> None:
@@ -198,5 +204,8 @@ class Runtime:
             raise SystemExit("Not paired: this laptop was removed from your account on the phone. "
                              "Choose Pair a phone to pair again.") from None
         finally:
+            from . import policy
+
+            policy.mark_phone_online(False)
             await self.mcp.stop()
             await self.screen.close()

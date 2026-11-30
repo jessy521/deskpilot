@@ -411,6 +411,7 @@ class RunAppleScript(Tool):
                    "by name/id and set its body instead of making a new note.")
     parameters = {"type": "object", "properties": {"script": {"type": "string"}}, "required": ["script"]}
     risk = "high"
+    bypasses_rules = True
 
     def risk_for(self, args: dict) -> Risk:
         script = str(args.get("script", ""))
@@ -447,6 +448,7 @@ class OpenInTerminal(Tool):
                                  "cwd": {"type": "string", "description": "folder to start in (default home)"}},
                   "required": ["command"]}
     risk = "high"
+    bypasses_rules = True
 
     async def run(self, command: str, cwd: str | None = None) -> ToolResult:
         if r := _mac_only():

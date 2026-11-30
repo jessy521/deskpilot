@@ -165,6 +165,14 @@ class FileTransfers:
                                               f"this one is {human(size)}."}, sid, phone)
             return
         folder = self.folder or inbox()
+        from . import policy
+
+        try:
+            policy.require(folder.resolve(), "write", phone, explicit=True)
+        except PermissionError:
+            await self._reply("file.reject", {"id": fid, "error": "This phone isn't allowed to save files on the "
+                                              "computer (permission rules on the computer)."}, sid, phone)
+            return
         try:
             folder.mkdir(parents=True, exist_ok=True)
             tmp = folder / f".{name}.{fid[:8]}.part"

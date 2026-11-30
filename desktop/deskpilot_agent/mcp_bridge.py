@@ -71,6 +71,8 @@ def format_result(result: Any) -> tuple[bool, str]:
 
 
 class MCPTool(Tool):
+    bypasses_rules = True  # an MCP server can read and change anything it was built for
+
     def __init__(self, settings: Settings, server: str, cfg: MCPServerConfig, spec: Any, client: Any):
         super().__init__(settings)
         self.server, self.cfg, self.client = server, cfg, client

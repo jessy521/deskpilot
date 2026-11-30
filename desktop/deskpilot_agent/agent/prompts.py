@@ -124,9 +124,10 @@ WORKING = """Working like an expert:
 """
 
 
-def task_context() -> str:
-    """What changes between requests, appended to each new request's message (not the system prompt)."""
-    return f"<context>\nNow: {datetime.now():%A %Y-%m-%d %H:%M}.\n{_memory()}</context>"
+def task_context(rules: str = "") -> str:
+    """What changes between requests, appended to each new request's message (not the system prompt).
+    rules: the phone's permission rules in plain words (policy.Policy.describe), empty for full access."""
+    return f"<context>\nNow: {datetime.now():%A %Y-%m-%d %H:%M}.\n{rules}{_memory()}</context>"
 
 
 def _memory() -> str:

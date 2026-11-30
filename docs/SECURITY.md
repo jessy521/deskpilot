@@ -21,6 +21,33 @@ You're exposing remote shell plus screen access to a laptop, so treat this as cr
 - Allowed working directories: `~` minus `~/Library`, `~/.ssh` and `~/.deskpilot`.
 - Audit log: `~/.deskpilot/audit.log` (JSON lines: time, tool, args, approved, result summary).
 
+## Permission rules per phone
+
+Each paired phone can be limited to some folders (`desktop/deskpilot_agent/policy.py`). A folder rule has a
+level, each including the ones before it: **none** (doesn't exist for the phone) < **view** (names, sizes,
+dates) < **read** (open, search inside, send to the phone) < **write** (create and change; deleting is a
+separate `delete` flag). The deepest matching rule wins, anything no rule covers is `none`, symlinks are
+judged by their target, and `blocked_paths` always win. Presets: `owner` (full access, the default for a phone
+without rules), `trusted` (home: write, no deleting), `viewer` (home: view), `guest` (only
+`~/Downloads/Lapwing`, so files can still be sent to the computer).
+
+Enforced in code, not by the model: every file tool resolves paths through `_PathTool._resolve`, searches
+skip what they may not see, uploads from the phone need `write` on the inbox, and tools that could get around
+folder rules (`run_shell`, `run_applescript`, `open_in_terminal`, MCP tools; `Tool.bypasses_rules`) are off
+for any phone without full access. The agent gets the rules in plain words with each request (hidden folders
+aren't named) and is told not to work around them. Denials go to the audit log.
+
+Changing rules (`lapwing policy`, or the panel's `policy_get` / `policy_set`): tightening applies at once;
+loosening needs someone at the computer: Touch ID (or an Apple Watch), which works any time, or, only while
+no phone has the app open (`~/.deskpilot/phone_online`), the Mac password, Windows Hello or a plain
+confirmation. Anything a phone could type or click through take-over doesn't count while it's connected.
+Rules live in `~/.deskpilot/policies.json` with its SHA-256 in the keychain; a file changed or deleted outside
+Lapwing locks every phone out of every folder until the rules are set again.
+
+Not covered yet (next phases): app rules, so the agent's UI and vision tools, take-over input and the live
+screen can still reach any app, including Finder or Explorer showing a hidden folder; requests from the phone
+to change its own rules; an editor in the desktop panel.
+
 ## Accounts
 
 Email + password (bcrypt). Sessions last 30 days; deleting the account (password required) revokes every

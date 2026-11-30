@@ -179,10 +179,46 @@ def remove_phone(args: dict) -> dict:
     from . import e2ee
 
     ps = e2ee.load_phones()
-    if ps.pop(str(args.get("id", "")), None) is None:
+    pid = str(args.get("id", ""))
+    if ps.pop(pid, None) is None:
         raise ValueError("no such phone")
     e2ee.save_phones(ps)
+    from . import policy
+
+    policy.forget(pid)
     return phones({})
+
+
+def policy_get(_: dict) -> dict:
+    """Each paired phone's permission rules, plus the presets and levels to choose from."""
+    from . import e2ee, policy
+
+    out = []
+    for p in e2ee.load_phones().values():
+        rules = policy.for_phone(p.id)
+        out.append({"id": p.id, "name": p.name, "preset": rules.preset, "version": rules.version,
+                    "unrestricted": rules.unrestricted(), "tampered": policy.load_all() is None,
+                    "folders": {k: r.model_dump() for k, r in rules.folders.items()}})
+    return {"phones": out, "presets": list(policy.presets()), "levels": list(policy.LEVELS),
+            "phone_online": policy.phone_online()}
+
+
+def policy_set(args: dict) -> dict:
+    """{"phone", "preset"} or {"phone", "folders": {path: {level, delete}}}. Loosening asks for Touch ID /
+    Windows Hello; with no phone connected, the panel's own Save click is the confirmation."""
+    from . import policy
+
+    pid = str(args.get("phone", ""))
+    if pid not in {p["id"] for p in policy_get({})["phones"]}:
+        raise ValueError("no such phone")
+    if preset := args.get("preset"):
+        if preset not in policy.presets():
+            raise ValueError(f"unknown preset {preset!r}")
+        new = policy.presets()[preset]
+    else:
+        new = policy.Policy(preset="custom", folders=args.get("folders") or {})
+    policy.change(pid, new, lambda why: policy.confirm_local(why, ask=lambda _: True))
+    return policy_get({})
 
 
 def pair(_: dict, emit: Callable[[dict], None]) -> dict:
@@ -431,6 +467,7 @@ COMMANDS: dict[str, Callable[[dict], dict]] = {
     "test_model": test_model, "phones": phones, "remove_phone": remove_phone, "audit": read_audit,
     "log": read_log, "settings": settings, "set_settings": set_settings, "mcp_list": mcp_list,
     "mcp_save": mcp_save, "mcp_remove": mcp_remove, "mcp_check": mcp_check, "restart_agent": restart_agent,
+    "policy_get": policy_get, "policy_set": policy_set,
 }
 
 

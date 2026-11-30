@@ -1,0 +1,455 @@
+"""Permission rules per paired phone: which folders it may see and change on this computer.
+
+Each folder rule has a level, every level including the ones before it:
+
+  none   the folder doesn't exist for the phone: not listed, not found, not read
+  view   names, sizes and dates only
+  read   open files, search inside them, send copies to the phone
+  write  create and change files; `delete` (off by default) also allows deleting
+
+The deepest matching rule wins ("~/Work" write, "~/Work/Contracts" read), anything no rule covers is
+`none`, and Settings.blocked_paths (~/.ssh, ~/.deskpilot, …) are off-limits whatever a rule says.
+
+Tools that can reach anything (run_shell, run_applescript, open_in_terminal, MCP servers) would get around
+folder rules, so they're off for a phone whose rules restrict anything (see Tool.bypasses_rules).
+
+Changing rules: tightening applies at once. Loosening (any folder or delete going up) needs someone at the
+computer: Touch ID, or, when no phone is connected, the computer's own confirmation (see confirm_local).
+A phone without rules has full access (Policy.full_access), as before this feature existed.
+
+Storage: ~/.deskpilot/policies.json (the agent can't touch ~/.deskpilot), and its SHA-256 in the keychain.
+A file that was changed, replaced or deleted behind Lapwing's back locks every phone out of every folder.
+"""
+from __future__ import annotations
+
+import contextvars
+import hashlib
+import json
+import logging
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from .config import HOME, get_secret, set_secret
+from .osinfo import IS_MAC, IS_WINDOWS
+
+log = logging.getLogger(__name__)
+
+Level = Literal["none", "view", "read", "write"]
+LEVELS: tuple[Level, ...] = ("none", "view", "read", "write")
+POLICY_PATH = HOME / "policies.json"
+PHONE_ONLINE = HOME / "phone_online"  # exists (with the agent's pid) while a phone has the Lapwing app open
+ANCHOR = "device_policies_sha256"  # keychain entry: hash of policies.json, so edits behind our back show
+CASE_INSENSITIVE = IS_MAC or IS_WINDOWS  # default file systems on both
+
+
+class PolicyError(Exception):
+    pass
+
+
+def rank(level: str) -> int:
+    return LEVELS.index(level)  # type: ignore[arg-type]
+
+
+class FolderRule(BaseModel):
+    level: Level
+    delete: bool = False
+
+    def at_least(self, need: Level) -> bool:
+        return rank(self.level) >= rank(need)
+
+
+NONE = FolderRule(level="none")
+FULL = FolderRule(level="write", delete=True)
+
+
+class Policy(BaseModel):
+    preset: str = "custom"
+    version: int = 0
+    full_access: bool = False  # no folder rules at all: everything Settings allows (how phones worked before)
+    folders: dict[str, FolderRule] = Field(default_factory=dict)
+
+    @field_validator("folders", mode="before")
+    @classmethod
+    def _short_form(cls, v: dict) -> dict:
+        """Allow {"~/Work": "write"} as well as {"~/Work": {"level": "write", "delete": true}}."""
+        return {k: {"level": r} if isinstance(r, str) else r for k, r in (v or {}).items()}
+
+    # ---- looking up a path ----
+    def _rules(self) -> list[tuple[tuple[str, ...], FolderRule]]:
+        return [(_key(_expand(p)), r) for p, r in self.folders.items()]
+
+    def rule_for(self, path: Path) -> FolderRule:
+        """The deepest rule containing `path` (an absolute, resolved path); `none` if no rule covers it."""
+        if self.full_access:
+            return FULL
+        k = _key(path)
+        best, depth = NONE, -1
+        for rk, r in self._rules():
+            if len(rk) > depth and k[:len(rk)] == rk:
+                best, depth = r, len(rk)
+        return best
+
+    def allows(self, path: Path, need: Level) -> bool:
+        return self.rule_for(path).at_least(need)
+
+    def opens_inside(self, folder: Path, need: Level) -> bool:
+        """Whether some rule deeper inside `folder` allows `need` (so a hidden folder still has to be walked
+        through, or listed, to reach e.g. ~/Documents/Work when ~/Documents itself is `none`)."""
+        if self.full_access:
+            return True
+        k = _key(folder)
+        return any(len(rk) > len(k) and rk[:len(k)] == k and r.at_least(need) for rk, r in self._rules())
+
+    def unrestricted(self) -> bool:
+        """Only with full access may tools that get around folder rules (a shell, AppleScript, MCP) run."""
+        return self.full_access
+
+    # ---- for the agent ----
+    def describe(self) -> str:
+        """The rules in plain words for the agent's context. Hidden folders aren't named."""
+        if self.unrestricted():
+            return ""
+        lines = []
+        for p, r in sorted(self.folders.items(), key=lambda kv: _key(_expand(kv[0]))):
+            if r.level == "none":
+                continue
+            what = {"view": "see names only, can't open files", "read": "read only",
+                    "write": "read and change" + ("" if r.delete else ", no deleting")}[r.level]
+            lines.append(f"- {_show(_expand(p))}: {what}")
+        body = "\n".join(lines) or "- (no folders)"
+        return ("Permission rules for this phone, set on the computer. You can't change them; never try to get "
+                "around them (another tool, a script, opening the folder in an app, a screenshot of it).\n"
+                f"Folders this phone may use:\n{body}\nEverything else is hidden. run_shell, run_applescript, "
+                "open_in_terminal and MCP tools are off for this phone. If the user asks for something the rules "
+                "don't allow, say it's blocked by the permission rules on the computer, which only someone at "
+                "the computer can change (Lapwing panel or `lapwing policy`).\n")
+
+
+def _expand(p: str) -> Path:
+    return Path(p).expanduser().resolve()
+
+
+def _key(p: Path) -> tuple[str, ...]:
+    parts = Path(p).parts
+    return tuple(x.casefold() for x in parts) if CASE_INSENSITIVE else parts
+
+
+def _show(p: Path) -> str:
+    home = str(Path.home())
+    s = str(p)
+    return "~" + s[len(home):] if s == home or s.startswith(home + os.sep) else s
+
+
+def presets() -> dict[str, Policy]:
+    return {
+        "owner": Policy(preset="owner", full_access=True),
+        "trusted": Policy(preset="trusted", folders={"~": "write"}),
+        "viewer": Policy(preset="viewer", folders={"~": "view"}),
+        "guest": Policy(preset="guest", folders={"~": "none", "~/Downloads/Lapwing": "write"}),
+    }
+
+
+OWNER = presets()["owner"]
+LOCKDOWN = Policy(preset="lockdown")  # no folders at all
+
+
+# ---- storage ----
+_cache: tuple[float, int, dict[str, Policy] | None] | None = None  # (mtime, size, policies; None = tampered)
+
+
+def _anchor() -> str | None:
+    try:
+        return get_secret(ANCHOR)
+    except Exception:  # no keychain available: can't vouch for the file
+        log.exception("policy: can't read the keychain")
+        return "unavailable"
+
+
+def load_all() -> dict[str, Policy] | None:
+    """phone id → Policy. None if policies.json was changed behind Lapwing's back (every phone gets nothing)."""
+    global _cache
+    try:
+        st = POLICY_PATH.stat()
+        stamp = (st.st_mtime, st.st_size)
+    except FileNotFoundError:
+        stamp = (0.0, -1)
+    if _cache and _cache[:2] == stamp:
+        return _cache[2]
+    anchor = _anchor()
+    result: dict[str, Policy] | None
+    if stamp[1] == -1:
+        result = {} if anchor is None else None  # deleted while the keychain still vouches for one: tampered
+    else:
+        raw = POLICY_PATH.read_bytes()
+        if anchor != hashlib.sha256(raw).hexdigest():
+            result = None
+        else:
+            try:
+                result = {pid: Policy.model_validate(p) for pid, p in json.loads(raw).get("phones", {}).items()}
+            except (ValueError, TypeError):
+                result = None
+    if result is None:
+        log.error("policy: %s doesn't match the keychain; every phone is locked out of all folders until the "
+                  "rules are set again on this computer (`lapwing policy reset`)", POLICY_PATH)
+    _cache = (*stamp, result)
+    return result
+
+
+def save_all(policies: dict[str, Policy]) -> None:
+    global _cache
+    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    raw = json.dumps({"phones": {pid: p.model_dump() for pid, p in policies.items()}}, indent=2).encode()
+    tmp = POLICY_PATH.with_suffix(".tmp")
+    tmp.write_bytes(raw)
+    if not IS_WINDOWS:
+        tmp.chmod(0o600)
+    set_secret(ANCHOR, hashlib.sha256(raw).hexdigest())  # first: a crash in between reads as tampered, not open
+    os.replace(tmp, POLICY_PATH)
+    _cache = None
+
+
+def for_phone(phone_id: str | None) -> Policy:
+    """The rules for a phone. No phone (something run on the computer itself) has full access."""
+    if phone_id is None:
+        return OWNER
+    policies = load_all()
+    if policies is None:
+        return LOCKDOWN
+    return policies.get(phone_id, OWNER)
+
+
+# ---- the phone the current task is for (set by the agent; copied into asyncio.to_thread) ----
+_phone: contextvars.ContextVar[str | None] = contextvars.ContextVar("lapwing_phone", default=None)
+
+
+def use_phone(phone_id: str | None) -> None:
+    _phone.set(phone_id)
+
+
+def current_phone() -> str | None:
+    return _phone.get()
+
+
+def current() -> Policy:
+    return for_phone(_phone.get())
+
+
+def require(path: Path, need: Level, phone_id: str | None = None, *, explicit: bool = False) -> None:
+    """Raise PermissionError if the phone may not do `need` with `path` (absolute and resolved)."""
+    pid = phone_id if explicit else _phone.get()
+    rule = for_phone(pid).rule_for(path)
+    if rule.at_least(need):
+        return
+    from .approvals import audit
+
+    audit({"policy": "denied", "phone": pid, "path": str(path), "need": need, "level": rule.level})
+    if rule.level == "none":
+        raise PermissionError(f"{_show(path)} isn't available to this phone (permission rules on the computer)")
+    verb = {"view": "see", "read": "open", "write": "change"}[need]
+    raise PermissionError(f"This phone may only {_level_words(rule.level)} in {_show(path)}, not {verb} it "
+                          "(permission rules on the computer)")
+
+
+def _level_words(level: str) -> str:
+    return {"view": "see file names", "read": "read files", "write": "change files"}.get(level, level)
+
+
+# ---- changing rules ----
+def loosening(old: Policy, new: Policy) -> list[str]:
+    """What `new` allows that `old` didn't, in plain words ([] when it's the same or stricter).
+
+    The level of any path is the level at its deepest rule, so comparing both policies at every folder
+    either one names covers every path."""
+    found = ["full access to every folder and tool"] if new.full_access and not old.full_access else []
+    for p in sorted({str(_expand(k)) for k in (*old.folders, *new.folders)}):
+        a, b = old.rule_for(Path(p)), new.rule_for(Path(p))
+        if rank(b.level) > rank(a.level):
+            found.append(f"{_show(Path(p))}: {a.level} → {b.level}")
+        elif b.delete and not a.delete and b.level == "write":
+            found.append(f"{_show(Path(p))}: deleting allowed")
+    return found
+
+
+def change(phone_id: str, new: Policy | None, confirm: Callable[[str], bool]) -> Policy:
+    """Set a phone's rules (None: remove them, which means full access). Loosening calls confirm(why) and
+    is refused unless it returns True. Returns the saved policy."""
+    policies = load_all()
+    tampered = policies is None
+    policies = policies or {}
+    old = LOCKDOWN if tampered else policies.get(phone_id, OWNER)
+    target = new if new is not None else OWNER
+    more = loosening(old, target)
+    if tampered:
+        more = more or ["reset after policies.json was changed outside Lapwing"]
+    if more and not confirm("Allow this phone more access: " + "; ".join(more)):
+        raise PolicyError("not changed: loosening the rules needs confirmation at the computer")
+    if tampered:  # start over: this phone gets what's set now, every other paired phone stays locked out
+        from .e2ee import load_phones
+
+        policies = {pid: LOCKDOWN for pid in load_phones() if pid != phone_id}
+    if new is None:
+        policies.pop(phone_id, None)
+        saved = OWNER
+    else:
+        saved = new.model_copy(update={"version": old.version + 1})
+        policies[phone_id] = saved
+    save_all(policies)
+    from .approvals import audit
+
+    audit({"policy": "changed", "phone": phone_id, "loosened": more, "preset": saved.preset})
+    return saved
+
+
+def forget(phone_id: str) -> None:
+    """A removed phone's rules go with it (it can't connect any more anyway)."""
+    policies = load_all()
+    if policies and policies.pop(phone_id, None) is not None:
+        save_all(policies)
+
+
+# ---- is someone at the computer? ----
+def mark_phone_online(online: bool) -> None:
+    """The agent keeps this file while a phone has the Lapwing app open: then the phone could be driving the
+    screen, so confirming at the computer must be something it can't do remotely (Touch ID)."""
+    try:
+        if online:
+            HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+            PHONE_ONLINE.write_text(str(os.getpid()))
+        else:
+            PHONE_ONLINE.unlink(missing_ok=True)
+    except OSError:
+        log.exception("policy: can't update %s", PHONE_ONLINE)
+
+
+def phone_online() -> bool:
+    try:
+        pid = int(PHONE_ONLINE.read_text().strip())
+    except (OSError, ValueError):
+        return False
+    return _pid_alive(pid)
+
+
+def _pid_alive(pid: int) -> bool:
+    if IS_WINDOWS:  # os.kill(pid, 0) would terminate it on Windows
+        import ctypes
+
+        k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+        k32.CloseHandle(h)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+ONLINE_REFUSAL = ("A phone has the Lapwing app open, so it could be controlling this screen. Close Lapwing on the "
+                  "phone and try again" + (", or use Touch ID." if IS_MAC else "."))
+
+
+def confirm_local(reason: str, ask: Callable[[str], bool] | None = None) -> bool:
+    """Prove someone is at the computer before loosening rules.
+
+    Touch ID (or an Apple Watch) always counts: a phone can't press a finger on the Mac. Anything that could
+    be typed or clicked through take-over (the Mac password, Windows Hello's PIN, a dialog button) counts only
+    while no phone has the app open. `ask` is the plain confirmation for that case (a terminal prompt, or the
+    panel's own button); without it, the system's dialog is used."""
+    if IS_MAC:
+        ok = _mac_auth(reason, biometric=True)
+        if ok is not None:
+            return ok
+    if phone_online():
+        raise PolicyError(ONLINE_REFUSAL)
+    if IS_MAC:
+        return bool(_mac_auth(reason, biometric=False))
+    if IS_WINDOWS:
+        ok = _windows_hello(reason)
+        if ok is not None:
+            return ok
+    return bool(ask and ask(reason))
+
+
+def _mac_auth(reason: str, biometric: bool) -> bool | None:
+    """Touch ID / Watch (biometric) or the login password. None if that kind isn't available here."""
+    try:
+        import threading
+
+        import LocalAuthentication as LA
+    except ImportError:
+        return None
+    pol = (getattr(LA, "LAPolicyDeviceOwnerAuthenticationWithBiometricsOrWatch", 4) if biometric
+           else LA.LAPolicyDeviceOwnerAuthentication)
+    ctx = LA.LAContext.alloc().init()
+    can, _ = ctx.canEvaluatePolicy_error_(pol, None)
+    if not can:
+        return None
+    done, out = threading.Event(), {"ok": False}
+
+    def reply(success, error):
+        out["ok"] = bool(success)
+        done.set()
+
+    ctx.evaluatePolicy_localizedReason_reply_(pol, reason[:200], reply)
+    if not done.wait(120):
+        ctx.invalidate()
+        return False
+    return out["ok"]
+
+
+_HELLO = r"""
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+  $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($op, [Type]$t) {
+  $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); $task.Wait(-1) | Out-Null; $task.Result }
+$v = [Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]
+$a = Await ($v::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])
+if ("$a" -ne 'Available') { "unavailable:$a"; exit 0 }
+if ($env:LAPWING_HELLO_CHECK) { 'available'; exit 0 }
+$r = $v::RequestVerificationAsync($env:LAPWING_HELLO_REASON)
+Await $r ([Windows.Security.Credentials.UI.UserConsentVerificationResult])
+"""
+
+
+def _windows_hello(reason: str, check_only: bool = False) -> bool | None:
+    """Windows Hello (face, fingerprint or PIN). None if it isn't set up on this PC."""
+    import subprocess
+
+    env = {**os.environ, "LAPWING_HELLO_REASON": reason[:200]}
+    if check_only:
+        env["LAPWING_HELLO_CHECK"] = "1"
+    try:
+        p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _HELLO], capture_output=True,
+                           text=True, timeout=130, env=env, creationflags=0x08000000)
+    except (OSError, subprocess.SubprocessError):
+        log.exception("policy: Windows Hello failed")
+        return None
+    out = (p.stdout or "").strip().splitlines()[-1:] or [""]
+    if out[0].startswith("unavailable") or p.returncode != 0:
+        log.info("policy: Windows Hello not available (%s)", (p.stdout or p.stderr).strip()[:200])
+        return None
+    return out[0] in ("Verified", "available")
+
+
+def summary(policy: Policy) -> str:
+    """One line per rule, for `lapwing policy` and the panel."""
+    if policy.full_access:
+        return "  full access (every folder; shell, AppleScript and MCP tools still ask on the phone)"
+    if not policy.folders:
+        return "  (no folders)"
+    rows = []
+    for p, r in sorted(policy.folders.items(), key=lambda kv: _key(_expand(kv[0]))):
+        rows.append(f"  {_show(_expand(p)):<40} {r.level}{' + delete' if r.delete else ''}")
+    return "\n".join(rows)

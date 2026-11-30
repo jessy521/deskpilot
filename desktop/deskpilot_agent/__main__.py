@@ -1,4 +1,4 @@
-"""CLI: lapwing setup | pair | phones | run | status | unpair"""
+"""CLI: lapwing setup | pair | phones | policy | run | status | unpair"""
 from __future__ import annotations
 
 import argparse
@@ -19,23 +19,97 @@ def cmd_pair(args: argparse.Namespace) -> None:
     run_cli(s, as_json=args.json)
 
 
+def _one_phone(phones: dict, want: str | None):
+    """The phone named by id prefix or name; with none given, the only paired phone."""
+    if not phones:
+        raise SystemExit("No phones paired. Run `lapwing pair`.")
+    if want is None:
+        if len(phones) == 1:
+            return next(iter(phones.values()))
+        raise SystemExit("Several phones are paired: say which with --phone (see `lapwing phones`).")
+    w = want.lower()
+    match = [p for p in phones.values() if p.id.lower().startswith(w) or p.name.lower() == w]
+    if len(match) != 1:
+        raise SystemExit(f"No single phone matches {want!r}. Run `lapwing phones` to list them.")
+    return match[0]
+
+
 def cmd_phones(args: argparse.Namespace) -> None:
-    from . import e2ee
+    from . import e2ee, policy
 
     phones = e2ee.load_phones()
     if args.remove:
-        want = args.remove.lower()
-        match = [p for p in phones.values() if p.id.lower().startswith(want) or p.name.lower() == want]
-        if len(match) != 1:
-            raise SystemExit(f"No single phone matches {args.remove!r}. Run `lapwing phones` to list them.")
-        del phones[match[0].id]
+        phone = _one_phone(phones, args.remove)
+        del phones[phone.id]
         e2ee.save_phones(phones)
-        print(f"Removed {match[0].name}. It can no longer reach this laptop (restart Lapwing to apply now).")
+        policy.forget(phone.id)
+        print(f"Removed {phone.name}. It can no longer reach this laptop (restart Lapwing to apply now).")
         return
     if not phones:
         print("No phones paired. Run `lapwing pair`.")
     for p in phones.values():
         print(f"{p.id}  {p.name}")
+
+
+def cmd_policy(args: argparse.Namespace) -> None:
+    """What each paired phone may see and change (see policy.py)."""
+    from . import e2ee, policy
+
+    def ask(why: str) -> bool:
+        if not sys.stdin.isatty():
+            return False
+        return input(f"{why}\nAllow? [y/N] ").strip().lower() in ("y", "yes")
+
+    def confirm(why: str) -> bool:
+        print(why)
+        return policy.confirm_local(why, ask)
+
+    phones = e2ee.load_phones()
+    try:
+        if args.action == "show":
+            if not phones:
+                print("No phones paired. Run `lapwing pair`.")
+            if policy.load_all() is None:
+                print("⚠ The rules file was changed outside Lapwing: every phone is locked out of all folders. "
+                      "Set the rules again (e.g. `lapwing policy preset trusted`) or `lapwing policy reset`.\n")
+            for p in phones.values():
+                rules = policy.for_phone(p.id)
+                kind = "full access" if rules.unrestricted() else rules.preset
+                print(f"{p.name} ({p.id[:8]}): {kind}\n{policy.summary(rules)}")
+            return
+        if args.action == "reset":
+            if not phones and policy.load_all() == {}:
+                print("No rules set.")
+                return
+            if not confirm("Give every phone full access again"):
+                raise SystemExit("Not changed.")
+            policy.save_all({})
+            print("Every phone has full access again.")
+            return
+        phone = _one_phone(phones, args.phone)
+        current = policy.for_phone(phone.id)
+        if args.action == "preset":
+            if args.arg not in policy.presets():
+                raise SystemExit(f"Presets: {', '.join(policy.presets())}")
+            new = policy.presets()[args.arg]
+        elif args.action == "folder":
+            if not args.arg or args.level not in policy.LEVELS:
+                raise SystemExit(f"Usage: lapwing policy folder PATH {{{'|'.join(policy.LEVELS)}}} [--delete]")
+            # from full access, a first rule narrows one folder; the rest of home stays as it was
+            base = {"~": policy.FULL} if current.full_access else current.folders
+            folders = {k: r for k, r in base.items() if policy._expand(k) != policy._expand(args.arg)}
+            folders[args.arg] = policy.FolderRule(level=args.level, delete=args.delete and args.level == "write")
+            new = policy.Policy(preset="custom", folders=folders)
+        else:  # unset
+            folders = {k: r for k, r in current.folders.items() if policy._expand(k) != policy._expand(args.arg)}
+            if len(folders) == len(current.folders):
+                raise SystemExit(f"{args.arg} has no rule of its own.")
+            new = policy.Policy(preset="custom", folders=folders)
+        saved = policy.change(phone.id, new, confirm)
+    except policy.PolicyError as e:
+        raise SystemExit(str(e)) from None
+    print(f"{phone.name}: {'full access' if saved.unrestricted() else saved.preset}\n{policy.summary(saved)}")
+    print("Applies to the next request from the phone.")
 
 
 def cmd_run(_: argparse.Namespace) -> None:
@@ -255,6 +329,15 @@ def main() -> None:
     p = sub.add_parser("phones", help="list paired phones, or remove one")
     p.add_argument("--remove", metavar="ID_OR_NAME")
     p.set_defaults(fn=cmd_phones)
+    p = sub.add_parser("policy", help="what each paired phone may see and change (folder rules)",
+                       description="show | preset {owner,trusted,viewer,guest} | folder PATH LEVEL [--delete] | "
+                                   "unset PATH | reset. Loosening needs Touch ID, or no phone connected.")
+    p.add_argument("action", nargs="?", default="show", choices=["show", "preset", "folder", "unset", "reset"])
+    p.add_argument("arg", nargs="?", help="preset name, or a folder path")
+    p.add_argument("level", nargs="?", help="for folder: none, view, read or write")
+    p.add_argument("--delete", action="store_true", help="for folder ... write: also allow deleting")
+    p.add_argument("--phone", metavar="ID_OR_NAME", help="which phone (default: the only one)")
+    p.set_defaults(fn=cmd_policy)
     sub.add_parser("run", help="start the agent").set_defaults(fn=cmd_run)
     sub.add_parser("status").set_defaults(fn=cmd_status)
     sub.add_parser("check", help="test screen capture and the live screen step by step").set_defaults(fn=cmd_check)

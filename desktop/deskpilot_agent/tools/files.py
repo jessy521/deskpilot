@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 
+from .. import policy
 from .base import Tool, ToolResult
 
 
 class _PathTool(Tool):
-    def _resolve(self, path: str) -> Path:
+    need: ClassVar[policy.Level] = "read"  # what the phone's folder rules must allow (see policy.py)
+
+    def _resolve(self, path: str, need: policy.Level | None = None) -> Path:
         p = Path(path).expanduser()
         if not p.is_absolute():
             # Models often say "Desktop/x" meaning ~/Desktop/x, not relative to the agent's cwd
@@ -18,6 +22,7 @@ class _PathTool(Tool):
             raise PermissionError(f"{p} is outside allowed folders")
         if any(p.is_relative_to(b) for b in blocked):
             raise PermissionError(f"{p} is in a blocked folder")
+        policy.require(p, need or self.need)
         return p
 
 
@@ -28,12 +33,20 @@ class ListDir(_PathTool):
                   "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}},
                   "required": ["path"]}
     risk = "low"
+    need = "view"
 
     async def run(self, path: str, limit: int = 200) -> ToolResult:
         try:
             p = self._resolve(path)
+            rules = policy.current()
+            # hidden entries aren't listed; a hidden folder with an allowed folder inside it still is
+            entries = []
+            for e in p.iterdir():
+                real = e.resolve() if e.is_symlink() else e  # a link is judged by where it points
+                if rules.allows(real, "view") or (real.is_dir() and rules.opens_inside(real, "view")):
+                    entries.append(e)
             rows = []
-            for i, e in enumerate(sorted(p.iterdir(), key=lambda x: x.name.lower())):
+            for i, e in enumerate(sorted(entries, key=lambda x: x.name.lower())):
                 if i >= limit:
                     rows.append("… more entries truncated")
                     break
@@ -80,6 +93,7 @@ class WriteFile(_PathTool):
                                  "overwrite": {"type": "boolean"}},
                   "required": ["path", "content"]}
     risk = "medium"
+    need = "write"
 
     def risk_for(self, args: dict) -> str:
         return "high" if args.get("overwrite") else "medium"
@@ -106,6 +120,7 @@ class EditFile(_PathTool):
                                  "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}},
                   "required": ["path", "old_text", "new_text"]}
     risk = "medium"
+    need = "write"
 
     def approval_reason(self, args: dict) -> str | None:
         return f"Edit {Path(str(args.get('path', ''))).name}"
