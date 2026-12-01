@@ -44,9 +44,23 @@ confirmation. Anything a phone could type or click through take-over doesn't cou
 Rules live in `~/.deskpilot/policies.json` with its SHA-256 in the keychain; a file changed or deleted outside
 Lapwing locks every phone out of every folder until the rules are set again.
 
-Not covered yet (next phases): app rules, so the agent's UI and vision tools, take-over input and the live
-screen can still reach any app, including Finder or Explorer showing a hidden folder; requests from the phone
-to change its own rules; an editor in the desktop panel.
+**Apps** use the same levels: **none** (can't be opened; its windows are blacked out on the live screen and
+in the agent's screenshots; no input reaches it), **view** (visible, no clicks or typing), **read** (the agent
+may open it and read its controls), **write** (full control: the agent's clicks and typing, and take-over).
+Rules name an app by bundle id, Windows program or name (`lapwing policy app Spotify write`); others get
+`apps_default` (`lapwing policy apps-default view`). For any phone without full access, Lapwing's own windows
+are always `none` and Finder, File Explorer and terminals at most `view` (they'd reach any folder). Checks:
+`tools/appcheck.py` (open_app, app_control, media, open_url, ui_*, screen_click/scroll, screenshots),
+`RemoteControl.guard` in `stream/control.py` (take-over: the app under a click, the front app for typing; a
+drag that starts on a blocked app is dropped), and `_Grabber._hide` in `stream/screen.py` (the live screen).
+`appwin.py` says which app owns which window. Every phone watching sees the same stream, so an app hidden
+from any paired phone is hidden from all; rule changes reach the live screen within 2 s.
+
+Known gaps: an app at `write` reaches whatever it can reach itself (its Open dialog, a built-in terminal),
+so give `write` only to apps you'd let the phone use fully. Mission Control, App Exposé, the app switcher and
+Windows' Alt+Tab / Task View draw window thumbnails that aren't in the window list, so a hidden app can show
+there. Windows Hello and the Windows window lookups haven't been tested on a real PC yet. Not built yet:
+requests from the phone to change its own rules; an editor in the desktop panel.
 
 ## Accounts
 

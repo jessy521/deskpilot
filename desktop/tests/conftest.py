@@ -18,5 +18,6 @@ def isolated_policies(tmp_path, monkeypatch):
     monkeypatch.setattr(policy, "get_secret", secrets.get)
     monkeypatch.setattr(policy, "set_secret", secrets.__setitem__)
     monkeypatch.setattr(policy, "_cache", None)
+    monkeypatch.setattr(policy, "_screen", None)  # the live screen's cached view of every phone's rules
     policy.use_phone(None)
     return secrets

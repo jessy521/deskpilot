@@ -1,4 +1,4 @@
-"""Permission rules per paired phone: which folders it may see and change on this computer.
+"""Permission rules per paired phone: which folders and apps it may see and use on this computer.
 
 Each folder rule has a level, every level including the ones before it:
 
@@ -9,6 +9,14 @@ Each folder rule has a level, every level including the ones before it:
 
 The deepest matching rule wins ("~/Work" write, "~/Work/Contracts" read), anything no rule covers is
 `none`, and Settings.blocked_paths (~/.ssh, ~/.deskpilot, …) are off-limits whatever a rule says.
+
+Apps use the same levels: none (never opened, its windows blacked out on the live screen and in the agent's
+screenshots, no input reaches it), view (visible, but no clicks or typing reach it), read (the agent may open
+it and read its contents), write (full control: the agent's clicks and typing, and take-over). Rules name an
+app by bundle id (com.spotify.client), Windows program (spotify.exe) or name; unnamed apps get apps_default.
+Whatever level an app gets, Lapwing itself is always `none` for a restricted phone, and file managers and
+terminals are at most `view` (they'd show and change any folder): see CAPS. An app at `write` can still
+reach whatever it can reach itself (its Open dialog, a built-in terminal), so give `write` to apps you trust.
 
 Tools that can reach anything (run_shell, run_applescript, open_in_terminal, MCP servers) would get around
 folder rules, so they're off for a phone whose rules restrict anything (see Tool.bypasses_rules).
@@ -27,7 +35,9 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterable
+from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
@@ -66,21 +76,49 @@ NONE = FolderRule(level="none")
 FULL = FolderRule(level="write", delete=True)
 
 
+class AppRule(BaseModel):
+    level: Level
+    name: str = ""  # what people see; the key is what's matched
+
+
+# Most a restricted phone gets for these, whatever its rules say. Matched like rule keys (casefolded ids).
+LAPWING_IDS = ("lapwing", "lapwing panel", "lapwing.exe", "lapwingpanel.exe", "lapwing-cli.exe")
+LAPWING_BUNDLE = "com.jessy521.deskpilot"
+FILES_AND_TERMINALS = (
+    "com.apple.finder", "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "com.mitchellh.ghostty",
+    "net.kovidgoyal.kitty", "org.alacritty", "explorer.exe:cabinetwclass", "cmd.exe", "powershell.exe", "pwsh.exe",
+    "windowsterminal.exe", "wt.exe", "openconsole.exe", "conhost.exe")
+
+
+def cap_for(ids: set[str]) -> Level:
+    if ids & set(LAPWING_IDS) or any(i.startswith(LAPWING_BUNDLE) for i in ids):
+        return "none"
+    if ids & set(FILES_AND_TERMINALS):
+        return "view"
+    return "write"
+
+
 class Policy(BaseModel):
     preset: str = "custom"
     version: int = 0
-    full_access: bool = False  # no folder rules at all: everything Settings allows (how phones worked before)
+    full_access: bool = False  # no rules at all: every folder and app (how phones worked before)
     folders: dict[str, FolderRule] = Field(default_factory=dict)
+    apps: dict[str, AppRule] = Field(default_factory=dict)  # key: bundle id, Windows program or app name
+    apps_default: Level = "write"  # apps no rule names
 
-    @field_validator("folders", mode="before")
+    @field_validator("folders", "apps", mode="before")
     @classmethod
     def _short_form(cls, v: dict) -> dict:
         """Allow {"~/Work": "write"} as well as {"~/Work": {"level": "write", "delete": true}}."""
         return {k: {"level": r} if isinstance(r, str) else r for k, r in (v or {}).items()}
 
     # ---- looking up a path ----
-    def _rules(self) -> list[tuple[tuple[str, ...], FolderRule]]:
+    @cached_property
+    def _folder_keys(self) -> list[tuple[tuple[str, ...], FolderRule]]:
         return [(_key(_expand(p)), r) for p, r in self.folders.items()]
+
+    def _rules(self) -> list[tuple[tuple[str, ...], FolderRule]]:
+        return self._folder_keys
 
     def rule_for(self, path: Path) -> FolderRule:
         """The deepest rule containing `path` (an absolute, resolved path); `none` if no rule covers it."""
@@ -108,6 +146,20 @@ class Policy(BaseModel):
         """Only with full access may tools that get around folder rules (a shell, AppleScript, MCP) run."""
         return self.full_access
 
+    # ---- apps ----
+    def app_level(self, ids: Iterable[str]) -> Level:
+        """The level for an app known by these ids (bundle id, program, name; any case). The strictest rule
+        that names any of them, else apps_default; never above CAPS."""
+        if self.full_access:
+            return "write"
+        keys = {i.casefold() for i in ids if i}
+        named = [r.level for k, r in self.apps.items() if k.casefold() in keys]
+        level = min(named, key=rank) if named else self.apps_default
+        return min(level, cap_for(keys), key=rank)
+
+    def app_allows(self, ids: Iterable[str], need: Level) -> bool:
+        return rank(self.app_level(ids)) >= rank(need)
+
     # ---- for the agent ----
     def describe(self) -> str:
         """The rules in plain words for the agent's context. Hidden folders aren't named."""
@@ -121,9 +173,15 @@ class Policy(BaseModel):
                     "write": "read and change" + ("" if r.delete else ", no deleting")}[r.level]
             lines.append(f"- {_show(_expand(p))}: {what}")
         body = "\n".join(lines) or "- (no folders)"
+        how = {"view": "see on screen only (no clicking or typing)", "read": "open and read, no clicking or typing",
+               "write": "use fully"}
+        apps = [f"- {r.name or k}: {how[r.level]}" for k, r in sorted(self.apps.items()) if r.level != "none"]
+        other = "hidden" if self.apps_default == "none" else how[self.apps_default]
+        apps.append(f"- other apps: {other}; Finder/File Explorer and terminals: see on screen only")
         return ("Permission rules for this phone, set on the computer. You can't change them; never try to get "
                 "around them (another tool, a script, opening the folder in an app, a screenshot of it).\n"
-                f"Folders this phone may use:\n{body}\nEverything else is hidden. run_shell, run_applescript, "
+                f"Folders this phone may use:\n{body}\nEverything else is hidden.\nApps:\n" + "\n".join(apps) +
+                "\nHidden apps are blacked out in screenshots. run_shell, run_applescript, "
                 "open_in_terminal and MCP tools are off for this phone. If the user asks for something the rules "
                 "don't allow, say it's blocked by the permission rules on the computer, which only someone at "
                 "the computer can change (Lapwing panel or `lapwing policy`).\n")
@@ -148,13 +206,13 @@ def presets() -> dict[str, Policy]:
     return {
         "owner": Policy(preset="owner", full_access=True),
         "trusted": Policy(preset="trusted", folders={"~": "write"}),
-        "viewer": Policy(preset="viewer", folders={"~": "view"}),
-        "guest": Policy(preset="guest", folders={"~": "none", "~/Downloads/Lapwing": "write"}),
+        "viewer": Policy(preset="viewer", folders={"~": "view"}, apps_default="view"),
+        "guest": Policy(preset="guest", folders={"~": "none", "~/Downloads/Lapwing": "write"}, apps_default="view"),
     }
 
 
 OWNER = presets()["owner"]
-LOCKDOWN = Policy(preset="lockdown")  # no folders at all
+LOCKDOWN = Policy(preset="lockdown", apps_default="none")  # no folders, no apps
 
 
 # ---- storage ----
@@ -254,6 +312,66 @@ def require(path: Path, need: Level, phone_id: str | None = None, *, explicit: b
                           "(permission rules on the computer)")
 
 
+def require_app(ids: Iterable[str], need: Level, name: str, phone_id: str | None = None, *,
+                explicit: bool = False) -> None:
+    """Raise PermissionError if the phone may not do `need` with this app."""
+    pid = phone_id if explicit else _phone.get()
+    ids = list(ids)
+    level = for_phone(pid).app_level(ids)
+    if rank(level) >= rank(need):
+        return
+    from .approvals import audit
+
+    audit({"policy": "denied", "phone": pid, "app": name, "ids": ids, "need": need, "level": level})
+    if level == "none":
+        raise PermissionError(f"{name} isn't available to this phone (permission rules on the computer)")
+    what = {"view": "see it on screen", "read": "open and read it"}[level]
+    verb = {"read": "open or read it", "write": "click or type in it"}.get(need, "use it")
+    raise PermissionError(f"This phone may only {what} in {name}, not {verb} (permission rules on the computer)")
+
+
+# ---- the live screen and take-over: shared by every paired phone, so the strictest rules apply ----
+_screen: tuple[float, list[Policy]] | None = None
+SCREEN_TTL_S = 2.0  # rules changed on the computer reach the live screen within this
+
+
+def screen_policies() -> list[Policy]:
+    """The rules of every paired phone that hasn't full access ([] = nothing to hide or block)."""
+    global _screen
+    now = time.monotonic()
+    if _screen and now - _screen[0] < SCREEN_TTL_S:
+        return _screen[1]
+    try:
+        from .e2ee import load_phones
+
+        phones = list(load_phones())
+    except Exception:
+        log.exception("policy: can't read the paired phones")
+        phones = []
+    rules = [r for r in (for_phone(pid) for pid in phones) if not r.full_access]
+    _screen = (now, rules)
+    return rules
+
+
+def screen_app_level(ids: Iterable[str]) -> Level:
+    ids = list(ids)
+    return min((r.app_level(ids) for r in screen_policies()), key=rank, default="write")
+
+
+def input_blocked(phone_id: str | None, point: tuple[float, float] | None) -> str | None:
+    """Take-over: the name of the app this click (at point) or typing (point None: the front app) would reach,
+    if the phone's rules don't allow it there; None if it may go ahead."""
+    rules = for_phone(phone_id)
+    if rules.full_access:
+        return None
+    from . import appwin
+
+    w = appwin.at(*point) if point else appwin.front()
+    if w is None or rules.app_allows(w.ids, "write"):
+        return None
+    return w.name or "that app"
+
+
 def _level_words(level: str) -> str:
     return {"view": "see file names", "read": "read files", "write": "change files"}.get(level, level)
 
@@ -264,7 +382,14 @@ def loosening(old: Policy, new: Policy) -> list[str]:
 
     The level of any path is the level at its deepest rule, so comparing both policies at every folder
     either one names covers every path."""
-    found = ["full access to every folder and tool"] if new.full_access and not old.full_access else []
+    found = ["full access to every folder, app and tool"] if new.full_access and not old.full_access else []
+    if rank(new.app_level(["\0other"])) > rank(old.app_level(["\0other"])):
+        found.append(f"other apps: {old.apps_default} → {new.apps_default}")
+    names = {k.casefold(): r.name or k for k, r in (*old.apps.items(), *new.apps.items())}
+    for k in sorted(names):
+        a, b = old.app_level([k]), new.app_level([k])
+        if rank(b) > rank(a):
+            found.append(f"app {names[k]}: {a} → {b}")
     for p in sorted({str(_expand(k)) for k in (*old.folders, *new.folders)}):
         a, b = old.rule_for(Path(p)), new.rule_for(Path(p))
         if rank(b.level) > rank(a.level):
@@ -446,10 +571,11 @@ def _windows_hello(reason: str, check_only: bool = False) -> bool | None:
 def summary(policy: Policy) -> str:
     """One line per rule, for `lapwing policy` and the panel."""
     if policy.full_access:
-        return "  full access (every folder; shell, AppleScript and MCP tools still ask on the phone)"
-    if not policy.folders:
-        return "  (no folders)"
-    rows = []
+        return "  full access (every folder and app; shell, AppleScript and MCP tools still ask on the phone)"
+    rows = ["  folders:"] if policy.folders else ["  folders: (none)"]
     for p, r in sorted(policy.folders.items(), key=lambda kv: _key(_expand(kv[0]))):
-        rows.append(f"  {_show(_expand(p)):<40} {r.level}{' + delete' if r.delete else ''}")
+        rows.append(f"    {_show(_expand(p)):<40} {r.level}{' + delete' if r.delete else ''}")
+    rows.append(f"  apps: other apps {policy.apps_default}; Finder/Explorer and terminals at most view")
+    for k, r in sorted(policy.apps.items()):
+        rows.append(f"    {(r.name + ' (' + k + ')') if r.name and r.name != k else k:<40} {r.level}")
     return "\n".join(rows)

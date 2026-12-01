@@ -78,6 +78,8 @@ class OpenApp(Tool):
         app = await asyncio.to_thread(discovery.exact_app, name)
         if app is None:
             return ToolResult(False, await _suggestions(name), "not found")
+        if blocked := await _app_check(app.name, "read"):
+            return blocked
         if IS_WINDOWS:  # the Start-menu shortcut launches it (or focuses it, for single-instance apps)
             try:
                 await asyncio.to_thread(os.startfile, app.path)  # type: ignore[attr-defined]
@@ -173,6 +175,12 @@ class OpenURL(Tool):
     async def run(self, url: str, browser: str | None = None) -> ToolResult:
         if urlparse(url).scheme not in ("http", "https"):
             return ToolResult(False, "only http(s) URLs are allowed", "blocked")
+        from . import appcheck
+
+        try:  # opening a page uses the browser
+            await asyncio.to_thread(appcheck.browser, browser, "write")
+        except PermissionError as e:
+            return ToolResult(False, str(e), "blocked by rules")
         if IS_WINDOWS:
             if browser:
                 app = await asyncio.to_thread(discovery.exact_app, browser)
@@ -214,6 +222,17 @@ class OpenURL(Tool):
         return ToolResult(code == 0, out or f"opened {url}", f"opened {urlparse(url).netloc}")
 
 
+async def _app_check(name: str, need: str) -> ToolResult | None:
+    """None if this phone's rules allow `need` with the app, else the refusal (see policy.py)."""
+    from . import appcheck
+
+    try:
+        await asyncio.to_thread(appcheck.app_named, name, need)
+    except PermissionError as e:
+        return ToolResult(False, str(e).replace("\0playing", "media apps"), "blocked by rules")
+    return None
+
+
 class AppControl(Tool):
     name = "app_control"
     description = ("Manage running apps: 'list' running apps (and which is frontmost), or 'activate', "
@@ -234,6 +253,10 @@ class AppControl(Tool):
 
         # live list (NSWorkspace.runningApplications goes stale in this process; see discovery.running_apps)
         apps = await asyncio.to_thread(discovery.running_apps)
+        from .. import policy
+
+        rules = policy.current()  # apps hidden from this phone aren't listed
+        apps = [a for a in apps if rules.app_level((a.bundle_id, a.name)) != "none"]
         if action == "list":
             front_pid = await asyncio.to_thread(discovery.frontmost_pid)
             front = next((a.name for a in apps if a.pid == front_pid), "?")
@@ -246,6 +269,8 @@ class AppControl(Tool):
         if target is None:
             running = ", ".join(sorted(a.name for a in apps))
             return ToolResult(False, f"{name!r} is not running. Running apps: {running}", "not running")
+        if blocked := await _app_check(found.name, "read" if action == "activate" else "write"):
+            return blocked
         ok = {"activate": lambda: target.activateWithOptions_(0),
               "hide": target.hide,
               "quit": target.terminate}[action]()
@@ -283,6 +308,10 @@ class Media(Tool):
                   volume: int | None = None) -> ToolResult:
         if action not in MEDIA_ACTIONS:
             return ToolResult(False, f"unknown action {action!r}", "bad action")
+        if action not in VOLUME_ACTIONS:  # the computer's volume isn't an app's; playback is
+            player = app or ("\0playing" if IS_WINDOWS else "Spotify")  # Windows: whatever plays (other apps)
+            if blocked := await _app_check(player, "read" if action == "now_playing" else "write"):
+                return blocked
         if IS_WINDOWS:
             return await _windows_media(action, app, query, uri, volume)
         if r := _mac_only():

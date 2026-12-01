@@ -198,13 +198,15 @@ def policy_get(_: dict) -> dict:
         rules = policy.for_phone(p.id)
         out.append({"id": p.id, "name": p.name, "preset": rules.preset, "version": rules.version,
                     "unrestricted": rules.unrestricted(), "tampered": policy.load_all() is None,
-                    "folders": {k: r.model_dump() for k, r in rules.folders.items()}})
+                    "folders": {k: r.model_dump() for k, r in rules.folders.items()},
+                    "apps": {k: r.model_dump() for k, r in rules.apps.items()}, "apps_default": rules.apps_default})
     return {"phones": out, "presets": list(policy.presets()), "levels": list(policy.LEVELS),
             "phone_online": policy.phone_online()}
 
 
 def policy_set(args: dict) -> dict:
-    """{"phone", "preset"} or {"phone", "folders": {path: {level, delete}}}. Loosening asks for Touch ID /
+    """{"phone", "preset"} or {"phone", "folders": {path: {level, delete}}, "apps": {id: {level, name}},
+    "apps_default": level}. Loosening asks for Touch ID /
     Windows Hello; with no phone connected, the panel's own Save click is the confirmation."""
     from . import policy
 
@@ -216,7 +218,8 @@ def policy_set(args: dict) -> dict:
             raise ValueError(f"unknown preset {preset!r}")
         new = policy.presets()[preset]
     else:
-        new = policy.Policy(preset="custom", folders=args.get("folders") or {})
+        new = policy.Policy(preset="custom", folders=args.get("folders") or {}, apps=args.get("apps") or {},
+                            apps_default=args.get("apps_default") or "write")
     policy.change(pid, new, lambda why: policy.confirm_local(why, ask=lambda _: True))
     return policy_get({})
 

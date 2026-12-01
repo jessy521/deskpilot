@@ -51,6 +51,23 @@ def cmd_phones(args: argparse.Namespace) -> None:
         print(f"{p.id}  {p.name}")
 
 
+def _app_key(name: str) -> tuple[str, str]:
+    """What an app rule is stored under: the bundle id (macOS) or program (Windows) when the app can be
+    found, else its name; and the name people see."""
+    from . import appwin
+    from .osinfo import IS_WINDOWS
+    from .tools import discovery
+
+    ids = appwin.ids_for_name(name)
+    app = discovery.exact_app(name)
+    shown = app.name if app and app.kind == "app" else name
+    if IS_WINDOWS:
+        key = next((i for i in ids if i.endswith(".exe")), None)
+    else:
+        key = next((i for i in ids if i.count(".") >= 2 and " " not in i), None)  # com.spotify.client
+    return key or name.strip().casefold(), shown
+
+
 def cmd_policy(args: argparse.Namespace) -> None:
     """What each paired phone may see and change (see policy.py)."""
     from . import e2ee, policy
@@ -70,8 +87,8 @@ def cmd_policy(args: argparse.Namespace) -> None:
             if not phones:
                 print("No phones paired. Run `lapwing pair`.")
             if policy.load_all() is None:
-                print("⚠ The rules file was changed outside Lapwing: every phone is locked out of all folders. "
-                      "Set the rules again (e.g. `lapwing policy preset trusted`) or `lapwing policy reset`.\n")
+                print("⚠ The rules file was changed outside Lapwing: every phone is locked out of all folders and "
+                      "apps. Set the rules again (e.g. `lapwing policy preset trusted`) or `lapwing policy reset`.\n")
             for p in phones.values():
                 rules = policy.for_phone(p.id)
                 kind = "full access" if rules.unrestricted() else rules.preset
@@ -88,23 +105,43 @@ def cmd_policy(args: argparse.Namespace) -> None:
             return
         phone = _one_phone(phones, args.phone)
         current = policy.for_phone(phone.id)
+        # from full access, a first rule narrows one thing; the rest stays as it was (home: write + delete)
+        folders = {"~": policy.FULL} if current.full_access else dict(current.folders)
+        apps = dict(current.apps)
+        default = current.apps_default
+        levels = "|".join(policy.LEVELS)
         if args.action == "preset":
             if args.arg not in policy.presets():
                 raise SystemExit(f"Presets: {', '.join(policy.presets())}")
             new = policy.presets()[args.arg]
-        elif args.action == "folder":
-            if not args.arg or args.level not in policy.LEVELS:
-                raise SystemExit(f"Usage: lapwing policy folder PATH {{{'|'.join(policy.LEVELS)}}} [--delete]")
-            # from full access, a first rule narrows one folder; the rest of home stays as it was
-            base = {"~": policy.FULL} if current.full_access else current.folders
-            folders = {k: r for k, r in base.items() if policy._expand(k) != policy._expand(args.arg)}
-            folders[args.arg] = policy.FolderRule(level=args.level, delete=args.delete and args.level == "write")
-            new = policy.Policy(preset="custom", folders=folders)
-        else:  # unset
-            folders = {k: r for k, r in current.folders.items() if policy._expand(k) != policy._expand(args.arg)}
-            if len(folders) == len(current.folders):
-                raise SystemExit(f"{args.arg} has no rule of its own.")
-            new = policy.Policy(preset="custom", folders=folders)
+        else:
+            if args.action == "folder":
+                if not args.arg or args.level not in policy.LEVELS:
+                    raise SystemExit(f"Usage: lapwing policy folder PATH {{{levels}}} [--delete]")
+                folders = {k: r for k, r in folders.items() if policy._expand(k) != policy._expand(args.arg)}
+                folders[args.arg] = policy.FolderRule(level=args.level, delete=args.delete and args.level == "write")
+            elif args.action == "unset":
+                kept = {k: r for k, r in folders.items() if policy._expand(k) != policy._expand(args.arg or "")}
+                if len(kept) == len(folders):
+                    raise SystemExit(f"{args.arg} has no rule of its own.")
+                folders = kept
+            elif args.action == "app":
+                if not args.arg or args.level not in policy.LEVELS:
+                    raise SystemExit(f"Usage: lapwing policy app NAME {{{levels}}}")
+                key, name = _app_key(args.arg)
+                apps = {k: r for k, r in apps.items() if k.casefold() not in (key, args.arg.casefold())}
+                apps[key] = policy.AppRule(level=args.level, name=name)
+            elif args.action == "unset-app":
+                key, _ = _app_key(args.arg or "")
+                kept = {k: r for k, r in apps.items() if k.casefold() not in (key, (args.arg or "").casefold())}
+                if len(kept) == len(apps):
+                    raise SystemExit(f"{args.arg} has no rule of its own.")
+                apps = kept
+            else:  # apps-default
+                if args.arg not in policy.LEVELS:
+                    raise SystemExit(f"Usage: lapwing policy apps-default {{{levels}}}")
+                default = args.arg
+            new = policy.Policy(preset="custom", folders=folders, apps=apps, apps_default=default)
         saved = policy.change(phone.id, new, confirm)
     except policy.PolicyError as e:
         raise SystemExit(str(e)) from None
@@ -329,12 +366,15 @@ def main() -> None:
     p = sub.add_parser("phones", help="list paired phones, or remove one")
     p.add_argument("--remove", metavar="ID_OR_NAME")
     p.set_defaults(fn=cmd_phones)
-    p = sub.add_parser("policy", help="what each paired phone may see and change (folder rules)",
+    p = sub.add_parser("policy", help="what each paired phone may see and use (folder and app rules)",
                        description="show | preset {owner,trusted,viewer,guest} | folder PATH LEVEL [--delete] | "
-                                   "unset PATH | reset. Loosening needs Touch ID, or no phone connected.")
-    p.add_argument("action", nargs="?", default="show", choices=["show", "preset", "folder", "unset", "reset"])
-    p.add_argument("arg", nargs="?", help="preset name, or a folder path")
-    p.add_argument("level", nargs="?", help="for folder: none, view, read or write")
+                                   "unset PATH | app NAME LEVEL | unset-app NAME | apps-default LEVEL | reset. "
+                                   "Levels: none, view, read, write. Loosening needs Touch ID, or no phone "
+                                   "connected.")
+    p.add_argument("action", nargs="?", default="show",
+                   choices=["show", "preset", "folder", "unset", "app", "unset-app", "apps-default", "reset"])
+    p.add_argument("arg", nargs="?", help="preset name, folder path, app name, or the default app level")
+    p.add_argument("level", nargs="?", help="for folder and app: none, view, read or write")
     p.add_argument("--delete", action="store_true", help="for folder ... write: also allow deleting")
     p.add_argument("--phone", metavar="ID_OR_NAME", help="which phone (default: the only one)")
     p.set_defaults(fn=cmd_policy)

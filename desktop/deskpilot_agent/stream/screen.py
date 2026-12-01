@@ -83,6 +83,7 @@ class _Grabber:
         self.dxgi = None  # Windows: dxgi.DesktopCapture, the fast path (mss is the fallback)
         self._dxgi_ok = False  # Desktop Duplication worked once in this stream: worth retrying after a failure
         self._dxgi_retry = 0.0  # monotonic time of the next retry
+        self._hid: tuple = (None, None, None)  # last (frame, window layers, blacked-out frame)
 
     async def _call(self, fn):
         return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(self._ex, fn), self.timeout_s)
@@ -237,6 +238,30 @@ class _Grabber:
         return frame
 
     def _grab(self) -> bytes:
+        frame = self._grab_screen()
+        return frame if self.lock_view else self._hide(frame)
+
+    def _hide(self, frame: bytes) -> bytes:
+        """Black out windows of apps hidden from a paired phone (policy.py). Every phone watching sees the same
+        stream, so an app any phone may not see is hidden from all. Unchanged input gives the same object back,
+        so a still screen still costs nothing to send."""
+        from .. import appwin, policy
+
+        if not policy.screen_policies():
+            return frame
+        layers = appwin.hidden_layers(policy.screen_app_level)
+        if not layers:
+            return frame
+        if frame is self._hid[0] and layers == self._hid[1]:
+            return self._hid[2]
+        img = np.frombuffer(frame, np.uint8).reshape(self.h, self.w, 4).copy()
+        m = self.mon
+        appwin.black_out(img, layers, (m["left"], m["top"], m["width"], m["height"]))
+        out = img.tobytes()
+        self._hid = (frame, layers, out)
+        return out
+
+    def _grab_screen(self) -> bytes:
         if self.sck is not None:
             return self._grab_sck()
         if self.fallback:
@@ -483,8 +508,11 @@ class ScreenPublisher:
                 self._spawn(room.local_participant.publish_data(data, reliable=True, topic=STATE_TOPIC,
                                                                 destination_identities=dest))
 
+        from .. import policy
+
         control = RemoteControl(Display(mon["left"], mon["top"], mon["width"], mon["height"]),
-                                enabled=self.remote_control, on_state=publish_state)
+                                enabled=self.remote_control, on_state=publish_state,
+                                guard=policy.input_blocked)  # each phone's app rules (see policy.py)
 
         @room.on("data_received")
         def _on_data(packet: rtc.DataPacket) -> None:
@@ -509,7 +537,7 @@ class ScreenPublisher:
                 return
             if event.get("t") in ("ctl", "hello"):
                 control.on_state = lambda st, p=pid: publish_state(st, only=p)
-            control.handle(json.dumps(event))
+            control.handle(json.dumps(event), pid)
 
         def forward_unlock(box: str) -> None:
             from ..unlock import INPUT_REPLIES

@@ -171,8 +171,11 @@ def _grab_mss(max_width: int) -> Any:
 
 def grab(max_width: int = MAX_WIDTH) -> tuple[Any, Look]:
     """RGB array of the main display (at most max_width wide) and where that display is."""
+    from .appcheck import hide
+
     img = _grab_mac(max_width) if IS_MAC else _grab_mss(max_width)
-    return img, Look(*_main_display(), time.time())
+    look = Look(*_main_display(), time.time())
+    return hide(img, (look.left, look.top, look.width, look.height)), look  # apps hidden from this phone
 
 
 def encode(img: Any) -> bytes:
@@ -347,6 +350,17 @@ class _ScreenInput(Tool):
             return None
 
     @staticmethod
+    async def _app_allows(p: tuple[float, float]) -> ToolResult | None:
+        """Clicking, scrolling and typing need `write` on the app whose window is there."""
+        from . import appcheck
+
+        try:
+            await asyncio.to_thread(appcheck.at, p[0], p[1], "write")
+        except PermissionError as e:
+            return ToolResult(False, str(e), "blocked by rules")
+        return None
+
+    @staticmethod
     def _backend():
         from ..stream.control import default_backend
 
@@ -412,6 +426,8 @@ class ScreenClick(_ScreenInput):
         if look is None:
             return ToolResult(False, err, "not found" if "find" in err else "can't click")
         p = to_point(look, x, y)
+        if blocked := await self._app_allows(p):
+            return blocked
         btn = "right" if button == "right" else "left"
 
         def act() -> None:
@@ -464,6 +480,8 @@ class ScreenScroll(_ScreenInput):
             look = Look(*(await asyncio.to_thread(_main_display)), time.time())
             x = y = 500.0
         p = to_point(look, x, y)
+        if blocked := await self._app_allows(p):
+            return blocked
         pixels = int(max(0.1, min(float(amount), 3.0)) * look.height)
         # pixel scroll deltas: positive dy scrolls content down toward the top (wheel "up")
         dx, dy = {"up": (0, pixels), "down": (0, -pixels), "left": (pixels, 0), "right": (-pixels, 0)}[
