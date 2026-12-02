@@ -61,16 +61,22 @@ so give `write` only to apps you'd let the phone use fully. Mission Control, App
 Windows' Alt+Tab / Task View draw window thumbnails that aren't in the window list, so a hidden app can show
 there. Windows Hello and the Windows window lookups haven't been tested on a real PC yet.
 
+**Clipboard:** copy and paste work for every phone whatever its rules (not while paused), with two limits in
+`clipboard.py`: "paste" presses ⌘V / Ctrl+V only when the phone may use the front app fully (elsewhere the
+text is only copied), and text a password manager copied (marked `org.nspasteboard.ConcealedType` on macOS,
+`ExcludeClipboardContentFromMonitorProcessing` / `Clipboard Viewer Ignore` on Windows) goes only to a phone
+with full access. Neither counts toward pausing; both show in Activity.
+
 **Guarding:** each refusal counts against the phone; 5 within 10 minutes (`policy.PAUSE_AFTER`,
 `PAUSE_WINDOW_S`) **pause** it: everything is `none` (no folders, no apps, the live screen dark, no take-over),
 the running task stops, the phone is told, and the computer shows a notification. Refusals of take-over input
 come from the screen process (`{"ev": "denied"}`). Pausing is tightening; resuming is loosening.
 
-**Managing rules:** the panel's Permissions page edits each phone's preset, folders, apps and default; pauses
-and resumes phones; and answers requests. The phone gets its own rules as `policy.state` (no hidden names) to
-show what it may do, and can ask for a preset or to be resumed (`policy.request`): stricter applies at once,
-more access waits in `~/.deskpilot/policy_requests.json` for someone at the computer (with a notification
-there). Approving needs the same confirmation as any loosening.
+**Managing rules:** only on the computer. The panel's Permissions page (Lapwing menu → Permissions…) edits
+each phone's preset, folders, apps (searching the apps installed here) and default, and pauses or resumes it;
+`lapwing policy` does the same from a terminal. The phone gets its own rules as `policy.state` (without the
+names of hidden folders and apps) and shows them read-only, with what it can and can't do; it has no way to
+ask for or change anything.
 
 ## Accounts
 

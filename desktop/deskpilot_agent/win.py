@@ -48,6 +48,7 @@ def _user32():
         u.IsClipboardFormatAvailable.argtypes, u.IsClipboardFormatAvailable.restype = [w.UINT], w.BOOL
         u.GetClipboardData.argtypes, u.GetClipboardData.restype = [w.UINT], w.HANDLE
         u.SetClipboardData.argtypes, u.SetClipboardData.restype = [w.UINT, w.HANDLE], w.HANDLE
+        u.RegisterClipboardFormatW.argtypes, u.RegisterClipboardFormatW.restype = [w.LPCWSTR], w.UINT
         _dlls["user32"] = u
     return _dlls["user32"]
 
@@ -328,6 +329,16 @@ def clipboard_text() -> str | None:
             k.GlobalUnlock(h)
     finally:
         u.CloseClipboard()
+
+
+# formats password managers (1Password, Bitwarden, KeePass…) add to mark a copied secret: clipboard
+# history and sync tools are asked to leave it alone
+SECRET_FORMATS = ("ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore")
+
+
+def clipboard_is_secret() -> bool:
+    u = _user32()
+    return any(u.IsClipboardFormatAvailable(f) for f in map(u.RegisterClipboardFormatW, SECRET_FORMATS) if f)
 
 
 def set_clipboard_text(s: str) -> bool:

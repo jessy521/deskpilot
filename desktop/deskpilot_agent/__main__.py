@@ -51,6 +51,16 @@ def cmd_phones(args: argparse.Namespace) -> None:
         print(f"{p.id}  {p.name}")
 
 
+def _shortcut_exe(lnk: str) -> str | None:
+    """Windows: the program a .lnk shortcut starts, as a rule key (spotify.exe)."""
+    from . import win
+
+    q = "'" + lnk.replace("'", "''") + "'"
+    code, out = win.powershell(f"(New-Object -ComObject WScript.Shell).CreateShortcut({q}).TargetPath")
+    exe = out.strip().rsplit("\\", 1)[-1].casefold()
+    return exe if code == 0 and exe.endswith(".exe") else None
+
+
 def _app_key(name: str) -> tuple[str, str]:
     """What an app rule is stored under: the bundle id (macOS) or program (Windows) when the app can be
     found, else its name; and the name people see."""
@@ -63,6 +73,8 @@ def _app_key(name: str) -> tuple[str, str]:
     shown = app.name if app and app.kind == "app" else name
     if IS_WINDOWS:
         key = next((i for i in ids if i.endswith(".exe")), None)
+        if key is None and app is not None and app.path.lower().endswith(".lnk"):
+            key = _shortcut_exe(app.path)  # not running: the program its Start-menu shortcut opens
     else:
         key = next((i for i in ids if i.count(".") >= 2 and " " not in i), None)  # com.spotify.client
     return key or name.strip().casefold(), shown

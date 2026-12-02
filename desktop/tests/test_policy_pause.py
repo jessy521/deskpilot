@@ -1,4 +1,4 @@
-"""Pausing a phone after repeated refusals, requests from the phone, and what the phone is told."""
+"""Pausing a phone after repeated refusals, and what the phone is told (it can't change its rules)."""
 from pathlib import Path
 
 import pytest
@@ -62,44 +62,6 @@ def test_resuming_needs_the_computer(rules):
     assert not policy.for_phone(PHONE).paused and "resume" in asked[0]
 
 
-# ---- requests from the phone ----
-STRICTER = Policy(preset="stricter", folders={"~": "none"}, apps_default="none")
-
-
-def test_a_stricter_request_applies_at_once(rules):
-    state, _ = policy.request_change(PHONE, STRICTER)
-    assert state == "applied" and policy.for_phone(PHONE).preset == "stricter"
-    assert policy.pending_requests() == []
-
-
-def test_a_looser_request_waits_and_only_the_computer_can_grant_it(rules):
-    state, req = policy.request_change(PHONE, policy.presets()["owner"], note="need my files", phone_name="Pixel")
-    assert state == "pending" and policy.for_phone(PHONE).preset != "owner"
-    assert [r["id"] for r in policy.pending_requests(PHONE)] == [req["id"]]
-    with pytest.raises(PolicyError):
-        policy.answer_request(req["id"], True, lambda why: False)
-    assert policy.pending_requests(PHONE)  # still waiting after a failed confirmation
-    policy.answer_request(req["id"], True, lambda why: True)
-    assert policy.for_phone(PHONE).full_access and policy.pending_requests() == []
-
-
-def test_declining_changes_nothing(rules):
-    _, req = policy.request_change(PHONE, policy.presets()["owner"])
-    assert policy.answer_request(req["id"], False, lambda why: pytest.fail("asked")) is None
-    assert not policy.for_phone(PHONE).full_access
-    assert policy.pending_requests() == []
-
-
-def test_a_request_never_resumes_a_paused_phone(rules):
-    policy.pause(PHONE, "test")
-    state, _ = policy.request_change(PHONE, STRICTER)  # stricter rules: applied...
-    assert state == "applied" and policy.for_phone(PHONE).paused  # ...but still paused
-    req = policy.ask_resume(PHONE, "sorry")
-    assert policy.pending_requests(PHONE)[0]["changes"] == ["resume after being paused"]
-    policy.answer_request(req["id"], True, lambda why: True)
-    assert not policy.for_phone(PHONE).paused
-
-
 # ---- what the phone is told ----
 def test_the_phone_sees_its_rules_without_hidden_names(rules):
     v = policy.phone_view(PHONE)
@@ -133,18 +95,19 @@ def runtime():
     return rt
 
 
-async def test_a_paused_phone_is_refused_but_may_ask(rules):
+async def test_a_paused_phone_is_refused(rules):
     policy.pause(PHONE, "test")
     rt = runtime()
     await rt.on_message({"type": "chat.user", "payload": {"text": "hi"}, "phone": PHONE})
     assert rt.link.sent[-1][0] == "error" and rt.link.sent[-1][1]["code"] == "paused"
-    assert "chat.user" in PAUSED_REFUSES and "policy.request" not in PAUSED_REFUSES
-    rt._bg_task = lambda coro: coro.close()  # no notification on the computer in tests
-    await rt.on_message({"type": "policy.request", "payload": {"resume": True, "note": "oops"}, "phone": PHONE})
-    status = next(p for t, p, _ in rt.link.sent if t == "policy.request.status")
-    assert status["state"] == "pending"
-    state = next(p for t, p, _ in rt.link.sent if t == "policy.state")
-    assert state["paused"] and state["pending"]
+    assert "chat.user" in PAUSED_REFUSES and "stream.start" in PAUSED_REFUSES
+
+
+async def test_a_phone_cant_change_its_own_rules(rules):
+    """Rules are set on the computer only: a phone asking for anything is ignored."""
+    rt = runtime()
+    await rt.on_message({"type": "policy.request", "payload": {"preset": "owner"}, "phone": PHONE})
+    assert rt.link.sent == [] and not policy.for_phone(PHONE).full_access
 
 
 async def test_rule_changes_reach_the_phone_once(rules):
@@ -184,3 +147,12 @@ async def test_refusals_dont_count_for_a_full_access_phone(monkeypatch):
 
 def test_the_agent_is_told_to_report_refusals(rules):
     assert "report_rules_refusal" in policy.for_phone(PHONE).describe()
+
+
+def test_resuming_lists_only_what_really_loosens(rules):
+    policy.pause(PHONE, "test")
+    paused = policy.for_phone(PHONE)
+    unpaused = paused.model_copy(update={"paused": False, "paused_reason": ""})
+    assert policy.loosening(paused, unpaused) == ["resume after being paused"]
+    more = Policy.model_validate({**unpaused.model_dump(), "apps_default": "write"})
+    assert policy.loosening(paused, more) == ["resume after being paused", "other apps: view → write"]

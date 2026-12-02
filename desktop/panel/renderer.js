@@ -264,16 +264,9 @@ const pages = {
     if (!r.phones.length) {
       return group('', [el('div', { class: 'empty', text: 'Pair a phone first. Then choose here what it may see and use on this computer.' })]);
     }
-    const out = [];
+    const out = [levelGuide()];
     if (r.tampered) {
       out.push(el('div', { class: 'notice alert' }, el('span', { text: 'The rules file was changed outside Lapwing, so every phone is locked out of all folders and apps. Choose the rules again below.' })));
-    }
-    if (r.requests.length) {
-      out.push(...group('Requests from phones', r.requests.map((q) => row(
-        el('div', {}, el('div', { text: `${q.phone_name || 'A phone'} asks for more access` }),
-          el('div', { class: 'sub', text: `${q.changes.join(' · ')}${q.note ? ` — “${q.note}”` : ''} · ${when(q.at)}` })),
-        [btn('Decline', () => answer(q, false)), btn('Approve…', () => answer(q, true), 'default')],
-        { cls: 'request' }))));
     }
     for (const p of r.phones) out.push(...phoneRules(p, r));
     out.push(el('div', { class: 'group-foot', text: confirmHint(r) }));
@@ -394,9 +387,26 @@ const LEVEL_NAMES = {
   folder: { none: 'Hidden', view: 'See names', read: 'Read', write: 'Change' },
   app: { none: 'Hidden', view: 'See only', read: 'Open and read', write: 'Use fully' },
 };
+// what each level lets the phone (and the agent working for it) do, in plain words
+const LEVEL_HELP = {
+  folder: {
+    none: 'Invisible to the phone: not listed, not searched, not opened.',
+    view: 'Sees the names, sizes and dates of files here, but can’t open them.',
+    read: 'Opens and reads files here, and can have them sent to the phone. Can’t change anything.',
+    write: 'Reads, creates, edits, renames and moves files here.',
+  },
+  app: {
+    none: 'Blacked out on the live screen and in screenshots. The agent and take-over can’t touch it.',
+    view: 'Visible on the screen, but no clicking or typing in it, and the agent can’t read inside it.',
+    read: 'The agent can open it and read what’s in its window. No clicking or typing.',
+    write: 'Click, type and use it like you would, from the agent or by taking control.',
+  },
+};
+const DELETE_HELP = 'Also allow deleting files here. Unticked, nothing here can be deleted.';
 const PRESETS = [['owner', 'Full access'], ['trusted', 'Trusted'], ['viewer', 'View only'], ['guest', 'Guest']];
 const PRESET_HELP = {
-  owner: 'Every folder and app. The shell and scripts still ask on the phone first.',
+  owner: 'Every folder and app, plus commands and scripts (those still ask on the phone before they run).',
+  custom: 'Your own folder and app rules, below.',
   trusted: 'Change files in your home folder (no deleting) and use any app. No shell or scripts.',
   viewer: 'See file names and the screen; no clicking, typing or changing anything.',
   guest: 'Only Downloads/Lapwing, for files sent from the phone. Apps can be seen, not used.',
@@ -429,11 +439,28 @@ async function confirmed(btnEl, work, waitText) {
   }
 }
 
-async function answer(q, approve) {
-  if (await confirmed(null, () => api('policy_answer', { id: q.id, approve }))) {
-    toast(approve ? `${q.phone_name || 'The phone'} has the access it asked for` : 'Request declined');
-  }
-  show('permissions', { quiet: true });
+// the legend at the top of the Permissions page: what each choice means
+function levelGuide() {
+  const table = (title, kind, extra) => el('div', { class: 'guide-col' }, el('div', { class: 'guide-title', text: title }),
+    ...Object.entries(LEVEL_NAMES[kind]).map(([v, name]) => el('div', { class: 'guide-row' },
+      el('div', { class: 'guide-name', text: name }), el('div', { class: 'guide-text', text: LEVEL_HELP[kind][v] }))),
+    ...(extra ? [extra] : []));
+  const presets = el('div', { class: 'guide-col' }, el('div', { class: 'guide-title', text: 'Access' }),
+    ...PRESETS.map(([k, name]) => el('div', { class: 'guide-row' },
+      el('div', { class: 'guide-name', text: name }), el('div', { class: 'guide-text', text: PRESET_HELP[k] }))));
+  const d = el('details', { class: 'guide' },
+    el('summary', { text: 'What do Hidden, See names, Read, Change and the rest mean?' }),
+    el('div', { class: 'guide-body' },
+      presets,
+      table('Folders', 'folder', el('div', { class: 'guide-row' }, el('div', { class: 'guide-name', text: '+ Delete' }),
+        el('div', { class: 'guide-text', text: 'With Change, may also delete files there. Without it, nothing can be deleted.' }))),
+      table('Apps', 'app'),
+      el('div', { class: 'guide-note', text: 'A folder inside another follows its own rule, so you can open ~/Documents for reading and hide ~/Documents/Private. '
+        + 'Folders and apps that aren’t listed are hidden. Commands, scripts and terminal tools work only with Full access, since they could get around every rule. '
+        + 'Whatever you choose, the agent checks it before every action and refuses what isn’t allowed; after 5 refusals in 10 minutes the phone is paused.' })));
+  try { d.open = localStorage.getItem('guideOpen') !== '0'; } catch { d.open = true; }
+  d.addEventListener('toggle', () => { try { localStorage.setItem('guideOpen', d.open ? '1' : '0'); } catch { /* fine */ } });
+  return d;
 }
 
 function phoneRules(p, r) {
@@ -458,7 +485,7 @@ function phoneRules(p, r) {
       show('permissions', { quiet: true });
     },
   })));
-  out.push(...group('Access', [row(seg, null, { sub: PRESET_HELP[current] || 'Your own folder and app rules, below.' })]));
+  out.push(...group('Access', [row(seg, null, { sub: PRESET_HELP[current] || PRESET_HELP.custom })]));
   if (p.full_access) {
     out.push(el('div', { class: 'actions' }, btn('Pause this phone', async (ev) => {
       if (await confirmed(ev.target, () => api('policy_pause', { phone: p.id }))) toast(`${p.name} is paused`);
@@ -477,38 +504,56 @@ function phoneRules(p, r) {
   const folderRows = el('div', { class: 'group' });
   const drawFolders = () => folderRows.replaceChildren(...Object.keys(draft.folders).sort().map((path) => {
     const rule = draft.folders[path];
-    const del = el('input', { type: 'checkbox', onchange: () => { rule.delete = del.checked; dirty(); } });
+    const del = el('input', { type: 'checkbox', onchange: () => { rule.delete = del.checked; dirty(); drawFolders(); } });
     del.checked = !!rule.delete;
     return row(el('div', { class: 'mono selectable', text: path === '~' ? 'Home folder (~)' : path }), [
-      rule.level === 'write' ? el('label', { class: 'check' }, del, 'Delete') : null,
+      rule.level === 'write' ? el('label', { class: 'check', title: DELETE_HELP }, del, 'Delete') : null,
       levelSelect('folder', rule.level, (v) => { rule.level = v; if (v !== 'write') rule.delete = false; dirty(); drawFolders(); }),
       el('button', { class: 'icon-btn', text: '✕', title: 'Remove this rule', onclick: () => { delete draft.folders[path]; dirty(); drawFolders(); } }),
-    ].filter(Boolean));
+    ].filter(Boolean), { sub: LEVEL_HELP.folder[rule.level] + (rule.level === 'write' ? rule.delete ? ' Can delete too.' : ' No deleting.' : '') });
   }), ...(Object.keys(draft.folders).length ? [] : [el('div', { class: 'empty', text: 'No folders: the phone sees none.' })]));
   drawFolders();
 
   const appRows = el('div', { class: 'group' });
   const drawApps = () => appRows.replaceChildren(
     ...Object.entries(draft.apps).sort((a, b) => (a[1].name || a[0]).localeCompare(b[1].name || b[0])).map(([key, rule]) =>
-      row(rule.name || key, [
-        levelSelect('app', rule.level, (v) => { rule.level = v; dirty(); }),
+      row(el('div', { text: rule.name || key, title: key }), [
+        levelSelect('app', rule.level, (v) => { rule.level = v; dirty(); drawApps(); }),
         el('button', { class: 'icon-btn', text: '✕', title: 'Remove this rule', onclick: () => { delete draft.apps[key]; dirty(); drawApps(); } }),
-      ], { sub: rule.name && rule.name !== key ? key : undefined })),
-    row('Every other app', levelSelect('app', draft.apps_default, (v) => { draft.apps_default = v; dirty(); }),
-      { sub: 'Finder, File Explorer and terminals are never more than “See only” for a phone with rules; Lapwing itself is always hidden.' }));
+      ], { sub: LEVEL_HELP.app[rule.level] })),
+    row('Every other app', levelSelect('app', draft.apps_default, (v) => { draft.apps_default = v; dirty(); drawApps(); }),
+      { sub: LEVEL_HELP.app[draft.apps_default] + ' Finder, File Explorer and terminals are never more than “See only” here; Lapwing itself is always hidden.' }));
   drawApps();
 
-  const appName = el('input', { type: 'text', placeholder: 'App name, e.g. Spotify', class: 'wide' });
-  const addApp = async () => {
-    if (!appName.value.trim()) return;
+  // type a name: apps installed on this computer that match, to pick from
+  const appName = el('input', { type: 'text', placeholder: 'Search apps on this computer, e.g. Spotify', class: 'wide' });
+  const matches = el('div', { class: 'group hidden' });
+  const addApp = async (pick) => {
     try {
-      const { key, name } = await api('policy_app_key', { name: appName.value });
-      draft.apps[key] = { level: 'view', name };
+      const { key, name } = pick || await api('policy_app_key', { name: appName.value });
+      draft.apps[key] = draft.apps[key] || { level: 'view', name };
       appName.value = '';
+      matches.classList.add('hidden');
       dirty(); drawApps();
     } catch (e) { toast(e.message, 6000); }
   };
-  appName.addEventListener('keydown', (e) => { if (e.key === 'Enter') addApp(); });
+  const search = async () => {
+    const q = appName.value.trim();
+    if (!q) { matches.classList.add('hidden'); return; }
+    let found = [];
+    try { ({ apps: found } = await window.lapwing.call('policy_app_search', { query: q }).then((r) => r.result || { apps: [] })); } catch { /* typed on */ }
+    if (appName.value.trim() !== q) return;  // typed more meanwhile
+    matches.replaceChildren(...(found.length
+      ? found.map((a) => row(a.name, draft.apps[a.key] ? el('span', { class: 'muted', text: 'Added' }) : btn('Add', () => addApp(a)),
+        { sub: a.key !== a.name.toLowerCase() ? a.key : undefined, cls: 'link' }))
+      : [el('div', { class: 'empty', text: `No installed app matches “${q}”. Press Add to add it by name anyway.` })]));
+    matches.classList.remove('hidden');
+  };
+  appName.addEventListener('input', () => { clearTimeout(appName.t); appName.t = setTimeout(search, 150); });
+  appName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && appName.value.trim()) addApp();
+    if (e.key === 'Escape') matches.classList.add('hidden');
+  });
 
   out.push(
     el('div', { class: 'group-title', text: 'Folders' }), folderRows,
@@ -519,7 +564,7 @@ function phoneRules(p, r) {
       dirty(); drawFolders();
     })),
     el('div', { class: 'group-title', text: 'Apps' }), appRows,
-    el('div', { class: 'actions' }, appName, btn('Add app', addApp)),
+    el('div', { class: 'actions' }, appName, btn('Add', () => appName.value.trim() && addApp())), matches,
     el('div', { class: 'actions' },
       btn('Pause this phone', async (ev) => {
         if (await confirmed(ev.target, () => api('policy_pause', { phone: p.id }))) toast(`${p.name} is paused`);
@@ -534,7 +579,9 @@ function policyRow(e) {
   const kinds = { denied: ['bad', 'Blocked'], changed: ['ok', 'Rules changed'], requested: ['warn', 'Asked for more'] };
   const [kind, label] = kinds[e.policy] || ['warn', e.policy];
   const what = e.policy === 'denied'
-    ? e.asked ? `Asked the agent: ${e.asked}`
+    ? e.via === 'clipboard paste' ? `Paste into ${e.app}: copied, not pasted`
+      : e.via === 'clipboard' ? 'Clipboard held a password: not sent to the phone'
+      : e.asked ? `Asked the agent: ${e.asked}`
       : `${e.need ? e.need + ' ' : ''}${e.path || e.app || e.tool || ''}${e.via ? ` (${e.via})` : ''}`
     : e.policy === 'changed' ? (e.loosened && e.loosened.length ? `More access: ${e.loosened.join(' · ')}` : `Stricter or same${e.preset ? ` · ${e.preset}` : ''}`)
       : (e.changes || []).join(' · ');

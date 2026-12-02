@@ -29,8 +29,7 @@ Pausing: a phone that's refused PAUSE_AFTER times within PAUSE_WINDOW_S is pause
 it (no folders, no apps, the live screen blacked out, no take-over) until someone at the computer resumes it.
 Pausing is tightening; resuming is loosening.
 
-Requests: a phone may ask for different rules (request_change). Stricter ones apply at once; anything looser
-waits in ~/.deskpilot/policy_requests.json until someone at the computer approves it in the panel.
+All rules are set on the computer (panel or `lapwing policy`); a phone only sees its own (phone_view).
 
 Storage: ~/.deskpilot/policies.json (the agent can't touch ~/.deskpilot), and its SHA-256 in the keychain.
 A file that was changed, replaced or deleted behind Lapwing's back locks every phone out of every folder.
@@ -402,13 +401,15 @@ def loosening(old: Policy, new: Policy) -> list[str]:
 
     The level of any path is the level at its deepest rule, so comparing both policies at every folder
     either one names covers every path."""
-    found = ["full access to every folder, app and tool"] if new.full_access and not old.full_access else []
-    if old.paused and not new.paused:
-        found.append("resume after being paused")
     if new.paused:  # nothing is allowed while paused, whatever else changes
         return []
-    if rank(new.app_level(["\0other"])) > rank(old.app_level(["\0other"])):
-        found.append(f"other apps: {old.apps_default} → {new.apps_default}")
+    if old.paused:  # resuming, plus whatever the rules themselves loosen (not "everything", as paused hides all)
+        rules = Policy.model_validate({**old.model_dump(), "paused": False, "paused_reason": ""})
+        return ["resume after being paused", *loosening(rules, new)]
+    found = ["full access to every folder, app and tool"] if new.full_access and not old.full_access else []
+    a, b = old.app_level(["\0other"]), new.app_level(["\0other"])
+    if rank(b) > rank(a):
+        found.append(f"other apps: {a} → {b}")
     names = {k.casefold(): r.name or k for k, r in (*old.apps.items(), *new.apps.items())}
     for k in sorted(names):
         a, b = old.app_level([k]), new.app_level([k])
@@ -496,80 +497,10 @@ def resume(phone_id: str, confirm: Callable[[str], bool]) -> Policy:
     return change(phone_id, current.model_copy(update={"paused": False, "paused_reason": ""}), confirm)
 
 
-# ---- requests from the phone ----
-REQUESTS_PATH = HOME / "policy_requests.json"
-
-
-def _load_requests() -> list[dict]:
-    try:
-        data = json.loads(REQUESTS_PATH.read_text())
-        return data if isinstance(data, list) else []
-    except (OSError, ValueError):
-        return []
-
-
-def _save_requests(reqs: list[dict]) -> None:
-    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-    REQUESTS_PATH.write_text(json.dumps(reqs[-50:], indent=2))
-
-
-def pending_requests(phone_id: str | None = None) -> list[dict]:
-    return [r for r in _load_requests() if phone_id is None or r.get("phone") == phone_id]
-
-
-def request_change(phone_id: str, new: Policy, note: str = "", phone_name: str = "") -> tuple[str, dict]:
-    """A phone asks for these rules. Stricter (or the same): applied now → ("applied", {}). Looser: waits for
-    someone at the computer → ("pending", request). A newer request from the same phone replaces the older."""
-    import uuid
-
-    now = for_phone(phone_id)  # a request never resumes a paused phone by itself
-    new = Policy.model_validate({**new.model_dump(), "paused": now.paused, "paused_reason": now.paused_reason})
-    more = loosening(for_phone(phone_id), new)
-    if not more and load_all() is not None:
-        change(phone_id, new, lambda _w: False)
-        return "applied", {}
-    req = {"id": uuid.uuid4().hex[:12], "phone": phone_id, "phone_name": phone_name[:60], "at": time.time(),
-           "changes": more or ["set the rules again after the rules file was changed"], "note": note[:300],
-           "policy": new.model_dump()}
-    _save_requests([r for r in _load_requests() if r.get("phone") != phone_id] + [req])
-    from .approvals import audit
-
-    audit({"policy": "requested", "phone": phone_id, "changes": req["changes"]})
-    return "pending", req
-
-
-def ask_resume(phone_id: str, note: str = "", phone_name: str = "") -> dict:
-    """A paused phone asks to be resumed: always waits for the computer."""
-    import uuid
-
-    req = {"id": uuid.uuid4().hex[:12], "phone": phone_id, "phone_name": phone_name[:60], "at": time.time(),
-           "changes": ["resume after being paused"], "note": note[:300], "resume": True}
-    _save_requests([r for r in _load_requests() if r.get("phone") != phone_id] + [req])
-    return req
-
-
-def answer_request(req_id: str, approve: bool, confirm: Callable[[str], bool]) -> Policy | None:
-    """Approve (needs confirm, like any loosening) or decline a waiting request."""
-    reqs = _load_requests()
-    req = next((r for r in reqs if r.get("id") == req_id), None)
-    if req is None:
-        raise PolicyError("that request is no longer waiting")
-    saved = None
-    if approve:
-        if req.get("resume"):
-            saved = resume(req["phone"], confirm)
-        else:
-            now = for_phone(req["phone"])  # approving rules doesn't resume a paused phone: that's its own step
-            new = Policy.model_validate({**req["policy"], "paused": now.paused, "paused_reason": now.paused_reason})
-            saved = change(req["phone"], new, confirm)
-    _save_requests([r for r in _load_requests() if r.get("id") != req_id])
-    return saved
-
-
 # ---- what the phone is told about its own rules ----
 def phone_view(phone_id: str, remote_control: bool = True) -> dict:
-    """policy.state for the phone: its rules without the names of hidden folders and apps, what it can do,
-    and its waiting requests."""
+    """policy.state for the phone (shown, never changed there): its rules without the names of hidden folders
+    and apps, and what it can do."""
     from .transfer import inbox
 
     r = for_phone(phone_id)
@@ -583,8 +514,6 @@ def phone_view(phone_id: str, remote_control: bool = True) -> dict:
         "can": {"chat": not r.paused, "take_over": remote_control and can_input and not r.paused,
                 "send_files": r.allows(inbox().resolve(), "write"), "watch": not r.paused,
                 "shell": r.unrestricted()},
-        "pending": [{"id": q["id"], "changes": q["changes"], "at": q["at"]} for q in pending_requests(phone_id)],
-        "presets": list(presets()),
     }
 
 

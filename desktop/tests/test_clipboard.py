@@ -7,6 +7,13 @@ from deskpilot_agent import clipboard
 class FakeBoard:
     def __init__(self, text=None):
         self.text, self.count, self.pasted = text, 1, 0
+        self.secret, self.front_blocked = False, None
+
+    def is_secret(self):
+        return self.secret
+
+    def paste_blocked(self, phone):
+        return self.front_blocked
 
     def read(self):
         return self.text
@@ -23,7 +30,7 @@ class FakeBoard:
 @pytest.fixture
 def board(monkeypatch):
     b = FakeBoard()
-    for name in ("read", "write", "press_paste"):
+    for name in ("read", "write", "press_paste", "is_secret", "paste_blocked"):
         monkeypatch.setattr(clipboard, name, getattr(b, name))
     monkeypatch.setattr(clipboard, "available", lambda: True)
     return b
@@ -74,3 +81,30 @@ async def test_turned_off_in_settings(board):
     await clipboard.ClipboardSync(rec, enabled=False).handle("clipboard.get", {}, "s", "p1")
     assert rec.sent[-1][1]["ok"] is False and "turned off" in rec.sent[-1][1]["error"]
 
+
+
+async def test_paste_only_presses_paste_where_the_phone_may_type(board):
+    board.front_blocked = "Mail"
+    rec = Recorder()
+    await clipboard.ClipboardSync(rec).handle("clipboard.set", {"text": "x", "paste": True}, "s", "p1")
+    status = rec.sent[-1][1]
+    assert board.text == "x" and board.pasted == 0  # copied, not pasted
+    assert status["ok"] is True and status["pasted"] is False and "Mail" in status["error"]
+
+
+async def test_a_copied_password_goes_only_to_a_phone_with_full_access(board, monkeypatch):
+    from deskpilot_agent import policy
+    from deskpilot_agent.policy import Policy
+
+    board.text, board.secret = "hunter2", True
+    policy.save_all({"guest": Policy(folders={"~/Downloads": "read"}), "owner": policy.OWNER})
+    rec = Recorder()
+    sync = clipboard.ClipboardSync(rec)
+    await sync.handle("clipboard.get", {}, "s", "guest")
+    assert rec.sent[-1][0] == "clipboard.status" and "password" in rec.sent[-1][1]["error"]
+    assert all("hunter2" not in str(m) for m in rec.sent)
+    await sync.handle("clipboard.get", {}, "s", "owner")
+    assert rec.sent[-1] == ("clipboard.text", {"text": "hunter2", "reason": "requested", "cut": False}, ["owner"])
+    board.secret = False
+    await sync.handle("clipboard.get", {}, "s", "guest")  # ordinary text: every phone
+    assert rec.sent[-1][0] == "clipboard.text"

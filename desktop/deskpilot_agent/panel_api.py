@@ -190,7 +190,7 @@ def remove_phone(args: dict) -> dict:
 
 
 def policy_get(_: dict) -> dict:
-    """Each paired phone's permission rules, waiting requests from phones, and what to choose from."""
+    """Each paired phone's permission rules, and what to choose from."""
     from . import e2ee, policy
 
     out = []
@@ -201,9 +201,7 @@ def policy_get(_: dict) -> dict:
                     "full_access": rules.full_access, "paused": rules.paused, "paused_reason": rules.paused_reason,
                     "folders": {k: r.model_dump() for k, r in rules.folders.items()},
                     "apps": {k: r.model_dump() for k, r in rules.apps.items()}, "apps_default": rules.apps_default})
-    requests = [{k: r[k] for k in ("id", "phone", "phone_name", "at", "changes", "note") if k in r}
-                for r in policy.pending_requests()]
-    return {"phones": out, "requests": requests, "tampered": tampered, "presets": list(policy.presets()),
+    return {"phones": out, "tampered": tampered, "presets": list(policy.presets()),
             "levels": list(policy.LEVELS), "phone_online": policy.phone_online(),
             "touch_id": _touch_id_available()}
 
@@ -272,12 +270,29 @@ def policy_pause(args: dict) -> dict:
     return policy_get({})
 
 
-def policy_answer(args: dict) -> dict:
-    """{"id", "approve": bool}: approving needs the same confirmation as any loosening."""
-    from . import policy
+def policy_app_search(args: dict) -> dict:
+    """Installed apps matching what's typed (name starts with it first, then contains it, then look-alikes),
+    each with the key a rule for it is stored under: {"apps": [{name, key}]}."""
+    import difflib
 
-    policy.answer_request(str(args.get("id", "")), bool(args.get("approve")), _confirm)
-    return policy_get({})
+    from .osinfo import IS_MAC
+    from .tools import discovery
+
+    q = str(args.get("query", "")).strip().casefold()
+    if not q:
+        return {"apps": []}
+    q = (discovery.ALIASES.get(q) or q).casefold()  # "vscode" → Visual Studio Code
+    apps = [a for a in discovery.installed_apps() if not discovery.HELPERISH.search(a.name.casefold())]
+    starts = [a for a in apps if a.name.casefold().startswith(q)]
+    contains = [a for a in apps if q in a.name.casefold() and a not in starts]
+    names = {a.name.casefold(): a for a in apps}
+    close = [] if starts or contains else [  # look-alikes only when nothing matches (a typo)
+        names[n] for n in difflib.get_close_matches(q, list(names), n=5, cutoff=0.6)]
+    out = []
+    for a in (starts + contains + close)[:8]:
+        key = discovery.bundle_id(a.path).casefold() if IS_MAC else ""
+        out.append({"name": a.name, "key": key or a.name.casefold(), "path": a.path})
+    return {"apps": out}
 
 
 def policy_app_key(args: dict) -> dict:
@@ -538,7 +553,8 @@ COMMANDS: dict[str, Callable[[dict], dict]] = {
     "log": read_log, "settings": settings, "set_settings": set_settings, "mcp_list": mcp_list,
     "mcp_save": mcp_save, "mcp_remove": mcp_remove, "mcp_check": mcp_check, "restart_agent": restart_agent,
     "policy_get": policy_get, "policy_set": policy_set, "policy_resume": policy_resume,
-    "policy_pause": policy_pause, "policy_answer": policy_answer, "policy_app_key": policy_app_key,
+    "policy_pause": policy_pause, "policy_app_key": policy_app_key,
+    "policy_app_search": policy_app_search,
 }
 
 

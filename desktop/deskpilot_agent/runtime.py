@@ -31,11 +31,11 @@ def _warm_discovery() -> None:
     discovery.cli_tools()
 
 
-# What a paused phone may not do (it may still connect, catch up, and ask to be resumed)
+# What a paused phone may not do (it may still connect, catch up and see its rules)
 PAUSED_REFUSES = {"chat.user", "stream.start", "clipboard.set", "clipboard.get", "voice.transcribe",
                   "system.lock", "system.wake", "approval.response"}
 PAUSED_MESSAGE = ("This phone is paused by the permission rules on the computer after repeated blocked actions. "
-                  "Someone at the computer can resume it (Lapwing → Permissions), or ask from the Permissions menu.")
+                  "Someone at the computer can resume it in Lapwing → Permissions.")
 
 
 def notify_computer(title: str, text: str) -> None:
@@ -132,9 +132,6 @@ class Runtime:
                     self.agent.steer(text)  # joins the running task at its next step
                     return
                 self.agent.start(text, sid, phone)
-            case "policy.request":  # the phone asks for other rules (stricter apply now; looser wait here)
-                if phone:
-                    await self._policy_request(p, sid, phone)
             case "agent.cancel":
                 self.agent.cancel()
             case "approval.response":
@@ -173,32 +170,6 @@ class Runtime:
                     await self._send_policy(pid)
                 except Exception:
                     log.exception("policy: couldn't send a phone its rules")
-
-    async def _policy_request(self, p: dict, sid: str | None, phone: str) -> None:
-        name = getattr(self.link.phones.get(phone), "name", "") or "Phone"
-        note = str(p.get("note") or "")
-        try:
-            if p.get("resume"):
-                req = await asyncio.to_thread(policy.ask_resume, phone, note, name)
-                state = "pending"
-            else:
-                if (preset := p.get("preset")) in policy.presets():
-                    new = policy.presets()[preset]
-                else:
-                    new = policy.Policy.model_validate({k: v for k, v in (p.get("policy") or {}).items()
-                                                        if k in ("folders", "apps", "apps_default")})
-                state, req = await asyncio.to_thread(policy.request_change, phone, new, note, name)
-        except (ValueError, policy.PolicyError) as e:
-            await self.link.send("policy.request.status", {"state": "error", "message": str(e)[:300]}, sid,
-                                 to=[phone])
-            return
-        changes = req.get("changes", [])
-        await self.link.send("policy.request.status", {"state": state, "changes": changes}, sid, to=[phone])
-        if state == "pending":
-            log.info("policy: %s asks for more access: %s", name, "; ".join(changes))
-            self._bg_task(asyncio.to_thread(notify_computer, f"{name} asks for more access",
-                                            "; ".join(changes)[:180] + ". Open Lapwing → Permissions to answer."))
-        await self._send_policy(phone)
 
     def _paused_from_anywhere(self, phone: str, reason: str) -> None:
         """policy.pause may run on a tool's thread: continue on the event loop."""

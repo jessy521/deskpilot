@@ -25,11 +25,9 @@ JSON Schemas live in `protocol/schemas/`. Bump `v` on breaking changes.
 | `system.status` | desktop → phone | `{action, locked}` result of the above |
 | `voice.transcribe` | phone → desktop | `{id, audio, mime}` base64 voice clip (≤ 1 min AAC) to turn into text |
 | `voice.text` | desktop → phone | `{id, text, engine}` or `{id, error}` — goes into the message box, not sent |
-| `policy.state` | desktop → phone | this phone's permission rules: `{version, preset, full_access, paused, paused_reason, folders, apps, apps_default, can: {chat, take_over, send_files, watch, shell}, pending, presets}`; hidden folders and apps aren't included. Sent on `session.sync` and whenever the rules change |
-| `policy.request` | phone → desktop | `{preset}` or `{policy: {folders, apps, apps_default}}` or `{resume: true}`, plus `note`: stricter applies at once, more access waits for someone at the computer |
-| `policy.request.status` | desktop → phone | `{state: applied\|pending\|error, changes?, message?}` |
+| `policy.state` | desktop → phone | this phone's permission rules: `{version, preset, full_access, paused, paused_reason, folders, apps, apps_default, can: {chat, take_over, send_files, watch, shell}}`; hidden folders and apps aren't included. Sent on `session.sync` and whenever the rules change. Shown only: the phone can't change its rules |
 | `ping` / `pong` | both | `{}` |
-| `error` | any | `{code, message}`; `code: paused` = the phone is paused by its permission rules (it may still sync and send `policy.request`) |
+| `error` | any | `{code, message}`; `code: paused` = the phone is paused by its permission rules (it may still sync and see its rules) |
 
 | `e2ee.msg` | phone → desktop | `{from: phone_id, c}`; `c` = base64(nonce ‖ AES-GCM(`{type, payload, session_id, _id, _ts}`)) |
 | `e2ee.msg` | desktop → phone | `{to: phone_id, c}`, one copy sealed per paired phone |

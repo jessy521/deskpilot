@@ -25,7 +25,7 @@ const ICON = [path.join(__dirname, 'lapwing.png'), path.join(DESKTOP, 'deskpilot
 
 const COMMANDS = new Set(['overview', 'models', 'set_providers', 'set_key', 'test_model', 'phones', 'remove_phone',
   'audit', 'log', 'settings', 'set_settings', 'mcp_list', 'mcp_save', 'mcp_remove', 'mcp_check', 'restart_agent',
-  'policy_get', 'policy_set', 'policy_resume', 'policy_pause', 'policy_answer', 'policy_app_key']);
+  'policy_get', 'policy_set', 'policy_resume', 'policy_pause', 'policy_app_key', 'policy_app_search']);
 
 // One long-running bridge (`panel_api serve`) answers every call, so a page change doesn't start a new Python.
 // It's started on first use and again if it ever exits; answers are matched to calls by id.

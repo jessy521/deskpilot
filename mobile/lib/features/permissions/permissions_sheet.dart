@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../../models/policy_state.dart';
 import '../chat/session_controller.dart';
 
-/// What this phone may see and use on the laptop, and asking for a change. The rules are set and
-/// enforced on the laptop: a stricter preset applies at once, more access waits for someone there.
+/// What this phone may see and use on the laptop. Read-only: the rules are set and enforced on the
+/// laptop (Lapwing → Permissions), never from the phone.
 Future<void> showPermissions(BuildContext context, SessionController s) => showModalBottomSheet(
       context: context,
       showDragHandle: true,
@@ -38,15 +38,6 @@ class _PermissionsSheet extends StatelessWidget {
             const SizedBox(height: 4),
             Text(p.pausedReason, style: text.bodySmall?.copyWith(color: scheme.error)),
           ],
-          if (p.pending.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            for (final r in p.pending)
-              ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.hourglass_top),
-                  title: const Text('Waiting for the laptop'),
-                  subtitle: Text(r.changes.join(', '))),
-          ],
           if (!p.fullAccess && !p.paused) ...[
             const SizedBox(height: 12),
             Text('Folders', style: text.titleSmall),
@@ -78,60 +69,36 @@ class _PermissionsSheet extends StatelessWidget {
                 style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
           ],
           const SizedBox(height: 16),
-          if (p.paused)
-            FilledButton.icon(
-                onPressed: () => _ask(context, resume: true),
-                icon: const Icon(Icons.play_arrow),
-                label: const Text('Ask the laptop to resume'))
-          else
-            OutlinedButton.icon(
-                onPressed: () => _ask(context),
-                icon: const Icon(Icons.tune),
-                label: const Text('Ask for different access…')),
+          _Can(p),
+          const SizedBox(height: 12),
+          Text('Only someone at the laptop can change these, in Lapwing → Permissions.',
+              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
         ]),
       ),
     );
   }
+}
 
-  Future<void> _ask(BuildContext context, {bool resume = false}) async {
-    final note = TextEditingController();
-    var preset = s.policy.fullAccess ? 'owner' : s.policy.preset;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: Text(resume ? 'Ask to resume' : 'Ask for different access'),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (!resume)
-                RadioGroup<String>(
-                  groupValue: preset,
-                  onChanged: (v) => set(() => preset = v ?? preset),
-                  child: Column(children: [
-                    for (final k in s.policy.presets)
-                      RadioListTile<String>(
-                          value: k,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(PolicyState.presetNames[k] ?? k),
-                          subtitle: Text(PolicyState.presetHelp[k] ?? '')),
-                  ]),
-                ),
-              TextField(
-                  controller: note,
-                  maxLength: 300,
-                  decoration: const InputDecoration(labelText: 'Why (shown on the laptop)')),
-              Text('Less access applies now. More access waits until someone at the laptop approves it.',
-                  style: Theme.of(c).textTheme.bodySmall),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Send')),
-          ],
-        ),
-      ),
-    );
-    if (ok == true) s.requestPolicy(preset: resume ? null : preset, resume: resume, note: note.text.trim());
-    note.dispose();
+/// What this phone can do right now, in plain words.
+class _Can extends StatelessWidget {
+  final PolicyState p;
+  const _Can(this.p);
+
+  @override
+  Widget build(BuildContext context) {
+    Widget line(String what, bool ok) => ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(ok ? Icons.check_circle : Icons.block,
+            color: ok ? Colors.green : Theme.of(context).colorScheme.error),
+        title: Text(what));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('This phone can', style: Theme.of(context).textTheme.titleSmall),
+      line('Chat with the agent', p.allows('chat')),
+      line('Watch the screen', p.allows('watch')),
+      line('Take control (tap and type)', p.allows('take_over')),
+      line('Send files to the laptop', p.allows('send_files')),
+      line('Run commands and scripts', p.allows('shell')),
+    ]);
   }
 }

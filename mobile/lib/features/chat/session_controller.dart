@@ -200,12 +200,8 @@ class SessionController extends ChangeNotifier {
   String? notice;
   int noticeSeq = 0;
 
-  /// This phone's permission rules on the laptop (it enforces them; the app only shows what's possible).
+  /// This phone's permission rules on the laptop: set and enforced there; the app only shows them.
   PolicyState policy = PolicyState.unknown;
-
-  /// Ask for a preset (or to be resumed). Stricter applies at once; more access waits for the laptop.
-  void requestPolicy({String? preset, bool resume = false, String note = ''}) =>
-      _send('policy.request', {if (preset != null) 'preset': preset, if (resume) 'resume': true, 'note': note});
 
   void _notice(String msg) {
     notice = msg;
@@ -451,14 +447,6 @@ class SessionController extends ChangeNotifier {
         return;
       case 'policy.state':
         policy = PolicyState.fromJson(p);
-      case 'policy.request.status':
-        final changes = ((p['changes'] as List?) ?? const []).join(', ');
-        _notice(switch (p['state']) {
-          'applied' => '🔒 Done: this phone now has less access.',
-          'pending' => '⏳ Asked the laptop for: $changes. Someone at the laptop has to approve it.',
-          _ => p['message'] as String? ?? 'The laptop couldn\'t take that request.',
-        });
-        return;
       case 'error':
         timeline.add(ChatMessage(Sender.system, p['message'] as String? ?? 'Error'));
     }
