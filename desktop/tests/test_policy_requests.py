@@ -155,3 +155,32 @@ async def test_rule_changes_reach_the_phone_once(rules):
     policy.change(PHONE, policy.presets()["guest"], lambda why: True)
     await rt._send_policy(PHONE)
     assert [t for t, _, _ in rt.link.sent] == ["policy.state", "policy.state"]
+
+
+async def test_the_agents_own_refusals_count_too(rules, monkeypatch):
+    """The agent knows the rules and often refuses without trying a tool; those refusals still count."""
+    from deskpilot_agent.config import Settings
+    from deskpilot_agent.tools.meta import RulesRefusal
+
+    monkeypatch.setattr(policy, "PAUSE_AFTER", 2)
+    policy.use_phone(PHONE)
+    tool = RulesRefusal(Settings())
+    r = await tool.run("list ~/Documents")
+    assert r.ok and not policy.for_phone(PHONE).paused
+    r = await tool.run("list ~/Documents")
+    assert "now paused" in r.output and policy.for_phone(PHONE).paused
+    assert "asked: list ~/Documents" in policy.for_phone(PHONE).paused_reason
+
+
+async def test_refusals_dont_count_for_a_full_access_phone(monkeypatch):
+    from deskpilot_agent.config import Settings
+    from deskpilot_agent.tools.meta import RulesRefusal
+
+    monkeypatch.setattr(policy, "PAUSE_AFTER", 1)
+    policy.use_phone("phone-without-rules")
+    await RulesRefusal(Settings()).run("anything")
+    assert not policy.for_phone("phone-without-rules").paused
+
+
+def test_the_agent_is_told_to_report_refusals(rules):
+    assert "report_rules_refusal" in policy.for_phone(PHONE).describe()

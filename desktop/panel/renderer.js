@@ -534,7 +534,8 @@ function policyRow(e) {
   const kinds = { denied: ['bad', 'Blocked'], changed: ['ok', 'Rules changed'], requested: ['warn', 'Asked for more'] };
   const [kind, label] = kinds[e.policy] || ['warn', e.policy];
   const what = e.policy === 'denied'
-    ? `${e.need ? e.need + ' ' : ''}${e.path || e.app || e.tool || ''}${e.via ? ` (${e.via})` : ''}`
+    ? e.asked ? `Asked the agent: ${e.asked}`
+      : `${e.need ? e.need + ' ' : ''}${e.path || e.app || e.tool || ''}${e.via ? ` (${e.via})` : ''}`
     : e.policy === 'changed' ? (e.loosened && e.loosened.length ? `More access: ${e.loosened.join(' · ')}` : `Stricter or same${e.preset ? ` · ${e.preset}` : ''}`)
       : (e.changes || []).join(' · ');
   return row(el('div', {}, el('div', { class: 'what', text: 'Permission rules' }), el('div', { class: 'sub', text: what })),
@@ -658,6 +659,9 @@ window.lapwing.onTheme(applyTheme);
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => show(b.dataset.page)));
 $('#restartBtn').addEventListener('click', (ev) => restart(ev.target));
 $('#bannerRestart').addEventListener('click', (ev) => restart(ev.target));
-show('overview').then(preload);
+// opened from the menu bar's Permissions… item: that page first
+const firstPage = new URLSearchParams(location.search).get('page');
+show(pages[firstPage] ? firstPage : 'overview').then(preload);
+window.lapwing.onShowPage((name) => { if (pages[name]) show(name); });
 refreshDot();
 setInterval(refreshDot, 15000);

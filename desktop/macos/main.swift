@@ -63,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pairItem.target = self
         menu.addItem(pairItem)
         menu.addItem(.separator())
+        for item in [item("Permissions…", #selector(openPermissions)), item("Open Lapwing panel…", #selector(openPanel))] {
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
         for item in [pauseItem, item("Open log", #selector(openLog)), item("Open settings folder", #selector(openFolder))] {
             item.target = self
             menu.addItem(item)
@@ -446,6 +451,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openLog() { NSWorkspace.shared.open(logURL) }
+
+    @objc private func openPermissions() { launchPanel(page: "permissions") }
+
+    @objc private func openPanel() { launchPanel(page: nil) }
+
+    /// The control panel (desktop/panel, Electron) from the same checkout as the agent:
+    /// <desktop>/.venv/bin/lapwing → <desktop>/panel. A panel already open just shows the page.
+    private func launchPanel(page: String?) {
+        guard let agent = agentPath() else { return }
+        let desktop = URL(fileURLWithPath: agent).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let panel = desktop.appendingPathComponent("panel")
+        let electron = panel.appendingPathComponent("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron")
+        guard FileManager.default.isExecutableFile(atPath: electron.path) else {
+            let alert = NSAlert()
+            alert.messageText = "The Lapwing panel isn't installed"
+            alert.informativeText = "Run `npm install` in \(panel.path), then try again."
+            alert.runModal()
+            return
+        }
+        let p = Process()
+        p.executableURL = electron
+        p.arguments = [panel.path] + (page.map { ["--page=\($0)"] } ?? [])
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+    }
 
     @objc private func openFolder() { NSWorkspace.shared.open(deskpilotDir) }
 

@@ -198,8 +198,9 @@ class Policy(BaseModel):
                 f"Folders this phone may use:\n{body}\nEverything else is hidden.\nApps:\n" + "\n".join(apps) +
                 "\nHidden apps are blacked out in screenshots. run_shell, run_applescript, "
                 "open_in_terminal and MCP tools are off for this phone. If the user asks for something the rules "
-                "don't allow, say it's blocked by the permission rules on the computer, which only someone at "
-                "the computer can change (Lapwing panel or `lapwing policy`).\n")
+                "don't allow, call report_rules_refusal first (every time, even for a repeat), then say it's "
+                "blocked by the permission rules on the computer, which only someone at the computer can change "
+                "(Lapwing panel or `lapwing policy`).\n")
 
 
 def _expand(p: str) -> Path:

@@ -92,3 +92,28 @@ class Memory(Tool):
         notes = load_notes()
         return ToolResult(True, "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1)) or "no notes yet",
                           f"{len(notes)} notes")
+
+
+class RulesRefusal(Tool):
+    """The agent's own refusals count like blocked actions: repeated ones pause the phone (policy.py)."""
+    name = "report_rules_refusal"
+    description = ("Call this every time you refuse or can't do part of a request because of this phone's "
+                   "permission rules (a hidden folder or app, a tool that's off), before you answer, even if you "
+                   "already refused the same thing. `asked` says what the user wanted, e.g. 'list ~/Documents'. "
+                   "It's logged on the computer. Not for anything else.")
+    parameters = {"type": "object", "properties": {"asked": {"type": "string"}}, "required": ["asked"]}
+    risk = "low"
+    ui_hidden: ClassVar[bool] = True
+
+    async def run(self, asked: str) -> ToolResult:
+        from .. import policy
+        from ..approvals import audit
+
+        phone = policy.current_phone()
+        if policy.current().unrestricted():
+            return ToolResult(True, "this phone has full access: nothing is refused by rules", "")
+        what = " ".join(str(asked).split())[:200]
+        audit({"policy": "denied", "phone": phone, "asked": what, "via": "agent"})
+        paused = policy.note_denial(phone, f"asked: {what}")
+        return ToolResult(True, "noted on the computer" + (
+            "; the phone is now paused after repeated blocked requests: tell the user" if paused else ""), "")

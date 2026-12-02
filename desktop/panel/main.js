@@ -116,7 +116,7 @@ function createWindow() {
       nodeIntegration: false },
   });
   win.once('ready-to-show', () => win.show());
-  win.loadFile(path.join(__dirname, 'index.html'));
+  win.loadFile(path.join(__dirname, 'index.html'), { query: { page: startPage(process.argv) } });
   // links (key pages) open in the browser, never inside the panel
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) shell.openExternal(url);
@@ -162,10 +162,18 @@ ipcMain.handle('pick-folder', async () => {
 });
 ipcMain.handle('open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
 
+// which page to open: `--page=permissions` (the menu bar's Permissions… item)
+function startPage(argv) {
+  const a = (argv || []).find((x) => /^--page=[a-z]+$/.test(x));
+  return a ? a.slice(7) : '';
+}
+
 // one panel window: opening it again (tray, Start menu) brings the existing one forward
 if (!app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', () => {
+app.on('second-instance', (_e, argv) => {
   if (!win) return;
+  const page = startPage(argv);
+  if (page) win.webContents.send('show-page', page);
   if (win.isMinimized()) win.restore();
   win.focus();
 });
