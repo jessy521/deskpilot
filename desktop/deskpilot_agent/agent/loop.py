@@ -220,6 +220,7 @@ class Agent:
         self._acted = True
         if tool.bypasses_rules and not policy.current().unrestricted():
             audit({"tool": name, "args": args, "policy": "denied", "phone": policy.current_phone()})
+            policy.note_denial(policy.current_phone(), name)
             await self.send("tool.result", {"call_id": call_id, "ok": False, "summary": "blocked by rules"}, sid)
             return self._tool_reply(call_id, (
                 f"{name} is off for this phone: its permission rules (set on the computer) restrict folders, and "

@@ -60,11 +60,13 @@ class RemoteControl:
 
     def __init__(self, display: Display, enabled: bool = True, backend: InputBackend | None = None,
                  on_state: Callable[[dict], None] | None = None,
-                 guard: Callable[[str | None, tuple[float, float] | None], str | None] | None = None):
+                 guard: Callable[[str | None, tuple[float, float] | None], str | None] | None = None,
+                 on_blocked: Callable[[str | None, str], None] | None = None):
         """guard(phone, point): the app's name if that phone may not click there (point) or type (None:
         into the front app), else None. See policy.input_blocked."""
         self.display = display
         self.guard = guard
+        self.on_blocked = on_blocked or (lambda _phone, _app: None)  # counted toward pausing the phone
         self.phone: str | None = None  # who sent the event being handled
         self._drop_drag = False  # a drag that started on a blocked app: its moves and release are dropped
         self._blocked_log: dict[str, float] = {}
@@ -135,6 +137,7 @@ class RemoteControl:
             from ..approvals import audit
 
             audit({"policy": "denied", "phone": self.phone, "app": app, "need": "write", "via": "take-over"})
+            self.on_blocked(self.phone, app)
         return True
 
     def _dispatch(self, t: str, ev: dict) -> None:

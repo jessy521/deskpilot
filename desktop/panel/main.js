@@ -1,7 +1,7 @@
 // Lapwing control panel: a window over the agent's own config, keychain and logs.
 // Every action goes through deskpilot_agent/panel_api.py (JSON in, JSON out), so the panel and the agent
 // never disagree. API keys only travel from this window to the keychain, never back.
-const { app, BrowserWindow, ipcMain, Menu, shell, systemPreferences, nativeTheme } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell, systemPreferences, nativeTheme } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -24,7 +24,8 @@ const ICON = [path.join(__dirname, 'lapwing.png'), path.join(DESKTOP, 'deskpilot
   .find((p) => fs.existsSync(p));
 
 const COMMANDS = new Set(['overview', 'models', 'set_providers', 'set_key', 'test_model', 'phones', 'remove_phone',
-  'audit', 'log', 'settings', 'set_settings', 'mcp_list', 'mcp_save', 'mcp_remove', 'mcp_check', 'restart_agent']);
+  'audit', 'log', 'settings', 'set_settings', 'mcp_list', 'mcp_save', 'mcp_remove', 'mcp_check', 'restart_agent',
+  'policy_get', 'policy_set', 'policy_resume', 'policy_pause', 'policy_answer', 'policy_app_key']);
 
 // One long-running bridge (`panel_api serve`) answers every call, so a page change doesn't start a new Python.
 // It's started on first use and again if it ever exits; answers are matched to calls by id.
@@ -151,6 +152,14 @@ ipcMain.handle('menu', (_e, items) => new Promise((resolve) => {
 }));
 nativeTheme.on('updated', () => win && win.webContents.send('theme', theme()));
 systemPreferences.on?.('accent-color-changed', () => win && win.webContents.send('theme', theme()));
+// a folder for a permission rule, shown as ~/… when it's in the home folder
+ipcMain.handle('pick-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths.length) return null;
+  const home = os.homedir();
+  const p = r.filePaths[0];
+  return p === home ? '~' : p.startsWith(home + path.sep) ? '~' + p.slice(home.length).replaceAll(path.sep, '/') : p;
+});
 ipcMain.handle('open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
 
 // one panel window: opening it again (tray, Start menu) brings the existing one forward

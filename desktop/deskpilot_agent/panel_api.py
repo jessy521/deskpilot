@@ -190,38 +190,105 @@ def remove_phone(args: dict) -> dict:
 
 
 def policy_get(_: dict) -> dict:
-    """Each paired phone's permission rules, plus the presets and levels to choose from."""
+    """Each paired phone's permission rules, waiting requests from phones, and what to choose from."""
     from . import e2ee, policy
 
     out = []
+    tampered = policy.load_all() is None
     for p in e2ee.load_phones().values():
         rules = policy.for_phone(p.id)
         out.append({"id": p.id, "name": p.name, "preset": rules.preset, "version": rules.version,
-                    "unrestricted": rules.unrestricted(), "tampered": policy.load_all() is None,
+                    "full_access": rules.full_access, "paused": rules.paused, "paused_reason": rules.paused_reason,
                     "folders": {k: r.model_dump() for k, r in rules.folders.items()},
                     "apps": {k: r.model_dump() for k, r in rules.apps.items()}, "apps_default": rules.apps_default})
-    return {"phones": out, "presets": list(policy.presets()), "levels": list(policy.LEVELS),
-            "phone_online": policy.phone_online()}
+    requests = [{k: r[k] for k in ("id", "phone", "phone_name", "at", "changes", "note") if k in r}
+                for r in policy.pending_requests()]
+    return {"phones": out, "requests": requests, "tampered": tampered, "presets": list(policy.presets()),
+            "levels": list(policy.LEVELS), "phone_online": policy.phone_online(),
+            "touch_id": _touch_id_available()}
+
+
+def _touch_id_available() -> bool:
+    from .osinfo import IS_MAC
+
+    if not IS_MAC:
+        return False
+    try:
+        import LocalAuthentication as LA
+
+        ok, _ = LA.LAContext.alloc().init().canEvaluatePolicy_error_(
+            getattr(LA, "LAPolicyDeviceOwnerAuthenticationWithBiometricsOrWatch", 4), None)
+        return bool(ok)
+    except Exception:
+        return False
+
+
+def _confirm(why: str) -> bool:
+    """Loosening from the panel: Touch ID / Windows Hello; with no phone connected, the click itself counts."""
+    from . import policy
+
+    return policy.confirm_local(why, ask=lambda _: True)
+
+
+def _phone_id(args: dict) -> str:
+    from . import e2ee
+
+    pid = str(args.get("phone", ""))
+    if pid not in e2ee.load_phones():
+        raise ValueError("no such phone")
+    return pid
 
 
 def policy_set(args: dict) -> dict:
     """{"phone", "preset"} or {"phone", "folders": {path: {level, delete}}, "apps": {id: {level, name}},
-    "apps_default": level}. Loosening asks for Touch ID /
-    Windows Hello; with no phone connected, the panel's own Save click is the confirmation."""
+    "apps_default": level}. Loosening asks for Touch ID / Windows Hello. Pausing is separate (policy_resume)."""
     from . import policy
 
-    pid = str(args.get("phone", ""))
-    if pid not in {p["id"] for p in policy_get({})["phones"]}:
-        raise ValueError("no such phone")
+    pid = _phone_id(args)
+    now = policy.for_phone(pid)
     if preset := args.get("preset"):
         if preset not in policy.presets():
             raise ValueError(f"unknown preset {preset!r}")
-        new = policy.presets()[preset]
+        fields = policy.presets()[preset].model_dump()
     else:
-        new = policy.Policy(preset="custom", folders=args.get("folders") or {}, apps=args.get("apps") or {},
-                            apps_default=args.get("apps_default") or "write")
-    policy.change(pid, new, lambda why: policy.confirm_local(why, ask=lambda _: True))
+        fields = {"preset": "custom", "folders": args.get("folders") or {}, "apps": args.get("apps") or {},
+                  "apps_default": args.get("apps_default") or "write"}
+    new = policy.Policy.model_validate({**fields, "paused": now.paused, "paused_reason": now.paused_reason})
+    policy.change(pid, new, _confirm)
     return policy_get({})
+
+
+def policy_resume(args: dict) -> dict:
+    from . import policy
+
+    policy.resume(_phone_id(args), _confirm)
+    return policy_get({})
+
+
+def policy_pause(args: dict) -> dict:
+    from . import policy
+
+    policy.pause(_phone_id(args), "paused from the Lapwing panel")
+    return policy_get({})
+
+
+def policy_answer(args: dict) -> dict:
+    """{"id", "approve": bool}: approving needs the same confirmation as any loosening."""
+    from . import policy
+
+    policy.answer_request(str(args.get("id", "")), bool(args.get("approve")), _confirm)
+    return policy_get({})
+
+
+def policy_app_key(args: dict) -> dict:
+    """What an app rule for this name is stored under ({key, name}), e.g. Spotify → com.spotify.client."""
+    from .__main__ import _app_key
+
+    name = str(args.get("name", "")).strip()
+    if not name:
+        raise ValueError("type an app's name")
+    key, shown = _app_key(name)
+    return {"key": key, "name": shown}
 
 
 def pair(_: dict, emit: Callable[[dict], None]) -> dict:
@@ -470,7 +537,8 @@ COMMANDS: dict[str, Callable[[dict], dict]] = {
     "test_model": test_model, "phones": phones, "remove_phone": remove_phone, "audit": read_audit,
     "log": read_log, "settings": settings, "set_settings": set_settings, "mcp_list": mcp_list,
     "mcp_save": mcp_save, "mcp_remove": mcp_remove, "mcp_check": mcp_check, "restart_agent": restart_agent,
-    "policy_get": policy_get, "policy_set": policy_set,
+    "policy_get": policy_get, "policy_set": policy_set, "policy_resume": policy_resume,
+    "policy_pause": policy_pause, "policy_answer": policy_answer, "policy_app_key": policy_app_key,
 }
 
 

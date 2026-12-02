@@ -10,6 +10,7 @@ import '../../core/control_socket.dart';
 import '../../core/e2ee.dart';
 import '../../models/envelope.dart';
 import '../../models/models.dart';
+import '../../models/policy_state.dart';
 import 'file_transfer.dart';
 
 /// Whether this phone can talk to the laptop: it needs the pair key from scanning the laptop's QR.
@@ -198,6 +199,13 @@ class SessionController extends ChangeNotifier {
   /// Short-lived confirmation for the UI (shown as a snackbar, not added to the chat).
   String? notice;
   int noticeSeq = 0;
+
+  /// This phone's permission rules on the laptop (it enforces them; the app only shows what's possible).
+  PolicyState policy = PolicyState.unknown;
+
+  /// Ask for a preset (or to be resumed). Stricter applies at once; more access waits for the laptop.
+  void requestPolicy({String? preset, bool resume = false, String note = ''}) =>
+      _send('policy.request', {if (preset != null) 'preset': preset, if (resume) 'resume': true, 'note': note});
 
   void _notice(String msg) {
     notice = msg;
@@ -440,6 +448,16 @@ class SessionController extends ChangeNotifier {
         } else {
           _notice(p['action'] == 'paste' ? '📋 Pasted on the laptop' : '📋 Sent to the laptop\'s clipboard');
         }
+        return;
+      case 'policy.state':
+        policy = PolicyState.fromJson(p);
+      case 'policy.request.status':
+        final changes = ((p['changes'] as List?) ?? const []).join(', ');
+        _notice(switch (p['state']) {
+          'applied' => '🔒 Done: this phone now has less access.',
+          'pending' => '⏳ Asked the laptop for: $changes. Someone at the laptop has to approve it.',
+          _ => p['message'] as String? ?? 'The laptop couldn\'t take that request.',
+        });
         return;
       case 'error':
         timeline.add(ChatMessage(Sender.system, p['message'] as String? ?? 'Error'));

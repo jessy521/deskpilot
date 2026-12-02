@@ -487,7 +487,8 @@ class _ChatViewState extends State<ChatView> {
             IconButton(
               tooltip: 'Send a file to the laptop',
               icon: const Icon(Icons.attach_file),
-              onPressed: s.connected && s.deviceOnline ? () => _attach(s) : null,
+              // the laptop refuses files where this phone may not save them anyway: don't offer it
+              onPressed: s.connected && s.deviceOnline && s.policy.allows('send_files') ? () => _attach(s) : null,
             ),
             Expanded(
               child: TextField(
@@ -594,7 +595,7 @@ class _Bubble extends StatelessWidget {
       child: m.sender == Sender.agent ? _AgentText(m.text) : SelectableText(m.text),
     );
     final extras = <Widget>[
-      if (m.handover != null)
+      if (m.handover != null && s.policy.allows('take_over'))
         FilledButton.icon(
           onPressed: s.onTakeControl,
           icon: const Icon(Icons.touch_app),

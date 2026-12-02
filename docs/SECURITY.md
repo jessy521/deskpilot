@@ -59,8 +59,18 @@ from any paired phone is hidden from all; rule changes reach the live screen wit
 Known gaps: an app at `write` reaches whatever it can reach itself (its Open dialog, a built-in terminal),
 so give `write` only to apps you'd let the phone use fully. Mission Control, App Exposé, the app switcher and
 Windows' Alt+Tab / Task View draw window thumbnails that aren't in the window list, so a hidden app can show
-there. Windows Hello and the Windows window lookups haven't been tested on a real PC yet. Not built yet:
-requests from the phone to change its own rules; an editor in the desktop panel.
+there. Windows Hello and the Windows window lookups haven't been tested on a real PC yet.
+
+**Guarding:** each refusal counts against the phone; 5 within 10 minutes (`policy.PAUSE_AFTER`,
+`PAUSE_WINDOW_S`) **pause** it: everything is `none` (no folders, no apps, the live screen dark, no take-over),
+the running task stops, the phone is told, and the computer shows a notification. Refusals of take-over input
+come from the screen process (`{"ev": "denied"}`). Pausing is tightening; resuming is loosening.
+
+**Managing rules:** the panel's Permissions page edits each phone's preset, folders, apps and default; pauses
+and resumes phones; and answers requests. The phone gets its own rules as `policy.state` (no hidden names) to
+show what it may do, and can ask for a preset or to be resumed (`policy.request`): stricter applies at once,
+more access waits in `~/.deskpilot/policy_requests.json` for someone at the computer (with a notification
+there). Approving needs the same confirmation as any loosening.
 
 ## Accounts
 

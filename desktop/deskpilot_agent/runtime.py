@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from . import policy
 from .agent.llm import build_router
 from .agent.loop import Agent
 from .approvals import ApprovalBroker
@@ -28,6 +29,38 @@ def _warm_discovery() -> None:
     discovery.user_path()
     discovery.installed_apps()
     discovery.cli_tools()
+
+
+# What a paused phone may not do (it may still connect, catch up, and ask to be resumed)
+PAUSED_REFUSES = {"chat.user", "stream.start", "clipboard.set", "clipboard.get", "voice.transcribe",
+                  "system.lock", "system.wake", "approval.response"}
+PAUSED_MESSAGE = ("This phone is paused by the permission rules on the computer after repeated blocked actions. "
+                  "Someone at the computer can resume it (Lapwing → Permissions), or ask from the Permissions menu.")
+
+
+def notify_computer(title: str, text: str) -> None:
+    """A notification on the computer itself (for whoever sits there): macOS Notification Center, or a Windows
+    balloon from the notification area."""
+    import subprocess
+
+    from .osinfo import IS_MAC, IS_WINDOWS
+
+    try:
+        if IS_MAC:
+            q = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'  # noqa: E731
+            subprocess.run(["osascript", "-e", f"display notification {q(text)} with title {q(title)}"],
+                           timeout=10, capture_output=True)
+        elif IS_WINDOWS:
+            from . import win
+
+            sq = lambda v: "'" + v.replace("'", "''") + "'"  # noqa: E731
+            win.powershell(
+                "Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; "
+                "$n.Icon = [System.Drawing.SystemIcons]::Shield; $n.Visible = $true; "
+                f"$n.ShowBalloonTip(10000, {sq(title)}, {sq(text)}, 'Warning'); Start-Sleep 10; $n.Dispose()",
+                timeout=20)
+    except Exception:
+        log.exception("couldn't show a notification on the computer")
 
 
 class Runtime:
@@ -56,7 +89,11 @@ class Runtime:
         self.screen = ScreenProcess(
             # each streaming session gets a new video key; every paired phone receives it encrypted
             on_media_key=lambda key: self._bg_task(self.link.send("stream.key", {"key": key})),
-            on_failed=lambda msg: self._bg_task(self.journal.send("error", {"code": "screen", "message": msg})))
+            on_failed=lambda msg: self._bg_task(self.journal.send("error", {"code": "screen", "message": msg})),
+            on_denied=lambda phone, app: policy.note_denial(phone, f"take-over in {app}"))
+        self._policy_sent: dict[str, dict] = {}  # the policy.state each phone was last sent
+        self._loop: asyncio.AbstractEventLoop | None = None
+        policy.on_pause(self._paused_from_anywhere)
         log.info("paired phones: %s", ", ".join(p.name for p in self.link.phones.values()) or "none yet")
 
     async def on_message(self, env: dict) -> None:
@@ -71,6 +108,9 @@ class Runtime:
             return
         t, p, sid, phone = env["type"], env["payload"], env.get("session_id"), env.get("phone")
         send = self.link.send
+        if t in PAUSED_REFUSES and phone and (await asyncio.to_thread(policy.for_phone, phone)).paused:
+            await send("error", {"code": "paused", "message": PAUSED_MESSAGE}, sid, to=[phone])
+            return
         match t:
             case t if t.startswith("file."):
                 if phone:
@@ -84,12 +124,17 @@ class Runtime:
                     n = await self.journal.sync(after if isinstance(after, int) else None, phone)
                     if n:
                         log.info("caught a phone up on %d message(s) it missed", n)
+                    self._policy_sent.pop(phone, None)
+                    await self._send_policy(phone)  # its rules, so it shows only what it may do
             case "chat.user":
                 text = str(p.get("text", ""))[:4000]
                 if self.agent.busy():
                     self.agent.steer(text)  # joins the running task at its next step
                     return
                 self.agent.start(text, sid, phone)
+            case "policy.request":  # the phone asks for other rules (stricter apply now; looser wait here)
+                if phone:
+                    await self._policy_request(p, sid, phone)
             case "agent.cancel":
                 self.agent.cancel()
             case "approval.response":
@@ -110,6 +155,64 @@ class Runtime:
                 await send("pong", {}, sid)
             case _:
                 log.debug("ignored %s", t)
+
+    # ---- permission rules (policy.py) ----
+    async def _send_policy(self, phone: str) -> None:
+        """policy.state to the phone, if it changed since it was last sent."""
+        view = await asyncio.to_thread(policy.phone_view, phone, self.settings.remote_control)
+        if self._policy_sent.get(phone) != view:
+            self._policy_sent[phone] = view
+            await self.link.send("policy.state", view, None, to=[phone])
+
+    async def _watch_policies(self) -> None:
+        """Rules changed in the panel or by `lapwing policy` reach the phones within a few seconds."""
+        while True:
+            await asyncio.sleep(2)
+            for pid in list(self.link.phones):
+                try:
+                    await self._send_policy(pid)
+                except Exception:
+                    log.exception("policy: couldn't send a phone its rules")
+
+    async def _policy_request(self, p: dict, sid: str | None, phone: str) -> None:
+        name = getattr(self.link.phones.get(phone), "name", "") or "Phone"
+        note = str(p.get("note") or "")
+        try:
+            if p.get("resume"):
+                req = await asyncio.to_thread(policy.ask_resume, phone, note, name)
+                state = "pending"
+            else:
+                if (preset := p.get("preset")) in policy.presets():
+                    new = policy.presets()[preset]
+                else:
+                    new = policy.Policy.model_validate({k: v for k, v in (p.get("policy") or {}).items()
+                                                        if k in ("folders", "apps", "apps_default")})
+                state, req = await asyncio.to_thread(policy.request_change, phone, new, note, name)
+        except (ValueError, policy.PolicyError) as e:
+            await self.link.send("policy.request.status", {"state": "error", "message": str(e)[:300]}, sid,
+                                 to=[phone])
+            return
+        changes = req.get("changes", [])
+        await self.link.send("policy.request.status", {"state": state, "changes": changes}, sid, to=[phone])
+        if state == "pending":
+            log.info("policy: %s asks for more access: %s", name, "; ".join(changes))
+            self._bg_task(asyncio.to_thread(notify_computer, f"{name} asks for more access",
+                                            "; ".join(changes)[:180] + ". Open Lapwing → Permissions to answer."))
+        await self._send_policy(phone)
+
+    def _paused_from_anywhere(self, phone: str, reason: str) -> None:
+        """policy.pause may run on a tool's thread: continue on the event loop."""
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(lambda: self._bg_task(self._paused(phone, reason)))
+
+    async def _paused(self, phone: str, reason: str) -> None:
+        name = getattr(self.link.phones.get(phone), "name", "") or "A phone"
+        if self.agent.busy():
+            self.agent.cancel()
+        await self.link.send("error", {"code": "paused", "message": PAUSED_MESSAGE}, None, to=[phone])
+        await self._send_policy(phone)
+        await asyncio.to_thread(notify_computer, f"{name} was paused",
+                                f"{reason}. Open Lapwing → Permissions to resume it.")
 
     def _presence(self, count: int) -> None:
         """Logs which phone has the app open; the menu bar shows it (see macos/main.swift)."""
@@ -193,6 +296,8 @@ class Runtime:
         # warm the app/PATH index in the background so the first "open X" is instant
         self._warm = asyncio.create_task(asyncio.to_thread(_warm_discovery))
         self.mcp.start()
+        self._loop = asyncio.get_running_loop()
+        self._bg_task(self._watch_policies())
         self.sleep.install(asyncio.get_running_loop())
         try:
             await self.channel.run_forever()

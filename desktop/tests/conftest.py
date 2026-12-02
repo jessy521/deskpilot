@@ -19,5 +19,9 @@ def isolated_policies(tmp_path, monkeypatch):
     monkeypatch.setattr(policy, "set_secret", secrets.__setitem__)
     monkeypatch.setattr(policy, "_cache", None)
     monkeypatch.setattr(policy, "_screen", None)  # the live screen's cached view of every phone's rules
+    monkeypatch.setattr(policy, "REQUESTS_PATH", tmp_path / "policy_requests.json")
+    monkeypatch.setattr(policy, "_denials", {})
+    monkeypatch.setattr(policy, "_on_pause", [])
+    monkeypatch.setattr(policy, "PAUSE_AFTER", 0)  # tests that pause set it themselves
     policy.use_phone(None)
     return secrets

@@ -20,7 +20,7 @@ function el(tag, props = {}, ...children) {
 
 // Reads are cached so a page shows at once from what it showed last; show() then refreshes it in the background.
 // Anything that changes something drops the cache.
-const READS = new Set(['overview', 'models', 'phones', 'audit', 'log', 'settings', 'mcp_list']);
+const READS = new Set(['overview', 'models', 'phones', 'audit', 'log', 'settings', 'mcp_list', 'policy_get']);
 const CHECKS = new Set(['test_model', 'mcp_check']);
 const cache = new Map();
 let fromCache = null;  // while show() draws from the cache: the set of read keys that draw used
@@ -259,6 +259,27 @@ const pages = {
     ];
   },
 
+  async permissions() {
+    const r = await api('policy_get');
+    if (!r.phones.length) {
+      return group('', [el('div', { class: 'empty', text: 'Pair a phone first. Then choose here what it may see and use on this computer.' })]);
+    }
+    const out = [];
+    if (r.tampered) {
+      out.push(el('div', { class: 'notice alert' }, el('span', { text: 'The rules file was changed outside Lapwing, so every phone is locked out of all folders and apps. Choose the rules again below.' })));
+    }
+    if (r.requests.length) {
+      out.push(...group('Requests from phones', r.requests.map((q) => row(
+        el('div', {}, el('div', { text: `${q.phone_name || 'A phone'} asks for more access` }),
+          el('div', { class: 'sub', text: `${q.changes.join(' · ')}${q.note ? ` — “${q.note}”` : ''} · ${when(q.at)}` })),
+        [btn('Decline', () => answer(q, false)), btn('Approve…', () => answer(q, true), 'default')],
+        { cls: 'request' }))));
+    }
+    for (const p of r.phones) out.push(...phoneRules(p, r));
+    out.push(el('div', { class: 'group-foot', text: confirmHint(r) }));
+    return out;
+  },
+
   async activity() {
     let tab = 'actions';
     const search = el('input', { type: 'text', placeholder: 'Search actions' });
@@ -271,6 +292,7 @@ const pages = {
         }
         body.replaceChildren(...group('', entries.map((e) => {
           const args = Object.entries(e.args || {}).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
+          if (!e.tool && e.policy) return policyRow(e);
           const result = e.approved === false ? status('bad', 'Denied') : e.ok === false ? status('bad', 'Failed') : status('ok', 'Done');
           return row(el('div', {}, el('div', { class: 'what', text: e.tool + (e.risk && e.risk !== 'low' ? ` · ${e.risk} risk` : '') }),
             args ? el('div', { class: 'args selectable', text: args }) : null,
@@ -366,7 +388,160 @@ const pages = {
   },
 };
 
-const TITLES = { overview: 'Overview', models: 'Models and keys', phones: 'Phones', activity: 'Activity', mcp: 'Connected apps', settings: 'Settings' };
+// ---------------- permissions ----------------
+
+const LEVEL_NAMES = {
+  folder: { none: 'Hidden', view: 'See names', read: 'Read', write: 'Change' },
+  app: { none: 'Hidden', view: 'See only', read: 'Open and read', write: 'Use fully' },
+};
+const PRESETS = [['owner', 'Full access'], ['trusted', 'Trusted'], ['viewer', 'View only'], ['guest', 'Guest']];
+const PRESET_HELP = {
+  owner: 'Every folder and app. The shell and scripts still ask on the phone first.',
+  trusted: 'Change files in your home folder (no deleting) and use any app. No shell or scripts.',
+  viewer: 'See file names and the screen; no clicking, typing or changing anything.',
+  guest: 'Only Downloads/Lapwing, for files sent from the phone. Apps can be seen, not used.',
+};
+
+function confirmHint(r) {
+  const how = r.touch_id ? 'Touch ID' : window.lapwingPlatform === 'win32' ? 'Windows Hello' : 'your password';
+  return `Making rules stricter applies at once. Giving a phone more access asks for ${how}` +
+    (r.touch_id ? '.' : ', and only while no phone has the Lapwing app open (a connected phone could be controlling this screen).');
+}
+
+function levelSelect(kind, value, onchange) {
+  const s = el('select', { onchange: () => onchange(s.value) },
+    Object.entries(LEVEL_NAMES[kind]).map(([v, label]) => el('option', { value: v, text: label })));
+  s.value = value;
+  return s;
+}
+
+async function confirmed(btnEl, work, waitText) {
+  const label = btnEl ? btnEl.textContent : '';
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = waitText || 'Saving…'; }
+  try {
+    await work();
+    return true;
+  } catch (e) {
+    toast(e.message, 7000);
+    return false;
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = label; }
+  }
+}
+
+async function answer(q, approve) {
+  if (await confirmed(null, () => api('policy_answer', { id: q.id, approve }))) {
+    toast(approve ? `${q.phone_name || 'The phone'} has the access it asked for` : 'Request declined');
+  }
+  show('permissions', { quiet: true });
+}
+
+function phoneRules(p, r) {
+  const draft = { folders: structuredClone(p.folders), apps: structuredClone(p.apps), apps_default: p.apps_default };
+  const current = p.full_access ? 'owner' : p.preset;
+  const head = el('div', { class: 'rules-phone' }, el('h2', { text: p.name }),
+    p.paused ? status('bad', 'Paused') : status('ok', p.full_access ? 'Full access' : current === 'custom' ? 'Custom rules' : PRESETS.find(([k]) => k === current)?.[1] || current));
+  const out = [head];
+
+  if (p.paused) {
+    out.push(...group('', [row('Paused', btn('Resume…', async (ev) => {
+      if (await confirmed(ev.target, () => api('policy_resume', { phone: p.id }), 'Confirm on this computer…')) toast(`${p.name} can use this computer again`);
+      show('permissions', { quiet: true });
+    }, 'default'), { sub: p.paused_reason || 'Nothing reaches this computer from this phone until you resume it.' })]));
+  }
+
+  const seg = el('div', { class: 'segmented' }, PRESETS.map(([k, label]) => el('button', {
+    class: k === current ? 'on' : '', text: label, title: PRESET_HELP[k],
+    onclick: async (ev) => {
+      if (k === current) return;
+      if (await confirmed(ev.target, () => api('policy_set', { phone: p.id, preset: k }), 'Confirm…')) toast(`${p.name}: ${label}`);
+      show('permissions', { quiet: true });
+    },
+  })));
+  out.push(...group('Access', [row(seg, null, { sub: PRESET_HELP[current] || 'Your own folder and app rules, below.' })]));
+  if (p.full_access) {
+    out.push(el('div', { class: 'actions' }, btn('Pause this phone', async (ev) => {
+      if (await confirmed(ev.target, () => api('policy_pause', { phone: p.id }))) toast(`${p.name} is paused`);
+      show('permissions', { quiet: true });
+    })));
+    return out;
+  }
+
+  const save = btn('Save rules', async (ev) => {
+    if (await confirmed(ev.target, () => api('policy_set', { phone: p.id, ...draft }), 'Confirm on this computer…')) toast('Rules saved');
+    show('permissions', { quiet: true });
+  }, 'default');
+  save.disabled = true;
+  const dirty = () => { save.disabled = false; };
+
+  const folderRows = el('div', { class: 'group' });
+  const drawFolders = () => folderRows.replaceChildren(...Object.keys(draft.folders).sort().map((path) => {
+    const rule = draft.folders[path];
+    const del = el('input', { type: 'checkbox', onchange: () => { rule.delete = del.checked; dirty(); } });
+    del.checked = !!rule.delete;
+    return row(el('div', { class: 'mono selectable', text: path === '~' ? 'Home folder (~)' : path }), [
+      rule.level === 'write' ? el('label', { class: 'check' }, del, 'Delete') : null,
+      levelSelect('folder', rule.level, (v) => { rule.level = v; if (v !== 'write') rule.delete = false; dirty(); drawFolders(); }),
+      el('button', { class: 'icon-btn', text: '✕', title: 'Remove this rule', onclick: () => { delete draft.folders[path]; dirty(); drawFolders(); } }),
+    ].filter(Boolean));
+  }), ...(Object.keys(draft.folders).length ? [] : [el('div', { class: 'empty', text: 'No folders: the phone sees none.' })]));
+  drawFolders();
+
+  const appRows = el('div', { class: 'group' });
+  const drawApps = () => appRows.replaceChildren(
+    ...Object.entries(draft.apps).sort((a, b) => (a[1].name || a[0]).localeCompare(b[1].name || b[0])).map(([key, rule]) =>
+      row(rule.name || key, [
+        levelSelect('app', rule.level, (v) => { rule.level = v; dirty(); }),
+        el('button', { class: 'icon-btn', text: '✕', title: 'Remove this rule', onclick: () => { delete draft.apps[key]; dirty(); drawApps(); } }),
+      ], { sub: rule.name && rule.name !== key ? key : undefined })),
+    row('Every other app', levelSelect('app', draft.apps_default, (v) => { draft.apps_default = v; dirty(); }),
+      { sub: 'Finder, File Explorer and terminals are never more than “See only” for a phone with rules; Lapwing itself is always hidden.' }));
+  drawApps();
+
+  const appName = el('input', { type: 'text', placeholder: 'App name, e.g. Spotify', class: 'wide' });
+  const addApp = async () => {
+    if (!appName.value.trim()) return;
+    try {
+      const { key, name } = await api('policy_app_key', { name: appName.value });
+      draft.apps[key] = { level: 'view', name };
+      appName.value = '';
+      dirty(); drawApps();
+    } catch (e) { toast(e.message, 6000); }
+  };
+  appName.addEventListener('keydown', (e) => { if (e.key === 'Enter') addApp(); });
+
+  out.push(
+    el('div', { class: 'group-title', text: 'Folders' }), folderRows,
+    el('div', { class: 'actions' }, btn('Add folder…', async () => {
+      const path = await window.lapwing.pickFolder();
+      if (!path) return;
+      draft.folders[path] = draft.folders[path] || { level: 'read', delete: false };
+      dirty(); drawFolders();
+    })),
+    el('div', { class: 'group-title', text: 'Apps' }), appRows,
+    el('div', { class: 'actions' }, appName, btn('Add app', addApp)),
+    el('div', { class: 'actions' },
+      btn('Pause this phone', async (ev) => {
+        if (await confirmed(ev.target, () => api('policy_pause', { phone: p.id }))) toast(`${p.name} is paused`);
+        show('permissions', { quiet: true });
+      }),
+      save),
+  );
+  return out;
+}
+
+function policyRow(e) {
+  const kinds = { denied: ['bad', 'Blocked'], changed: ['ok', 'Rules changed'], requested: ['warn', 'Asked for more'] };
+  const [kind, label] = kinds[e.policy] || ['warn', e.policy];
+  const what = e.policy === 'denied'
+    ? `${e.need ? e.need + ' ' : ''}${e.path || e.app || e.tool || ''}${e.via ? ` (${e.via})` : ''}`
+    : e.policy === 'changed' ? (e.loosened && e.loosened.length ? `More access: ${e.loosened.join(' · ')}` : `Stricter or same${e.preset ? ` · ${e.preset}` : ''}`)
+      : (e.changes || []).join(' · ');
+  return row(el('div', {}, el('div', { class: 'what', text: 'Permission rules' }), el('div', { class: 'sub', text: what })),
+    [status(kind, label), el('span', { class: 'muted', text: when(e.t) })], { cls: 'act' });
+}
+
+const TITLES = { overview: 'Overview', models: 'Models and keys', phones: 'Phones', permissions: 'Permissions', activity: 'Activity', mcp: 'Connected apps', settings: 'Settings' };
 
 // ---------------- pairing ----------------
 

@@ -392,8 +392,10 @@ class ScreenPublisher:
     def __init__(self, server_url: str, device_token: str, fps: int = 10, max_width: int = 1920,
                  remote_control: bool = True, audio: bool = True,
                  phone_keys: Callable[[str], PairKeys | None] = lambda _pid: None,
-                 on_media_key: Callable[[str], None] = lambda _k: None):
+                 on_media_key: Callable[[str], None] = lambda _k: None,
+                 on_denied: Callable[[str | None, str], None] = lambda _p, _a: None):
         self.server_url = server_url.rstrip("/")
+        self.on_denied = on_denied  # take-over input the phone's rules refused (the agent counts these)
         self.device_token = device_token
         self.fps = fps
         self.max_width = max_width
@@ -512,7 +514,8 @@ class ScreenPublisher:
 
         control = RemoteControl(Display(mon["left"], mon["top"], mon["width"], mon["height"]),
                                 enabled=self.remote_control, on_state=publish_state,
-                                guard=policy.input_blocked)  # each phone's app rules (see policy.py)
+                                guard=policy.input_blocked,  # each phone's app rules (see policy.py)
+                                on_blocked=self.on_denied)
 
         @room.on("data_received")
         def _on_data(packet: rtc.DataPacket) -> None:

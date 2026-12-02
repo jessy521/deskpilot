@@ -25,6 +25,13 @@ Changing rules: tightening applies at once. Loosening (any folder or delete goin
 computer: Touch ID, or, when no phone is connected, the computer's own confirmation (see confirm_local).
 A phone without rules has full access (Policy.full_access), as before this feature existed.
 
+Pausing: a phone that's refused PAUSE_AFTER times within PAUSE_WINDOW_S is paused: everything is `none` for
+it (no folders, no apps, the live screen blacked out, no take-over) until someone at the computer resumes it.
+Pausing is tightening; resuming is loosening.
+
+Requests: a phone may ask for different rules (request_change). Stricter ones apply at once; anything looser
+waits in ~/.deskpilot/policy_requests.json until someone at the computer approves it in the panel.
+
 Storage: ~/.deskpilot/policies.json (the agent can't touch ~/.deskpilot), and its SHA-256 in the keychain.
 A file that was changed, replaced or deleted behind Lapwing's back locks every phone out of every folder.
 """
@@ -105,6 +112,8 @@ class Policy(BaseModel):
     folders: dict[str, FolderRule] = Field(default_factory=dict)
     apps: dict[str, AppRule] = Field(default_factory=dict)  # key: bundle id, Windows program or app name
     apps_default: Level = "write"  # apps no rule names
+    paused: bool = False  # after repeated refusals: nothing at all until resumed at the computer
+    paused_reason: str = ""
 
     @field_validator("folders", "apps", mode="before")
     @classmethod
@@ -122,6 +131,8 @@ class Policy(BaseModel):
 
     def rule_for(self, path: Path) -> FolderRule:
         """The deepest rule containing `path` (an absolute, resolved path); `none` if no rule covers it."""
+        if self.paused:
+            return NONE
         if self.full_access:
             return FULL
         k = _key(path)
@@ -137,6 +148,8 @@ class Policy(BaseModel):
     def opens_inside(self, folder: Path, need: Level) -> bool:
         """Whether some rule deeper inside `folder` allows `need` (so a hidden folder still has to be walked
         through, or listed, to reach e.g. ~/Documents/Work when ~/Documents itself is `none`)."""
+        if self.paused:
+            return False
         if self.full_access:
             return True
         k = _key(folder)
@@ -144,12 +157,14 @@ class Policy(BaseModel):
 
     def unrestricted(self) -> bool:
         """Only with full access may tools that get around folder rules (a shell, AppleScript, MCP) run."""
-        return self.full_access
+        return self.full_access and not self.paused
 
     # ---- apps ----
     def app_level(self, ids: Iterable[str]) -> Level:
         """The level for an app known by these ids (bundle id, program, name; any case). The strictest rule
         that names any of them, else apps_default; never above CAPS."""
+        if self.paused:
+            return "none"
         if self.full_access:
             return "write"
         keys = {i.casefold() for i in ids if i}
@@ -305,6 +320,7 @@ def require(path: Path, need: Level, phone_id: str | None = None, *, explicit: b
     from .approvals import audit
 
     audit({"policy": "denied", "phone": pid, "path": str(path), "need": need, "level": rule.level})
+    note_denial(pid, f"{need} {_show(path)}")
     if rule.level == "none":
         raise PermissionError(f"{_show(path)} isn't available to this phone (permission rules on the computer)")
     verb = {"view": "see", "read": "open", "write": "change"}[need]
@@ -323,6 +339,7 @@ def require_app(ids: Iterable[str], need: Level, name: str, phone_id: str | None
     from .approvals import audit
 
     audit({"policy": "denied", "phone": pid, "app": name, "ids": ids, "need": need, "level": level})
+    note_denial(pid, f"{need} {name}")
     if level == "none":
         raise PermissionError(f"{name} isn't available to this phone (permission rules on the computer)")
     what = {"view": "see it on screen", "read": "open and read it"}[level]
@@ -362,6 +379,8 @@ def input_blocked(phone_id: str | None, point: tuple[float, float] | None) -> st
     """Take-over: the name of the app this click (at point) or typing (point None: the front app) would reach,
     if the phone's rules don't allow it there; None if it may go ahead."""
     rules = for_phone(phone_id)
+    if rules.paused:
+        return "this computer (the phone is paused)"
     if rules.full_access:
         return None
     from . import appwin
@@ -383,6 +402,10 @@ def loosening(old: Policy, new: Policy) -> list[str]:
     The level of any path is the level at its deepest rule, so comparing both policies at every folder
     either one names covers every path."""
     found = ["full access to every folder, app and tool"] if new.full_access and not old.full_access else []
+    if old.paused and not new.paused:
+        found.append("resume after being paused")
+    if new.paused:  # nothing is allowed while paused, whatever else changes
+        return []
     if rank(new.app_level(["\0other"])) > rank(old.app_level(["\0other"])):
         found.append(f"other apps: {old.apps_default} → {new.apps_default}")
     names = {k.casefold(): r.name or k for k, r in (*old.apps.items(), *new.apps.items())}
@@ -427,6 +450,141 @@ def change(phone_id: str, new: Policy | None, confirm: Callable[[str], bool]) ->
 
     audit({"policy": "changed", "phone": phone_id, "loosened": more, "preset": saved.preset})
     return saved
+
+
+# ---- pausing after repeated refusals ----
+PAUSE_AFTER = 5       # refusals...
+PAUSE_WINDOW_S = 600  # ...within this many seconds pause the phone (0 refusals = never)
+_denials: dict[str, list[float]] = {}
+_on_pause: list[Callable[[str, str], None]] = []  # (phone id, reason); may be called from any thread
+
+
+def on_pause(fn: Callable[[str, str], None]) -> None:
+    _on_pause.append(fn)
+
+
+def note_denial(phone_id: str | None, what: str) -> bool:
+    """Count a refusal; pause the phone when there have been too many lately. True if this paused it."""
+    if not phone_id or PAUSE_AFTER <= 0:
+        return False
+    now = time.monotonic()
+    recent = [t for t in _denials.get(phone_id, []) if now - t < PAUSE_WINDOW_S] + [now]
+    _denials[phone_id] = recent
+    if len(recent) < PAUSE_AFTER:
+        return False
+    _denials.pop(phone_id, None)
+    return pause(phone_id, f"{len(recent)} blocked actions in {PAUSE_WINDOW_S // 60} minutes (last: {what})")
+
+
+def pause(phone_id: str, reason: str) -> bool:
+    current = for_phone(phone_id)
+    if current.paused:
+        return False
+    change(phone_id, current.model_copy(update={"paused": True, "paused_reason": reason[:200]}), lambda _w: False)
+    log.warning("policy: paused phone %s: %s", phone_id[:8], reason)
+    for fn in list(_on_pause):
+        try:
+            fn(phone_id, reason)
+        except Exception:
+            log.exception("policy: a pause listener failed")
+    return True
+
+
+def resume(phone_id: str, confirm: Callable[[str], bool]) -> Policy:
+    current = for_phone(phone_id)
+    return change(phone_id, current.model_copy(update={"paused": False, "paused_reason": ""}), confirm)
+
+
+# ---- requests from the phone ----
+REQUESTS_PATH = HOME / "policy_requests.json"
+
+
+def _load_requests() -> list[dict]:
+    try:
+        data = json.loads(REQUESTS_PATH.read_text())
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save_requests(reqs: list[dict]) -> None:
+    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    REQUESTS_PATH.write_text(json.dumps(reqs[-50:], indent=2))
+
+
+def pending_requests(phone_id: str | None = None) -> list[dict]:
+    return [r for r in _load_requests() if phone_id is None or r.get("phone") == phone_id]
+
+
+def request_change(phone_id: str, new: Policy, note: str = "", phone_name: str = "") -> tuple[str, dict]:
+    """A phone asks for these rules. Stricter (or the same): applied now → ("applied", {}). Looser: waits for
+    someone at the computer → ("pending", request). A newer request from the same phone replaces the older."""
+    import uuid
+
+    now = for_phone(phone_id)  # a request never resumes a paused phone by itself
+    new = Policy.model_validate({**new.model_dump(), "paused": now.paused, "paused_reason": now.paused_reason})
+    more = loosening(for_phone(phone_id), new)
+    if not more and load_all() is not None:
+        change(phone_id, new, lambda _w: False)
+        return "applied", {}
+    req = {"id": uuid.uuid4().hex[:12], "phone": phone_id, "phone_name": phone_name[:60], "at": time.time(),
+           "changes": more or ["set the rules again after the rules file was changed"], "note": note[:300],
+           "policy": new.model_dump()}
+    _save_requests([r for r in _load_requests() if r.get("phone") != phone_id] + [req])
+    from .approvals import audit
+
+    audit({"policy": "requested", "phone": phone_id, "changes": req["changes"]})
+    return "pending", req
+
+
+def ask_resume(phone_id: str, note: str = "", phone_name: str = "") -> dict:
+    """A paused phone asks to be resumed: always waits for the computer."""
+    import uuid
+
+    req = {"id": uuid.uuid4().hex[:12], "phone": phone_id, "phone_name": phone_name[:60], "at": time.time(),
+           "changes": ["resume after being paused"], "note": note[:300], "resume": True}
+    _save_requests([r for r in _load_requests() if r.get("phone") != phone_id] + [req])
+    return req
+
+
+def answer_request(req_id: str, approve: bool, confirm: Callable[[str], bool]) -> Policy | None:
+    """Approve (needs confirm, like any loosening) or decline a waiting request."""
+    reqs = _load_requests()
+    req = next((r for r in reqs if r.get("id") == req_id), None)
+    if req is None:
+        raise PolicyError("that request is no longer waiting")
+    saved = None
+    if approve:
+        if req.get("resume"):
+            saved = resume(req["phone"], confirm)
+        else:
+            now = for_phone(req["phone"])  # approving rules doesn't resume a paused phone: that's its own step
+            new = Policy.model_validate({**req["policy"], "paused": now.paused, "paused_reason": now.paused_reason})
+            saved = change(req["phone"], new, confirm)
+    _save_requests([r for r in _load_requests() if r.get("id") != req_id])
+    return saved
+
+
+# ---- what the phone is told about its own rules ----
+def phone_view(phone_id: str, remote_control: bool = True) -> dict:
+    """policy.state for the phone: its rules without the names of hidden folders and apps, what it can do,
+    and its waiting requests."""
+    from .transfer import inbox
+
+    r = for_phone(phone_id)
+    folders = {_show(_expand(k)): v.model_dump() for k, v in r.folders.items() if v.level != "none"}
+    apps = {k: v.model_dump() for k, v in r.apps.items() if v.level != "none"}
+    can_input = r.full_access or r.apps_default == "write" or any(a.level == "write" for a in r.apps.values())
+    return {
+        "version": r.version, "preset": r.preset, "full_access": r.full_access and not r.paused,
+        "paused": r.paused, "paused_reason": r.paused_reason,
+        "folders": folders, "apps": apps, "apps_default": r.apps_default,
+        "can": {"chat": not r.paused, "take_over": remote_control and can_input and not r.paused,
+                "send_files": r.allows(inbox().resolve(), "write"), "watch": not r.paused,
+                "shell": r.unrestricted()},
+        "pending": [{"id": q["id"], "changes": q["changes"], "at": q["at"]} for q in pending_requests(phone_id)],
+        "presets": list(presets()),
+    }
 
 
 def forget(phone_id: str) -> None:

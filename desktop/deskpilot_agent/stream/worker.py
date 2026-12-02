@@ -7,6 +7,7 @@ Protocol: JSON lines. The agent writes commands to stdin: {"cmd": "start" | "sto
 This process writes events to stdout:
   {"ev": "media_key", "key": ...}                       a new video key: the agent sends it to the phones
   {"ev": "state", "running": bool, "viewers": n, "media_key": ...}   whenever any of these change
+  {"ev": "denied", "phone": id, "app": name}           take-over input the phone's rules refused
 Logs go to stderr (shared with the agent's console / log). End of stdin means the agent is gone: quit.
 It needs no secrets from the agent: it reads the pairing from the keychain itself.
 """
@@ -98,7 +99,8 @@ async def _main(out: TextIO) -> None:
     emit = _emitter(out)
     pub = ScreenPublisher(settings.server_url, token, settings.stream_fps, settings.stream_max_width,
                           settings.remote_control, audio=settings.stream_audio, phone_keys=link.keys_for,
-                          on_media_key=lambda key: emit({"ev": "media_key", "key": key}))
+                          on_media_key=lambda key: emit({"ev": "media_key", "key": key}),
+                          on_denied=lambda phone, app: emit({"ev": "denied", "phone": phone, "app": app}))
     stdin = sys.stdin
     await serve(pub, lambda: asyncio.to_thread(stdin.readline), emit)
 

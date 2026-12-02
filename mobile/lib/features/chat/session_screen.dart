@@ -6,6 +6,7 @@ import '../../models/models.dart';
 import '../approvals/approval_sheet.dart';
 import '../pairing/pair_sheet.dart';
 import '../pairing/unlock_scan.dart';
+import '../permissions/permissions_sheet.dart';
 import '../screen/screen_view.dart';
 import 'chat_view.dart';
 import 'session_controller.dart';
@@ -63,6 +64,12 @@ class _SessionBodyState extends State<_SessionBody> {
   }
 
   void _takeControl() {
+    final s = context.read<SessionController>();
+    if (!s.policy.allows('take_over')) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('This phone\'s permission rules don\'t allow controlling the laptop. See Permissions.')));
+      return;
+    }
     if (!_showScreen) setState(() => _showScreen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _screenKey.currentState?.openFullScreen(takeControl: true));
   }
@@ -100,6 +107,7 @@ class _SessionBodyState extends State<_SessionBody> {
                 if (v == 'unlock') _scanUnlockCode();
                 if (v == 'clip_send') s.sendClipboard();
                 if (v == 'clip_get') s.fetchClipboard();
+                if (v == 'rules' && context.mounted) showPermissions(context, s);
               },
               itemBuilder: (_) => [
                 // Asleep: the backend passes a wake request on at the laptop's next check-in
@@ -139,6 +147,12 @@ class _SessionBodyState extends State<_SessionBody> {
                       child:
                           ListTile(leading: Icon(Icons.content_copy), title: Text('Copy laptop clipboard to phone'))),
                 ],
+                PopupMenuItem(
+                    value: 'rules',
+                    child: ListTile(
+                        leading: Icon(s.policy.paused ? Icons.pause_circle : Icons.shield_outlined),
+                        title: const Text('Permissions'),
+                        subtitle: Text(s.policy.summary))),
                 // Windows only lets a system service type on its lock screen: set that up once per PC
                 if (widget.device.os == 'windows')
                   const PopupMenuItem(
@@ -176,6 +190,7 @@ class _SessionBodyState extends State<_SessionBody> {
                   ),
                 ),
               if (!s.deviceOnline && (s.sleep.asleep || s.wakeError != null)) _SleepBanner(s),
+              if (s.policy.paused) _PausedBanner(s),
               if (s.busy) const LinearProgressIndicator(minHeight: 2),
               const Expanded(child: ChatView()),
             ]),
@@ -269,6 +284,31 @@ class _NotPaired extends StatelessWidget {
 }
 
 /// Shown while the laptop is asleep: when it went to sleep, a Wake button, and how waking is going.
+/// The laptop paused this phone after repeated blocked actions: only someone there can resume it.
+class _PausedBanner extends StatelessWidget {
+  final SessionController s;
+  const _PausedBanner(this.s);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+        child: Row(children: [
+          Icon(Icons.pause_circle, color: scheme.onErrorContainer),
+          const SizedBox(width: 12),
+          Expanded(
+              child: Text('Paused by the laptop\'s permission rules after repeated blocked actions.',
+                  style: TextStyle(color: scheme.onErrorContainer))),
+          TextButton(onPressed: () => showPermissions(context, s), child: const Text('Details')),
+        ]),
+      ),
+    );
+  }
+}
+
 class _SleepBanner extends StatelessWidget {
   final SessionController s;
   const _SleepBanner(this.s);
