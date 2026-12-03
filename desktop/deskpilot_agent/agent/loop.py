@@ -96,7 +96,8 @@ class Agent:
         if self.history[0].get("content") != system:
             self.history[0] = {"role": "system", "content": system}
         self._drop_images(keep=0)  # a new task starts without old screenshots (and can use text-only models)
-        self.history.append({"role": "user", "content": f"{text}\n\n{task_context(policy.current().describe())}"})
+        context = task_context(policy.current().describe(), _client_kind())
+        self.history.append({"role": "user", "content": f"{text}\n\n{context}"})
         self._extras: dict = {}  # reply buttons / hand-over requested by meta tools this turn
         self._grants: set[str] = set()  # approval scopes the user granted for this task, e.g. "ui:Spotify"
         self._failures: dict[str, int] = {}  # identical failing calls this task (to stop retry loops)
@@ -416,3 +417,15 @@ class Agent:
         while tail and tail[0]["role"] == "tool":
             tail.pop(0)
         self.history = [self.history[0], *tail]
+
+
+def _client_kind() -> str:
+    """Whether the current request came from a phone or a browser (both are paired clients, see e2ee.Phone)."""
+    from .. import e2ee
+
+    pid = policy.current_phone()
+    try:
+        ph = e2ee.load_phones().get(pid or "")
+    except Exception:  # the keychain may be unavailable (tests, headless): it's only wording
+        return "phone"
+    return ph.kind if ph else "phone"

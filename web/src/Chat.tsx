@@ -1,0 +1,324 @@
+import { type DragEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type FileItem, type FileTransfers, humanSize } from './files'
+import { allows, type Approval, type Policy, type SessionState, type TimelineItem } from './chatState'
+
+/** The chat with the agent beside the screen: messages, tool steps, files, and the box to write in. */
+export function ChatPanel({
+  state,
+  files,
+  onTakeControl,
+  onClose,
+}: {
+  state: SessionState
+  files: FileTransfers
+  onTakeControl: () => void
+  onClose: () => void
+}) {
+  const snap = useSyncExternalStore(state.subscribe, state.snapshot)
+  const [text, setText] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const list = useRef<HTMLDivElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const canChat = allows(snap.policy, 'chat') && !snap.policy.paused
+  const canSend = allows(snap.policy, 'send_files') && !snap.policy.paused
+
+  // keep the newest message in view
+  useEffect(() => {
+    const el = list.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [snap.version])
+
+  function submit(e?: FormEvent) {
+    e?.preventDefault()
+    if (!text.trim() || !canChat) return
+    state.sendText(text)
+    setText('')
+  }
+
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    e.stopPropagation() // typing here is for the agent, never take-over input
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      submit()
+    }
+  }
+
+  function drop(e: DragEvent) {
+    e.preventDefault()
+    setDragging(false)
+    if (!canSend) return
+    for (const f of Array.from(e.dataTransfer.files)) void files.sendFile(f)
+  }
+
+  return (
+    <aside
+      className={`chat ${dragging ? 'dragging' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragging(canSend)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={drop}
+    >
+      <header className="chat-head">
+        <strong>Agent</strong>
+        <span className="muted small">{statusText(snap.agentState, snap.agentDetail)}</span>
+        <div className="spacer" />
+        {snap.agentState !== 'idle' && (
+          <button onClick={() => state.cancel()} title="Stop what the agent is doing">
+            Stop
+          </button>
+        )}
+        <button onClick={onClose} title="Hide the chat">
+          ✕
+        </button>
+      </header>
+      <div className="timeline" ref={list}>
+        {snap.timeline.length === 0 && (
+          <p className="muted small empty-chat">
+            Ask the agent to do something on this computer, e.g. “find the largest files in Downloads”. It shows each
+            step here and asks before anything risky.
+          </p>
+        )}
+        {snap.timeline.map((item) => (
+          <Item key={item.id} item={item} state={state} canTakeOver={allows(snap.policy, 'take_over')} onTakeControl={onTakeControl} />
+        ))}
+      </div>
+      {snap.policy.paused ? (
+        <p className="paused small">This browser is paused by its permission rules. Someone at the computer can resume it.</p>
+      ) : !canChat ? (
+        <p className="muted small" style={{ padding: '8px 12px' }}>
+          This browser's rules on the computer don't include chatting with the agent.
+        </p>
+      ) : (
+        <form className="composer" onSubmit={submit}>
+          <button
+            type="button"
+            className="attach"
+            disabled={!canSend}
+            title={canSend ? 'Send a file to the computer (or drop it here)' : 'This browser may not send files'}
+            onClick={() => fileInput.current?.click()}
+          >
+            ＋
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              for (const f of Array.from(e.target.files ?? [])) void files.sendFile(f)
+              e.target.value = ''
+            }}
+          />
+          <textarea
+            rows={1}
+            placeholder="Message the agent"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKey}
+          />
+          <button className="primary" disabled={!text.trim()}>
+            Send
+          </button>
+        </form>
+      )}
+    </aside>
+  )
+}
+
+function statusText(state: string, detail: string): string {
+  switch (state) {
+    case 'thinking':
+      return 'Thinking…'
+    case 'running_tool':
+      return detail ? `Working: ${detail}` : 'Working…'
+    case 'waiting_approval':
+      return 'Waiting for you'
+    case 'error':
+      return 'Something went wrong'
+    default:
+      return ''
+  }
+}
+
+function Item({
+  item,
+  state,
+  canTakeOver,
+  onTakeControl,
+}: {
+  item: TimelineItem
+  state: SessionState
+  canTakeOver: boolean
+  onTakeControl: () => void
+}) {
+  if (item.kind === 'tool') {
+    const mark = item.ok === undefined ? '…' : item.ok ? '✓' : '✗'
+    return (
+      <div className={`tool ${item.ok === false ? 'bad' : ''}`}>
+        <span className="mark">{mark}</span> <code>{item.name}</code>
+        {item.summary && <span className="muted"> · {item.summary}</span>}
+      </div>
+    )
+  }
+  if (item.kind === 'file') return <FileCard f={item.file} />
+  return (
+    <div className={`msg ${item.sender}`}>
+      <div className="bubble">{item.text}</div>
+      {(item.options.length > 0 || (item.handover && canTakeOver)) && (
+        <div className="options">
+          {item.handover && canTakeOver && (
+            <button className="primary" onClick={onTakeControl} title={item.handover}>
+              Take control
+            </button>
+          )}
+          {item.options.map((o) => (
+            <button key={o} onClick={() => state.sendText(o)}>
+              {o}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function FileCard({ f }: { f: FileItem }) {
+  const verb = f.toComputer ? 'To the computer' : 'From the computer'
+  return (
+    <div className={`file ${f.state}`}>
+      <div className="file-name">
+        {f.toComputer ? '↑' : '↓'} {f.name} <span className="muted small">{humanSize(f.size)}</span>
+      </div>
+      {f.state === 'moving' || f.state === 'waiting' ? (
+        <progress max={1} value={f.progress} />
+      ) : f.state === 'failed' ? (
+        <div className="error small">{f.error}</div>
+      ) : f.toComputer ? (
+        <div className="muted small">Saved on the computer{f.where ? `: ${f.where}` : ''}</div>
+      ) : (
+        <a className="button primary" href={f.where} download={f.name}>
+          Save
+        </a>
+      )}
+      <div className="muted small">{verb}</div>
+    </div>
+  )
+}
+
+/** The agent wants to do something risky: the person at the browser decides. */
+export function ApprovalDialog({ a, state }: { a: Approval; state: SessionState }) {
+  const [remember, setRemember] = useState(false)
+  const args = Object.entries(a.args)
+    .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .join('\n')
+  return (
+    <div className="modal">
+      <div className="sheet" role="dialog" aria-label="Approve this action">
+        <h2>Allow this?</h2>
+        <p>{a.reason || 'The agent wants to do something that needs your OK.'}</p>
+        <div className="muted small">
+          <code>{a.name}</code> · {a.risk} risk
+        </div>
+        {args && <pre className="args">{args}</pre>}
+        <label className="check">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          Don't ask again for this kind of action in this session
+        </label>
+        <div className="actions">
+          <button onClick={() => state.respond(false)}>Deny</button>
+          <button className="primary" onClick={() => state.respond(true, remember)}>
+            Allow
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const FOLDER_LEVELS: Record<string, string> = { none: 'Hidden', view: 'See names', read: 'Read', write: 'Change' }
+const APP_LEVELS: Record<string, string> = { none: 'Hidden', view: 'See only', read: 'Open and read', write: 'Use fully' }
+const PRESETS: Record<string, string> = { owner: 'Full access', trusted: 'Trusted', viewer: 'View only', guest: 'Guest', custom: 'Custom rules' }
+
+/** This browser's rules on the computer, read-only (they're set there). */
+export function PermissionsDialog({ p, onClose }: { p: Policy; onClose: () => void }) {
+  const line = (what: string, ok: boolean) => (
+    <li key={what} className={ok ? 'ok' : 'no'}>
+      {ok ? '✓' : '✗'} {what}
+    </li>
+  )
+  return (
+    <div className="modal" onClick={onClose}>
+      <div className="sheet" role="dialog" aria-label="Permissions" onClick={(e) => e.stopPropagation()}>
+        <h2>Permissions on this computer</h2>
+        <p className="muted">
+          {!p.known
+            ? 'Not received yet.'
+            : p.paused
+              ? `Paused. ${p.pausedReason}`
+              : p.fullAccess
+                ? 'Full access: every folder and app.'
+                : `${PRESETS[p.preset] ?? 'Custom rules'}. Set on the computer; only someone there can give this browser more access.`}
+        </p>
+        {p.known && !p.fullAccess && !p.paused && (
+          <>
+            <h3>Folders</h3>
+            <ul className="rules">
+              {Object.keys(p.folders).length === 0 && <li className="muted">None</li>}
+              {Object.entries(p.folders).map(([path, r]) => (
+                <li key={path}>
+                  <span className="mono">{path === '~' ? 'Home folder' : path}</span>
+                  <span className="muted">
+                    {FOLDER_LEVELS[r.level] ?? r.level}
+                    {r.delete ? ' + delete' : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <h3>Apps</h3>
+            <ul className="rules">
+              {Object.entries(p.apps).map(([k, r]) => (
+                <li key={k}>
+                  <span>{r.name || k}</span>
+                  <span className="muted">{APP_LEVELS[r.level] ?? r.level}</span>
+                </li>
+              ))}
+              <li>
+                <span>Other apps</span>
+                <span className="muted">{APP_LEVELS[p.appsDefault] ?? p.appsDefault}</span>
+              </li>
+            </ul>
+          </>
+        )}
+        <h3>This browser can</h3>
+        <ul className="can">
+          {line('Chat with the agent', allows(p, 'chat'))}
+          {line('Watch the screen', allows(p, 'watch'))}
+          {line('Take control (click and type)', allows(p, 'take_over'))}
+          {line('Send files to the computer', allows(p, 'send_files'))}
+          {line('Run commands and scripts', allows(p, 'shell'))}
+        </ul>
+        <p className="muted small">Only someone at the computer can change these, in Lapwing → Permissions.</p>
+        <div className="actions">
+          <button className="primary" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Short confirmations (clipboard, files) that fade after a few seconds. */
+export function Toast({ state }: { state: SessionState }) {
+  const snap = useSyncExternalStore(state.subscribe, state.snapshot)
+  const [shown, setShown] = useState<string | null>(null)
+  useEffect(() => {
+    if (!snap.notice) return
+    setShown(snap.notice.text)
+    const t = setTimeout(() => setShown(null), 4000)
+    return () => clearTimeout(t)
+  }, [snap.notice])
+  return shown ? <div className="toast">{shown}</div> : null
+}

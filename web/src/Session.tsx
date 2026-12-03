@@ -1,14 +1,18 @@
 import type { RemoteAudioTrack, RemoteVideoTrack } from 'livekit-client'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { devices, liveKitToken, socketUrl } from './api'
 import { go } from './App'
+import { ApprovalDialog, ChatPanel, PermissionsDialog, Toast } from './Chat'
+import { FileTransfers } from './files'
 import { PairKeys } from './e2ee'
 import { isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
 import { type ControlState, ScreenLink } from './screen'
+import { allows, SessionState } from './chatState'
 import { ControlSocket, type Message } from './socket'
 import { computerKeys, forgetComputer, identity } from './store'
 
 const SOUND = 'lapwing.sound'
+const CHAT = 'lapwing.chatOpen'
 const EXACT = 'lapwing.exactKeys'
 const HIDDEN_STOP_MS = 60_000
 
@@ -47,6 +51,8 @@ export default function Session({ deviceId }: { deviceId: string }) {
   const [menu, setMenu] = useState(false)
   const [kbps, setKbps] = useState<number | null>(null)
   const [isFull, setIsFull] = useState(false)
+  const [chatOpen, setChatOpen] = useState(() => pref(CHAT, true))
+  const [showRules, setShowRules] = useState(false)
 
   const videoEl = useRef<HTMLVideoElement>(null)
   const audioEl = useRef<HTMLAudioElement>(null)
@@ -60,6 +66,22 @@ export default function Session({ deviceId }: { deviceId: string }) {
   const audioTrack = useRef<RemoteAudioTrack | null>(null)
   const controlRef = useRef(control)
   controlRef.current = control
+
+  // chat, approvals, files, clipboard and rules (everything but the screen) — see session.ts, files.ts
+  const [state] = useState(() => new SessionState((t, p) => void socket.current?.send(t, p)))
+  const [files] = useState(
+    () => new FileTransfers((t, p) => void socket.current?.send(t, p), (f) => state.addFile(f), () => state.fileChanged()),
+  )
+  const snap = useSyncExternalStore(state.subscribe, state.snapshot)
+  useEffect(() => {
+    state.onFile = (t, p) => files.handle(t, p)
+    state.onClipboard = (text) => {
+      navigator.clipboard.writeText(text).then(
+        () => state.notice(`The computer's clipboard is on this computer's clipboard: “${preview(text)}”`),
+        () => state.notice('Couldn\u2019t write to this browser\u2019s clipboard (click the page first, then try again).'),
+      )
+    }
+  }, [state, files])
 
   // ---- the screen (LiveKit) ----
   const stopScreen = useCallback(async () => {
@@ -135,7 +157,9 @@ export default function Session({ deviceId }: { deviceId: string }) {
       keys.current = new PairKeys(stored.keys, deviceId, me.id)
       const s = new ControlSocket(() => socketUrl(deviceId), keys.current, {
         onConnection: (up) => {
-          if (up) void s.send('stream.start', {})
+          if (!up) return
+          state.catchUp() // replies, tool steps and approvals sent while this browser was away
+          void s.send('stream.start', {})
         },
         onRejected: () => {
           void forgetComputer(deviceId)
@@ -143,6 +167,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
           setNote('This computer no longer knows this browser (it was removed there). Pair it again from Lapwing on the computer.')
         },
         onMessage: (m: Message) => {
+          if (m.type !== 'stream.key' && m.type !== 'device.status') state.apply(m.type, m.payload)
           switch (m.type) {
             case 'stream.key': {
               const k = String(m.payload.key ?? '')
@@ -164,8 +189,12 @@ export default function Session({ deviceId }: { deviceId: string }) {
               }
               break
             case 'error':
-              setNote(String(m.payload.message ?? 'Something went wrong on the computer.'))
-              if (m.payload.code === 'paused') setPhase('error')
+              if (m.payload.code === 'paused') {
+                setNote(String(m.payload.message ?? 'This browser is paused.'))
+                setPhase('error')
+              } else if (m.payload.code === 'screen') {
+                setNote(String(m.payload.message ?? 'The screen couldn\u2019t start.'))
+              }
               break
           }
         },
@@ -204,7 +233,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
       void s?.send('stream.stop', {}).finally(() => s.close())
       void stopScreen()
     }
-  }, [deviceId, startScreen, stopScreen])
+  }, [deviceId, startScreen, stopScreen, state])
 
   // the speed readout
   useEffect(() => {
@@ -374,6 +403,29 @@ export default function Session({ deviceId }: { deviceId: string }) {
             ? 'Connecting to the screen…'
             : ''
 
+  async function sendClipboard(paste: boolean) {
+    setMenu(false)
+    let text = ''
+    try {
+      text = await navigator.clipboard.readText()
+    } catch {
+      state.notice('This browser didn\u2019t allow reading its clipboard. Allow it when asked, or paste into the chat instead.')
+      return
+    }
+    if (!text) {
+      state.notice('This computer\u2019s clipboard has no text to send.')
+      return
+    }
+    await socket.current?.send('clipboard.set', { text, paste })
+  }
+
+  const toggleChat = () => {
+    setChatOpen(!chatOpen)
+    setPref(CHAT, !chatOpen)
+  }
+  const canControl = control.allowed && allows(snap.policy, 'take_over') && !snap.policy.paused
+  const paired = phase !== 'unpaired' && phase !== 'loading'
+
   return (
     <div className="session" ref={root}>
       <header className="toolbar">
@@ -384,12 +436,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
         <div className="spacer" />
         {phase === 'live' && (
           <>
-            <button
-              className={control.on ? 'on' : ''}
-              disabled={!control.allowed}
-              onClick={toggleControl}
-              title="Ctrl+Alt+Shift+C"
-            >
+            <button className={control.on ? 'on' : ''} disabled={!canControl} onClick={toggleControl} title="Ctrl+Alt+Shift+C">
               {control.on ? 'Stop control' : 'Take control'}
             </button>
             <button className={sound ? 'on' : ''} onClick={toggleSound}>
@@ -398,12 +445,36 @@ export default function Session({ deviceId }: { deviceId: string }) {
             <button className={isFull ? 'on' : ''} onClick={fullScreen} title="Esc also leaves full screen">
               {isFull ? 'Exit full screen' : 'Full screen'}
             </button>
+          </>
+        )}
+        {paired && (
+          <>
+            <button className={chatOpen ? 'on' : ''} onClick={toggleChat} title="Chat with the agent">
+              Chat{snap.approval ? ' •' : ''}
+            </button>
             <button onClick={() => setMenu(!menu)}>⋯</button>
           </>
         )}
       </header>
       {menu && (
         <div className="menu" onMouseLeave={() => setMenu(false)}>
+          <div className="muted small">Clipboard</div>
+          <button disabled={!paired || snap.policy.paused} onClick={() => sendClipboard(true)}>
+            Paste my clipboard on the computer
+          </button>
+          <button disabled={!paired || snap.policy.paused} onClick={() => sendClipboard(false)}>
+            Copy my clipboard to the computer
+          </button>
+          <button
+            disabled={!paired || snap.policy.paused}
+            onClick={() => {
+              setMenu(false)
+              void socket.current?.send('clipboard.get', {})
+            }}
+          >
+            Get the computer's clipboard
+          </button>
+          <div className="muted small">Keyboard</div>
           <label className="check">
             <input
               type="checkbox"
@@ -415,37 +486,64 @@ export default function Session({ deviceId }: { deviceId: string }) {
             />
             Send keys exactly as pressed (no {viewerIsMac ? '⌘ → Ctrl' : 'Ctrl → ⌘'} swap)
           </label>
-          <div className="muted small">Send a shortcut:</div>
           {systemShortcuts(targetIsMac).map((s) => (
             <button key={s.label} disabled={!control.on} onClick={() => send({ t: 'key', k: s.k, mods: s.mods })}>
               {s.label}
             </button>
           ))}
-          <div className="muted small">{kbps !== null ? `${kbps} kbps` : ''}</div>
+          <button
+            onClick={() => {
+              setMenu(false)
+              setShowRules(true)
+            }}
+          >
+            Permissions…
+          </button>
+          <div className="muted small">{kbps !== null ? `Screen: ${kbps} kbps` : ''}</div>
         </div>
       )}
-      <div
-        ref={stage}
-        className={`stage ${control.on ? 'controlling' : ''}`}
-        tabIndex={0}
-        onDoubleClick={(e) => control.on && e.preventDefault()}
-      >
-        <video ref={videoEl} autoPlay playsInline muted />
-        <audio ref={audioEl} autoPlay />
-        {status && <div className="overlay">{status}</div>}
-        {reconnecting && <div className="overlay small">Reconnecting…</div>}
-        {phase === 'live' && soundBlocked && sound && (
-          <button className="chip" onClick={() => audioEl.current?.play().then(() => setSoundBlocked(false), () => {})}>
-            Click to turn on sound
-          </button>
-        )}
-        {phase === 'live' && control.on && !control.trusted && (
-          <div className="banner">Allow Lapwing under Privacy &amp; Security → Accessibility on the Mac, or clicks won't arrive.</div>
-        )}
-        {phase === 'live' && !control.allowed && (
-          <div className="banner">This browser can't control this computer (its permission rules).</div>
+      <div className="body">
+        <div
+          ref={stage}
+          className={`stage ${control.on ? 'controlling' : ''}`}
+          tabIndex={0}
+          onDoubleClick={(e) => control.on && e.preventDefault()}
+        >
+          <video ref={videoEl} autoPlay playsInline muted />
+          <audio ref={audioEl} autoPlay />
+          {status && <div className="overlay">{status}</div>}
+          {reconnecting && <div className="overlay small">Reconnecting…</div>}
+          {phase === 'live' && soundBlocked && sound && (
+            <button className="chip" onClick={() => audioEl.current?.play().then(() => setSoundBlocked(false), () => {})}>
+              Click to turn on sound
+            </button>
+          )}
+          {phase === 'live' && control.on && !control.trusted && (
+            <div className="banner">Allow Lapwing under Privacy &amp; Security → Accessibility on the Mac, or clicks won't arrive.</div>
+          )}
+          {phase === 'live' && !canControl && (
+            <div className="banner">This browser can't control this computer (its permission rules).</div>
+          )}
+        </div>
+        {paired && chatOpen && (
+          <ChatPanel
+            state={state}
+            files={files}
+            onClose={toggleChat}
+            onTakeControl={() => {
+              if (!controlRef.current.on && canControl) toggleControl()
+            }}
+          />
         )}
       </div>
+      {snap.approval && <ApprovalDialog a={snap.approval} state={state} />}
+      {showRules && <PermissionsDialog p={snap.policy} onClose={() => setShowRules(false)} />}
+      <Toast state={state} />
     </div>
   )
+}
+
+const preview = (s: string) => {
+  const one = s.replace(/\s+/g, ' ').trim()
+  return one.length <= 40 ? one : `${one.slice(0, 40)}…`
 }

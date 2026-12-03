@@ -249,3 +249,10 @@ def test_folder_rule_shorthand():
     p = Policy(folders={"/a": "read", "/b": {"level": "write", "delete": True}})
     assert p.folders["/a"] == FolderRule(level="read")
     assert p.folders["/b"].delete
+
+
+def test_the_agent_is_told_when_a_browser_is_asking():
+    from deskpilot_agent.agent.prompts import task_context
+
+    assert "web browser" in task_context("", "browser")
+    assert "web browser" not in task_context("", "phone")

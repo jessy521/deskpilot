@@ -13,7 +13,13 @@ export default defineConfig({
     port: 5180,
     proxy: {
       '/api': { target: server, changeOrigin: true },
-      '/ws': { target: server.replace(/^http/, 'ws'), ws: true, changeOrigin: true },
+      '/ws': {
+        target: server.replace(/^http/, 'ws'),
+        ws: true,
+        changeOrigin: true,
+        // the server refuses sockets from other websites (Origin check); in dev the page is on localhost
+        configure: (proxy) => proxy.on('proxyReqWs', (req) => req.setHeader('origin', new URL(server).origin)),
+      },
     },
   },
   build: { sourcemap: false, target: 'es2022' },
