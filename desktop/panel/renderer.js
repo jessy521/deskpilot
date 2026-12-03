@@ -631,9 +631,13 @@ async function pairPhone(opts) {
   if ($('#modal').classList.contains('hidden')) return;
   if (r && r.ok) {
     sheet.replaceChildren(el('h2', { text: `${r.result.phone} is paired` }),
-      el('p', { text: 'It can now reach this computer, end-to-end encrypted. Restart the agent to start using it.' }),
-      el('div', { class: 'actions' }, btn('Later', () => { close(); changed(KIND_NAMES[pairingKind]); show('phones'); }),
-        btn('Restart agent', async (ev) => { await restart(ev.target); close(); }, 'default')));
+      ...(pairingKind === 'browser'
+        // the running agent picks up a new browser by itself (SecureLink reloads unknown keys)
+        ? [el('p', { text: 'It can now reach this computer, end-to-end encrypted, with the access you chose. Open your computer in that browser.' }),
+          el('div', { class: 'actions' }, btn('Done', () => { close(); changed(KIND_NAMES.browser); show('phones'); }, 'default'))]
+        : [el('p', { text: 'It can now reach this computer, end-to-end encrypted. Restart the agent to start using it.' }),
+          el('div', { class: 'actions' }, btn('Later', () => { close(); changed(KIND_NAMES[pairingKind]); show('phones'); }),
+            btn('Restart agent', async (ev) => { await restart(ev.target); close(); }, 'default'))]));
   } else {
     sheet.replaceChildren(el('h2', { text: 'Pairing stopped' }), el('p', { text: (r && r.error) || 'Cancelled.' }),
       el('div', { class: 'actions' }, btn('Close', close)));

@@ -25,6 +25,14 @@ For this backend, the work is holding open sockets, routing small JSON messages,
 - **Approvals:** a modal sheet appears when the agent wants to run a risky action.
 - **Controls:** stop agent, toggle screen stream, toggle take-over (v1).
 
+### 1b. Browser client (`web/`)
+- React + TypeScript (Vite), served by the backend at `/app` (`DP_WEB_DIR`); nothing to install on the viewer.
+- A paired client like the phone: its own WebCrypto X25519 key (non-extractable, IndexedDB), the same
+  `/ws/phone` protocol and E2EE, the same LiveKit screen with the per-session key.
+- Sign in → your computers → open one: the live screen with sound, and take-over with mouse and keyboard
+  (Mac ⇄ Windows shortcut mapping, full screen with Keyboard Lock). Chat, approvals and files come later.
+- `make web-dev` runs it against a local backend; `LAPWING_SERVER=https://… npm run dev` against a real one.
+
 ### 2. App backend (`backend/`)
 | Endpoint | Who | Purpose |
 |---|---|---|

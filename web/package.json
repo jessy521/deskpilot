@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "vitest run",
-    "lint": "oxlint src"
+    "test": "vitest run --dir src",
+    "lint": "oxlint src",
+    "e2e": "vitest run --dir e2e"
   },
   "dependencies": {
     "livekit-client": "2.26.2",

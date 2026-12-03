@@ -8,6 +8,13 @@ Every WebSocket frame is a JSON **envelope**:
 
 JSON Schemas live in `protocol/schemas/`. Bump `v` on breaking changes.
 
+**Clients.** A computer is reached by paired *clients*: the phone app and the browser client (`web/`, served at
+`<server>/app`). Both speak exactly this protocol over `/ws/phone`, with their own key; "phone" in the tables
+below means either. The computer records each client's kind (`phone` or `browser`) when it pairs; the server
+doesn't need to know. A browser pairs from a link the computer shows (Devices → Pair a browser…):
+`<server>/app/pair#v=1&u=&o=&t=&x=&k=&n=`, the same fields as the phone's `lapwing://pair?…` QR, in the
+fragment so the secret (`x`) and the computer's key (`k`) never reach the server.
+
 | type | direction | payload |
 |---|---|---|
 | `device.status` | backend → phone | `{device_id, online}` |
@@ -56,7 +63,7 @@ Coordinates are normalized (0..1) to the streamed display. See
 | `ctl` | `{on}`: enter/leave control mode (desktop shows "being controlled") |
 | `click` | `{x, y, b: left\|right, n}`: one press; `n` = click state (2 = second click of a double-click) |
 | `down` / `move` / `up` | `{x, y}`: drag (moves are sent lossy) |
-| `scroll` | `{dx, dy}` in pixels |
+| `scroll` | `{dx, dy}` in pixels, the direction the fingers moved (`dy > 0`: content moves down, towards the top). A browser flips its wheel deltas to this |
 | `text` | `{s}`: unicode text |
-| `key` | `{k, mods: [cmd, shift, alt, ctrl]}` |
+| `key` | `{k, mods: [cmd, shift, alt, ctrl]}`; `k` is a letter, digit, punctuation, `enter tab space backspace escape delete home end pageup pagedown left right up down f1…f12` |
 | `input_state` (desktop → phone) | `{on, allowed, trusted, w, h}`: `trusted` = macOS Accessibility granted |

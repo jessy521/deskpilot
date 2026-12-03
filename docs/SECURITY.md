@@ -107,7 +107,28 @@ its own channel, so a removed phone can't watch later sessions.
 What the backend still sees: which account owns which laptop, laptop names (shown in the device list),
 that devices talk, message sizes and timing. The laptop and phone see everything (they're the endpoints).
 
+### Browsers (the web client at `<server>/app`)
+
+A browser is paired like a phone, from the link the panel shows (Devices → **Pair a browser…**):
+`<server>/app/pair#…` with the same fields as the phone's QR. The fields sit in the URL **fragment**, which a
+browser never sends to a server, and the page removes it from the address bar and history at once. The
+access is chosen in the panel *before* the link is made and is in force before the browser can connect.
+Pairing a new phone keeps browsers; each browser has its own key and rules, like each phone.
+
+In the browser, the X25519 key is made with WebCrypto as **non-extractable** and kept in IndexedDB, and only
+the four channel keys derived from the pair key are stored, also non-extractable: page script can use them
+but can't read them out. The pages are served with a strict Content-Security-Policy (scripts only from the
+server itself; connections only to it and LiveKit; no framing; no referrer), and the server refuses a
+WebSocket whose `Origin` is another website, so a stolen sign-in token can't be used from another site.
+
+**Known limit:** as with every end-to-end encrypted web app, the browser runs the JavaScript the server sends.
+Whoever controls the server could serve a page that misuses that browser's keys. What it could do is bounded
+by that browser's permission rules on the computer, and it can't touch phones or other browsers. The phone
+app doesn't have this weakness (its code is installed, not fetched). Give a browser only the access you
+need, and remove browsers you no longer use (Devices → Remove).
+
 Manage: `lapwing phones` (list), `lapwing phones --remove <id>`, `lapwing unpair` (forget all keys).
 Implementation: `desktop/deskpilot_agent/e2ee.py`, `pair.py`, `connection/secure.py`,
-`mobile/lib/core/e2ee.dart`, `pairing.dart`, `backend/internal/pairing`; shared test vectors in
-`desktop/tests/test_e2ee.py` and `mobile/test/e2ee_test.dart`.
+`mobile/lib/core/e2ee.dart`, `pairing.dart`, `web/src/e2ee.ts`, `pair.ts`, `store.ts`,
+`backend/internal/pairing`, `backend/internal/httpapi/webapp.go`; shared test vectors in
+`desktop/tests/test_e2ee.py`, `mobile/test/e2ee_test.dart` and `web/src/e2ee.test.ts`.

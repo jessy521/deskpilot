@@ -37,6 +37,9 @@ lapwing run
 
 # 3. Mobile app
 cd mobile && flutter pub get && flutter run --dart-define=API_BASE=http://<your-ip>:8080
+
+# 4. Browser client (http://localhost:5180/app; pair it from the panel: Devices → Pair a browser…)
+make web-dev
 ```
 
 Read in this order: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/ROADMAP.md](docs/ROADMAP.md).
