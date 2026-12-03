@@ -169,5 +169,5 @@ class SendFileToPhone(_PathTool):
             return ToolResult(False, str(e), "error")
         r = await self.transfers.send_file(p)
         if r.get("ok"):
-            return ToolResult(True, f"Sent {p.name} to the phone.", f"sent {p.name} to phone")
+            return ToolResult(True, f"Sent {p.name} to the user's device.", f"sent {p.name}")
         return ToolResult(False, f"Couldn't send {p.name}: {r.get('error')}", "not sent")

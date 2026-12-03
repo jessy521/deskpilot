@@ -401,11 +401,15 @@ def loosening(old: Policy, new: Policy) -> list[str]:
 
     The level of any path is the level at its deepest rule, so comparing both policies at every folder
     either one names covers every path."""
-    if new.paused:  # nothing is allowed while paused, whatever else changes
-        return []
-    if old.paused:  # resuming, plus whatever the rules themselves loosen (not "everything", as paused hides all)
-        rules = Policy.model_validate({**old.model_dump(), "paused": False, "paused_reason": ""})
-        return ["resume after being paused", *loosening(rules, new)]
+    if old.paused or new.paused:
+        # Compare the rules themselves: a rule loosened while paused needs confirming then, like any other
+        # (otherwise the resume prompt would say only "resume" while also granting it). Pausing is tightening;
+        # resuming is loosening.
+        def unpaused(p: Policy) -> Policy:
+            return Policy.model_validate({**p.model_dump(), "paused": False, "paused_reason": ""})
+
+        found = loosening(unpaused(old), unpaused(new))
+        return ["resume after being paused", *found] if old.paused and not new.paused else found
     found = ["full access to every folder, app and tool"] if new.full_access and not old.full_access else []
     a, b = old.app_level(["\0other"]), new.app_level(["\0other"])
     if rank(b) > rank(a):

@@ -157,3 +157,17 @@ def test_resuming_lists_only_what_really_loosens(rules):
     assert policy.loosening(paused, unpaused) == ["resume after being paused"]
     more = Policy.model_validate({**unpaused.model_dump(), "apps_default": "write"})
     assert policy.loosening(paused, more) == ["resume after being paused", "other apps: view → write"]
+
+
+def test_loosening_a_paused_phone_still_needs_the_computer(rules):
+    """Found on Windows: saving looser rules while a phone was paused skipped confirmation, and the resume prompt
+    then said only "resume after being paused". Each loosening is confirmed when it's made."""
+    policy.pause(PHONE, "test")
+    paused = policy.for_phone(PHONE)
+    looser = paused.model_copy(update={"apps_default": "write"})
+    assert any("other apps" in x for x in policy.loosening(paused, looser))
+    stricter = paused.model_copy(update={"folders": {}})
+    assert policy.loosening(paused, stricter) == []
+    # pausing alone isn't loosening; resuming is
+    assert policy.loosening(RULES, paused) == []
+    assert policy.loosening(paused, RULES)[0] == "resume after being paused"
