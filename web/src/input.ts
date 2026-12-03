@@ -32,11 +32,20 @@ export const DRAG_PX = 4
 
 export const isDrag = (dx: number, dy: number) => Math.hypot(dx, dy) >= DRAG_PX
 
-/** Wheel deltas in pixels (lines × 16, pages × 800), as the computer scrolls by pixels. */
+/** Wheel deltas in pixels (lines × 16, pages × 800), as the computer scrolls by pixels.
+ * The computer takes the phone's convention, the direction the fingers moved (dy > 0: content moves down,
+ * towards the top); a wheel event says where the page should go (deltaY > 0: scroll down), so the sign flips.
+ * The browser has already applied the viewer's own "natural scrolling" setting. */
 export function wheelPixels(e: { deltaX: number; deltaY: number; deltaMode: number }): { dx: number; dy: number } {
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1
-  return { dx: Math.round(e.deltaX * k), dy: Math.round(e.deltaY * k) }
+  return { dx: -Math.round(e.deltaX * k) || 0, dy: -Math.round(e.deltaY * k) || 0 }
 }
+
+/** Keys captured in full screen (Chrome and Edge's Keyboard Lock) so shortcuts reach the computer. Escape is
+ * left out on purpose: it still leaves full screen, as everywhere else. */
+export const LOCKED_KEYS = [
+  'Tab', 'MetaLeft', 'MetaRight', 'AltLeft', 'AltRight', 'KeyW', 'KeyQ', 'KeyT', 'KeyN', 'Space', 'F4', 'Backquote',
+]
 
 /** Adds wheel deltas up between frames, so a fast trackpad sends one scroll per frame. */
 export class ScrollSum {

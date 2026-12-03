@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { devices, liveKitToken, socketUrl } from './api'
 import { go } from './App'
 import { PairKeys } from './e2ee'
-import { isDrag, isMacPlatform, keyEvent, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
+import { isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
 import { type ControlState, ScreenLink } from './screen'
 import { ControlSocket, type Message } from './socket'
 import { computerKeys, forgetComputer, identity } from './store'
@@ -46,10 +46,12 @@ export default function Session({ deviceId }: { deviceId: string }) {
   const [exact, setExact] = useState(() => pref(EXACT, false))
   const [menu, setMenu] = useState(false)
   const [kbps, setKbps] = useState<number | null>(null)
+  const [isFull, setIsFull] = useState(false)
 
   const videoEl = useRef<HTMLVideoElement>(null)
   const audioEl = useRef<HTMLAudioElement>(null)
   const stage = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
   const socket = useRef<ControlSocket | null>(null)
   const screen = useRef<ScreenLink | null>(null)
   const keys = useRef<PairKeys | null>(null)
@@ -330,17 +332,25 @@ export default function Session({ deviceId }: { deviceId: string }) {
     return () => removeEventListener('keydown', on)
   }, [toggleControl])
 
+  // the whole session goes full screen, toolbar included, so "Exit full screen" is always there
+  useEffect(() => {
+    const on = () => setIsFull(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', on)
+    return () => document.removeEventListener('fullscreenchange', on)
+  }, [])
+
   async function fullScreen() {
-    const el = stage.current
-    if (!el) return
+    const kb = (navigator as { keyboard?: { lock?: (keys?: string[]) => Promise<void>; unlock?: () => void } }).keyboard
     if (document.fullscreenElement) {
-      await document.exitFullscreen()
+      kb?.unlock?.()
+      await document.exitFullscreen().catch(() => {})
       return
     }
-    await el.requestFullscreen()
-    // Chrome and Edge: ⌘Tab, Alt+Tab, ⌘W… reach the computer instead of this browser
-    await (navigator as { keyboard?: { lock?: () => Promise<void> } }).keyboard?.lock?.().catch(() => {})
-    el.focus()
+    if (!root.current) return
+    await root.current.requestFullscreen().catch(() => {})
+    // Chrome and Edge: ⌘Tab, Alt+Tab, ⌘W… reach the computer instead of this browser (not Escape)
+    await kb?.lock?.(LOCKED_KEYS).catch(() => {})
+    stage.current?.focus()
   }
 
   function toggleSound() {
@@ -365,7 +375,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
             : ''
 
   return (
-    <div className="session">
+    <div className="session" ref={root}>
       <header className="toolbar">
         <button onClick={() => go('/')} title="Back to your computers">
           ‹
@@ -385,7 +395,9 @@ export default function Session({ deviceId }: { deviceId: string }) {
             <button className={sound ? 'on' : ''} onClick={toggleSound}>
               {sound ? 'Sound on' : 'Sound off'}
             </button>
-            <button onClick={fullScreen}>Full screen</button>
+            <button className={isFull ? 'on' : ''} onClick={fullScreen} title="Esc also leaves full screen">
+              {isFull ? 'Exit full screen' : 'Full screen'}
+            </button>
             <button onClick={() => setMenu(!menu)}>⋯</button>
           </>
         )}

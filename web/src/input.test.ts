@@ -27,8 +27,9 @@ describe('mouse', () => {
     expect(isDrag(3, 3)).toBe(true)
   })
   it('wheel in pixels and summed per frame', () => {
-    expect(wheelPixels({ deltaX: 0, deltaY: 3, deltaMode: 1 })).toEqual({ dx: 0, dy: 48 })
-    expect(wheelPixels({ deltaX: 1.6, deltaY: -10.2, deltaMode: 0 })).toEqual({ dx: 2, dy: -10 })
+    // scrolling the page down (deltaY > 0) moves the content up: negative, like fingers moving up on the phone
+    expect(wheelPixels({ deltaX: 0, deltaY: 3, deltaMode: 1 })).toEqual({ dx: 0, dy: -48 })
+    expect(wheelPixels({ deltaX: 1.6, deltaY: -10.2, deltaMode: 0 })).toEqual({ dx: -2, dy: 10 })
     const s = new ScrollSum()
     s.add({ dx: 0, dy: 10 })
     s.add({ dx: 1, dy: 15 })
