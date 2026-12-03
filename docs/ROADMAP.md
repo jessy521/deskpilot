@@ -40,7 +40,7 @@
 ## Phase 5: Browser client (design: superpowers/specs/2026-12-04-browser-client-design.md)
 - [x] Step 1: sign in, pair a browser at the computer, live screen with sound, take-over with mouse and keyboard
   (live at https://deskpilot.duckdns.org/app since 2026-12-04; checked from Edge on Windows)
-- [ ] Step 2: chat, approvals, file transfer, clipboard, permissions view in the browser
+- [x] Step 2: chat, approvals, file transfer, clipboard, permissions view in the browser (live 2026-12-04)
 - [ ] Step 3: pair a browser by scanning it with the phone (capped at the phone's rules)
 - [ ] Step 4: invites for other people (Let in / Deny, watching bar, time limits)
 - [ ] Step 5: Windows prompts and bars, docs
