@@ -162,4 +162,15 @@ export function systemShortcuts(targetIsMac: boolean): { label: string; k: strin
       ]
 }
 
+/** The viewer's own copy, cut and paste shortcuts (⌘ on a Mac, Ctrl elsewhere): during take-over they also
+ * carry the clipboard across, like any remote desktop. */
+export function clipboardShortcut(e: KeyLike, viewerIsMac: boolean): 'copy' | 'cut' | 'paste' | null {
+  const mod = viewerIsMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+  if (!mod || e.altKey) return null
+  if (e.code === 'KeyC' && !e.shiftKey) return 'copy'
+  if (e.code === 'KeyX' && !e.shiftKey) return 'cut'
+  if (e.code === 'KeyV') return 'paste'
+  return null
+}
+
 export const isMacPlatform = (platform: string) => /mac|iphone|ipad/i.test(platform)

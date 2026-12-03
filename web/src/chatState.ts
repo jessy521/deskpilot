@@ -130,6 +130,8 @@ export class SessionState {
   private send: Send
   /** Messages for file transfers (`file.*`), handled by files.ts. */
   onFile: (type: string, payload: Record<string, unknown>) => void = () => {}
+  /** Until then, clipboard errors aren't shown (an automatic copy after Ctrl+C, where "no text" is normal). */
+  quietClipboardUntil = 0
   /** Text that arrived from the computer's clipboard. */
   onClipboard: (text: string) => void = () => {}
 
@@ -283,6 +285,7 @@ export class SessionState {
       }
       case 'clipboard.status': {
         const err = typeof p.error === 'string' ? p.error : ''
+        if (Date.now() < this.quietClipboardUntil && p.ok !== true) return
         if (p.ok !== true) this.notice(err || 'Couldn’t use the computer’s clipboard.')
         else if (err) this.notice(err)
         else this.notice(p.action === 'paste' ? 'Pasted on the computer' : 'Sent to the computer’s clipboard')

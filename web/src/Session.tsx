@@ -5,7 +5,7 @@ import { go } from './App'
 import { ApprovalDialog, ChatPanel, PermissionsDialog, Toast } from './Chat'
 import { FileTransfers } from './files'
 import { PairKeys } from './e2ee'
-import { isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
+import { clipboardShortcut, isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
 import { type ControlState, ScreenLink } from './screen'
 import { allows, SessionState } from './chatState'
 import { ControlSocket, type Message } from './socket'
@@ -76,9 +76,10 @@ export default function Session({ deviceId }: { deviceId: string }) {
   useEffect(() => {
     state.onFile = (t, p) => files.handle(t, p)
     state.onClipboard = (text) => {
+      const auto = Date.now() < state.quietClipboardUntil // after Ctrl+C / ⌘C during take-over
       navigator.clipboard.writeText(text).then(
-        () => state.notice(`The computer's clipboard is on this computer's clipboard: “${preview(text)}”`),
-        () => state.notice('Couldn\u2019t write to this browser\u2019s clipboard (click the page first, then try again).'),
+        () => state.notice(auto ? `Copied: “${preview(text)}”` : `The computer's clipboard is on this computer's clipboard: “${preview(text)}”`),
+        () => state.notice('This browser blocked its clipboard. Click the clipboard icon in the address bar and choose Allow, or click the page and try again.'),
       )
     }
   }, [state, files])
@@ -319,11 +320,41 @@ export default function Session({ deviceId }: { deviceId: string }) {
       scroll.add(wheelPixels(e))
       soon()
     }
+    // Clipboard across, like any remote desktop: your paste shortcut sends your clipboard (from the browser's own
+    // paste event, so no permission prompt) and the computer pastes it; copy or cut there brings its clipboard here.
+    let pasteKey: Record<string, unknown> | null = null
+    let pasteFallback: ReturnType<typeof setTimeout> | undefined
+    const onPaste = (e: ClipboardEvent) => {
+      if (!pasteKey) return
+      e.preventDefault()
+      clearTimeout(pasteFallback)
+      const t = e.clipboardData?.getData('text/plain') ?? ''
+      if (t) void socket.current?.send('clipboard.set', { text: t, paste: true })
+      else send(pasteKey) // nothing as text (an image, files): just press paste there
+      pasteKey = null
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyC') return // the toggle, handled below
       const out = keyEvent(e, viewerIsMac, targetIsMac, exact)
       if (!out) return
+      const clip = clipboardShortcut(e, viewerIsMac)
+      if (clip === 'paste' && out.t === 'key') {
+        flushNow()
+        pasteKey = out // not prevented: the browser now fires 'paste' with this computer's clipboard
+        clearTimeout(pasteFallback)
+        pasteFallback = setTimeout(() => {
+          if (pasteKey) send(pasteKey) // no paste event came: still press paste there
+          pasteKey = null
+        }, 250)
+        return
+      }
       e.preventDefault()
+      if (clip === 'copy' || clip === 'cut') {
+        setTimeout(() => {
+          state.quietClipboardUntil = Date.now() + 3000
+          void socket.current?.send('clipboard.get', {})
+        }, 400) // after the computer has copied
+      }
       if (out.t === 'text') {
         text += out.s
         soon()
@@ -338,8 +369,11 @@ export default function Session({ deviceId }: { deviceId: string }) {
     el.addEventListener('contextmenu', onContext)
     el.addEventListener('wheel', onWheel, { passive: false })
     el.addEventListener('keydown', onKey)
+    document.addEventListener('paste', onPaste)
     return () => {
       if (raf) cancelAnimationFrame(raf)
+      clearTimeout(pasteFallback)
+      document.removeEventListener('paste', onPaste)
       el.removeEventListener('pointermove', onMove)
       el.removeEventListener('pointerdown', onDown)
       el.removeEventListener('pointerup', onUp)
@@ -347,7 +381,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
       el.removeEventListener('wheel', onWheel)
       el.removeEventListener('keydown', onKey)
     }
-  }, [control.on, targetIsMac, exact, send])
+  }, [control.on, targetIsMac, exact, send, state])
 
   // Ctrl+Alt+Shift+C toggles control from anywhere on the page
   useEffect(() => {
@@ -409,7 +443,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
     try {
       text = await navigator.clipboard.readText()
     } catch {
-      state.notice('This browser didn\u2019t allow reading its clipboard. Allow it when asked, or paste into the chat instead.')
+      state.notice('This browser blocked its clipboard. Click the clipboard icon in the address bar and choose Allow, then try again. (While controlling, Ctrl+V / ⌘V works without it.)')
       return
     }
     if (!text) {

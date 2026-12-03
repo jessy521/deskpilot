@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isDrag, type KeyLike, keyEvent, ScrollSum, toFrame, wheelPixels } from './input'
+import { clipboardShortcut, isDrag, type KeyLike, keyEvent, ScrollSum, toFrame, wheelPixels } from './input'
 
 describe('toFrame', () => {
   const box = { left: 0, top: 0, width: 1000, height: 500 }
@@ -80,5 +80,18 @@ describe('keyEvent', () => {
   it('shortcut letters come from the key position, so Shift and layouts don’t change them', () => {
     expect(keyEvent(k('Z', 'KeyZ', { metaKey: true, shiftKey: true }), true, true)).toEqual({ t: 'key', k: 'z', mods: ['cmd', 'shift'] })
     expect(keyEvent(k('1', 'Digit1', { ctrlKey: true }), false, false)).toEqual({ t: 'key', k: '1', mods: ['ctrl'] })
+  })
+})
+
+describe('clipboardShortcut', () => {
+  it('the viewer\u2019s own copy, cut and paste', () => {
+    expect(clipboardShortcut(k('c', 'KeyC', { ctrlKey: true }), false)).toBe('copy')
+    expect(clipboardShortcut(k('x', 'KeyX', { ctrlKey: true }), false)).toBe('cut')
+    expect(clipboardShortcut(k('v', 'KeyV', { ctrlKey: true }), false)).toBe('paste')
+    expect(clipboardShortcut(k('V', 'KeyV', { ctrlKey: true, shiftKey: true }), false)).toBe('paste')
+    expect(clipboardShortcut(k('v', 'KeyV', { metaKey: true }), true)).toBe('paste')
+    expect(clipboardShortcut(k('c', 'KeyC', { ctrlKey: true }), true)).toBeNull() // Ctrl+C on a Mac isn't copy
+    expect(clipboardShortcut(k('c', 'KeyC', { ctrlKey: true, shiftKey: true }), false)).toBeNull()
+    expect(clipboardShortcut(k('c', 'KeyC'), false)).toBeNull()
   })
 })
