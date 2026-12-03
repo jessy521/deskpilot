@@ -170,6 +170,7 @@ class Phone:
     pub: str      # base64
     key: str      # base64 pair key
     added: int
+    kind: str = "phone"  # "phone" (the Lapwing app) or "browser" (the web app at <server>/app)
 
 
 def load_phones() -> dict[str, Phone]:

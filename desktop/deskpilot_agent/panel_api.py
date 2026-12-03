@@ -75,7 +75,8 @@ def overview(_: dict) -> dict:
         "device_id": s.device_id,
         "server_url": s.server_url,
         "computer": platform.node(),
-        "phones": [{"id": p.id, "name": p.name, "added": p.added} for p in e2ee.load_phones().values()],
+        "phones": [{"id": p.id, "name": p.name, "added": p.added, "kind": p.kind}
+                   for p in e2ee.load_phones().values()],
         "primary_model": usable[0] if usable else None,
         "providers": providers,
         "mcp_servers": len(s.mcp_servers),
@@ -172,7 +173,8 @@ def test_model(args: dict) -> dict:
 def phones(_: dict) -> dict:
     from . import e2ee
 
-    return {"phones": [{"id": p.id, "name": p.name, "added": p.added} for p in e2ee.load_phones().values()]}
+    return {"phones": [{"id": p.id, "name": p.name, "added": p.added, "kind": p.kind}
+                       for p in e2ee.load_phones().values()]}
 
 
 def remove_phone(args: dict) -> dict:
@@ -197,7 +199,7 @@ def policy_get(_: dict) -> dict:
     tampered = policy.load_all() is None
     for p in e2ee.load_phones().values():
         rules = policy.for_phone(p.id)
-        out.append({"id": p.id, "name": p.name, "preset": rules.preset, "version": rules.version,
+        out.append({"id": p.id, "name": p.name, "kind": p.kind, "preset": rules.preset, "version": rules.version,
                     "full_access": rules.full_access, "paused": rules.paused, "paused_reason": rules.paused_reason,
                     "folders": {k: r.model_dump() for k, r in rules.folders.items()},
                     "apps": {k: r.model_dump() for k, r in rules.apps.items()}, "apps_default": rules.apps_default})
@@ -306,20 +308,29 @@ def policy_app_key(args: dict) -> dict:
     return {"key": key, "name": shown}
 
 
-def pair(_: dict, emit: Callable[[dict], None]) -> dict:
-    """Streams {"event": "qr", "url", "svg", "expires_at"} lines, then returns the paired phone."""
+def pair(args: dict, emit: Callable[[dict], None]) -> dict:
+    """Streams {"event": "qr", "url", "svg", "expires_at"} lines, then returns the paired phone or browser.
+    args: {kind: "phone" | "browser", preset: a preset name for a browser (default guest)}."""
     import segno
 
+    from . import policy
     from .pair import pair as do_pair
 
     s = Settings.load()
+    kind = str(args.get("kind") or "phone")
+    rules = None
+    if kind == "browser":
+        name = str(args.get("preset") or "guest")
+        if name not in policy.presets():
+            raise ValueError(f"unknown preset {name}")
+        rules = policy.presets()[name]
 
     def show(url: str, expires: float) -> None:
         svg = segno.make(url, error="m").svg_inline(scale=6, border=2, dark="#111", light="#fff")
         emit({"event": "qr", "url": url, "svg": svg, "expires_at": expires})
 
-    phone = asyncio.run(do_pair(s, show))
-    return {"event": "paired", "phone": phone.name, "phone_id": phone.id}
+    phone = asyncio.run(do_pair(s, show, kind=kind, rules=rules))
+    return {"event": "paired", "phone": phone.name, "phone_id": phone.id, "kind": phone.kind}
 
 
 def read_audit(args: dict) -> dict:

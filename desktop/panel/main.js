@@ -70,7 +70,7 @@ function call(cmd, args) {
 }
 
 // Pairing streams QR events and is cancelled by killing it, so it runs as its own one-shot process.
-function pairOnce(onEvent) {
+function pairOnce(args, onEvent) {
   return new Promise((resolve) => {
     const proc = spawn(BRIDGE.exe, [...BRIDGE.args, 'pair'], { cwd: BRIDGE.cwd, windowsHide: true });
     let out = '', err = '', last = null;
@@ -91,7 +91,7 @@ function pairOnce(onEvent) {
     proc.stderr.on('data', (d) => { err += d; });
     proc.on('error', (e) => resolve({ ok: false, error: `couldn't start ${BRIDGE.exe}: ${e.message}` }));
     proc.on('close', () => resolve(last || { ok: false, error: (err.trim().split('\n').pop() || 'no answer') }));
-    proc.stdin.end('{}');
+    proc.stdin.end(JSON.stringify(args));
     pairing = proc;
   });
 }
@@ -129,8 +129,11 @@ ipcMain.handle('call', (_e, cmd, args) => {
   if (!COMMANDS.has(cmd)) return { ok: false, error: `unknown command ${cmd}` };
   return call(cmd, args);
 });
-ipcMain.handle('pair-start', () =>
-  pairOnce((ev) => win && win.webContents.send('pair-event', ev)).finally(() => { pairing = null; }));
+ipcMain.handle('pair-start', (_e, args) => {
+  const a = args || {};
+  const clean = { kind: a.kind === 'browser' ? 'browser' : 'phone', preset: typeof a.preset === 'string' ? a.preset : undefined };
+  return pairOnce(clean, (ev) => win && win.webContents.send('pair-event', ev)).finally(() => { pairing = null; });
+});
 ipcMain.handle('pair-cancel', () => { if (pairing) pairing.kill(); return true; });
 // Mica needs Windows 11 (build 22000+); elsewhere the sidebar gets a plain color instead of a material
 const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) >= 22000;

@@ -135,7 +135,7 @@ const pages = {
         el('div', {}, el('div', { class: 'name', text: o.computer }), el('div', { class: 'state' }, status(kind, state)))),
       group('', [
         row('Main model', main ? main.label : 'None with a key', { go: 'models' }),
-        row('Phones', phones || 'None paired', { go: 'phones' }),
+        row('Devices', phones || 'None paired', { go: 'phones' }),
         row('Connected apps', o.mcp_servers ? String(o.mcp_servers) : 'None', { go: 'mcp' }),
         row('Last action', last ? `${last.tool} · ${when(last.t)}` : 'None yet', { go: 'activity' }),
       ]),
@@ -251,18 +251,19 @@ const pages = {
     const r = await api('phones');
     const rows = r.phones.length ? r.phones.map((p) => row(p.name, btn('Remove', async () => {
       if (!confirm(`Remove ${p.name}? It will no longer be able to reach this computer.`)) return;
-      await api('remove_phone', { id: p.id }); changed('Phone removed'); show('phones');
-    }, 'danger'), { sub: `Paired ${when(p.added)}` })) : [el('div', { class: 'empty', text: 'Pair your phone to chat with this computer and see its screen.' })];
+      await api('remove_phone', { id: p.id }); changed(`${KIND_NAMES[p.kind] || 'Device'} removed`); show('phones');
+    }, 'danger'), { sub: `${KIND_NAMES[p.kind] || 'Phone'} · paired ${when(p.added)}` }))
+      : [el('div', { class: 'empty', text: 'Pair your phone, or a web browser on another computer, to reach this computer and see its screen.' })];
     return [
-      group('Paired phones', rows, 'Everything between a phone and this computer is end-to-end encrypted.'),
-      el('div', { class: 'actions' }, btn('Pair a phone…', pairPhone, 'default')),
+      group('Paired devices', rows, 'Everything between a device and this computer is end-to-end encrypted.'),
+      el('div', { class: 'actions' }, btn('Pair a browser…', pairBrowser), btn('Pair a phone…', pairPhone, 'default')),
     ];
   },
 
   async permissions() {
     const r = await api('policy_get');
     if (!r.phones.length) {
-      return group('', [el('div', { class: 'empty', text: 'Pair a phone first. Then choose here what it may see and use on this computer.' })]);
+      return group('', [el('div', { class: 'empty', text: 'Pair a phone or a browser first (Devices). Then choose here what it may see and use on this computer.' })]);
     }
     const out = [levelGuide()];
     if (r.tampered) {
@@ -466,7 +467,7 @@ function levelGuide() {
 function phoneRules(p, r) {
   const draft = { folders: structuredClone(p.folders), apps: structuredClone(p.apps), apps_default: p.apps_default };
   const current = p.full_access ? 'owner' : p.preset;
-  const head = el('div', { class: 'rules-phone' }, el('h2', { text: p.name }),
+  const head = el('div', { class: 'rules-phone' }, el('h2', { text: p.kind === 'browser' ? `${p.name} · browser` : p.name }),
     p.paused ? status('bad', 'Paused') : status('ok', p.full_access ? 'Full access' : current === 'custom' ? 'Custom rules' : PRESETS.find(([k]) => k === current)?.[1] || current));
   const out = [head];
 
@@ -589,22 +590,49 @@ function policyRow(e) {
     [status(kind, label), el('span', { class: 'muted', text: when(e.t) })], { cls: 'act' });
 }
 
-const TITLES = { overview: 'Overview', models: 'Models and keys', phones: 'Phones', permissions: 'Permissions', activity: 'Activity', mcp: 'Connected apps', settings: 'Settings' };
+const TITLES = { overview: 'Overview', models: 'Models and keys', phones: 'Devices', permissions: 'Permissions', activity: 'Activity', mcp: 'Connected apps', settings: 'Settings' };
 
 // ---------------- pairing ----------------
 
-async function pairPhone() {
+const KIND_NAMES = { phone: 'Phone', browser: 'Browser' };
+let pairingKind = 'phone';
+
+// a browser on another computer: choose its access first (it's in force before the browser connects)
+function pairBrowser() {
+  const sheet = $('#sheet');
+  let preset = 'guest';
+  const help = el('p', { class: 'muted', text: PRESET_HELP[preset] });
+  const seg = el('div', { class: 'segmented' }, PRESETS.map(([k, label]) => {
+    const b = el('button', { class: k === preset ? 'on' : '', text: label, onclick: () => {
+      preset = k; help.textContent = PRESET_HELP[k];
+      seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    } });
+    return b;
+  }));
+  sheet.replaceChildren(el('h2', { text: 'Pair a browser' }),
+    el('p', { text: 'Reach this computer from a web browser on another computer, with nothing to install there. First choose what that browser may do:' }),
+    seg, help,
+    el('p', { class: 'muted', text: 'You can change it any time under Permissions; giving it more access later asks for confirmation here.' }),
+    el('div', { class: 'actions' }, btn('Cancel', () => $('#modal').classList.add('hidden')),
+      btn('Continue', () => pairPhone({ kind: 'browser', preset }), 'default')));
+  $('#modal').classList.remove('hidden');
+}
+
+async function pairPhone(opts) {
+  const args = opts && opts.kind === 'browser' ? opts : { kind: 'phone' };
+  pairingKind = args.kind;
+  const what = args.kind === 'browser' ? 'browser' : 'phone';
   const sheet = $('#sheet');
   const close = () => { window.lapwing.pairCancel(); $('#modal').classList.add('hidden'); };
-  sheet.replaceChildren(el('h2', { text: 'Pair a phone' }), el('p', { text: 'Getting a pairing code…' }),
+  sheet.replaceChildren(el('h2', { text: `Pair a ${what}` }), el('p', { text: 'Getting a pairing code…' }),
     el('div', { class: 'actions' }, btn('Cancel', close)));
   $('#modal').classList.remove('hidden');
-  const r = await window.lapwing.pairStart();
+  const r = await window.lapwing.pairStart(args);
   if ($('#modal').classList.contains('hidden')) return;
   if (r && r.ok) {
     sheet.replaceChildren(el('h2', { text: `${r.result.phone} is paired` }),
       el('p', { text: 'It can now reach this computer, end-to-end encrypted. Restart the agent to start using it.' }),
-      el('div', { class: 'actions' }, btn('Later', () => { close(); changed('Phone'); }),
+      el('div', { class: 'actions' }, btn('Later', () => { close(); changed(KIND_NAMES[pairingKind]); show('phones'); }),
         btn('Restart agent', async (ev) => { await restart(ev.target); close(); }, 'default')));
   } else {
     sheet.replaceChildren(el('h2', { text: 'Pairing stopped' }), el('p', { text: (r && r.error) || 'Cancelled.' }),
@@ -617,11 +645,24 @@ window.lapwing.onPair((ev) => {
   const qr = el('div', { class: 'qr' });
   qr.innerHTML = ev.svg; // SVG made by our own bridge (segno), not by the agent or a web page
   const mins = Math.max(1, Math.round((ev.expires_at * 1000 - Date.now()) / 60000));
+  const cancel = btn('Cancel', () => { window.lapwing.pairCancel(); $('#modal').classList.add('hidden'); });
+  if (pairingKind === 'browser') {
+    const copy = btn('Copy link', async (e) => {
+      try { await navigator.clipboard.writeText(ev.url); e.target.textContent = 'Copied'; } catch { link.select(); }
+    }, 'default');
+    const link = el('input', { type: 'text', value: ev.url, readonly: true });
+    $('#sheet').replaceChildren(el('h2', { text: 'Pair a browser' }),
+      el('p', { text: 'On the other computer, open this link in Chrome, Edge, Firefox or Safari and sign in to your Lapwing account. Send it to yourself (AirDrop, Messages, email), or open the Lapwing web app there and scan this code with its camera.' }),
+      qr, link,
+      el('p', { class: 'muted', text: `Expires in about ${mins} min. Anyone with this link and your Lapwing sign-in could pair, so keep it to yourself.` }),
+      el('div', { class: 'actions' }, cancel, copy));
+    return;
+  }
   $('#sheet').replaceChildren(el('h2', { text: 'Pair a phone' }),
     el('p', { text: 'In the Lapwing app on your phone, choose Pair laptop, then scan this code.' }), qr,
     el('p', { text: `Expires in about ${mins} min. No camera? Paste this link in the app:` }),
     el('input', { type: 'text', value: ev.url, readonly: true }),
-    el('div', { class: 'actions' }, btn('Cancel', () => { window.lapwing.pairCancel(); $('#modal').classList.add('hidden'); })));
+    el('div', { class: 'actions' }, cancel));
 });
 
 // ---------------- navigation ----------------

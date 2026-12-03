@@ -1,9 +1,13 @@
-"""Pair this laptop with a phone via a QR code (see e2ee.py for why this is safe against the backend).
+"""Pair this laptop with a phone or a browser via a QR code or link (see e2ee.py for why this is safe
+against the backend).
 
   lapwing pair           → shows a QR code in the terminal; scan it with the Lapwing app
   lapwing pair --json    → the same as JSON lines, for the menu bar app to draw its own QR window
 
 Used for the first phone (which also puts this laptop on that phone's account) and for adding more phones.
+A browser offer (kind="browser") gives a https link to the web app instead of a lapwing:// one, with the
+secret and the laptop's key in the fragment (never sent to the server). Browsers are added next to phones;
+the rules chosen at the computer are in force before the browser can connect.
 """
 from __future__ import annotations
 
@@ -47,9 +51,21 @@ def laptop_name() -> str:
     return name[:60]
 
 
+def pairing_link(kind: str, server: str, offer_id: str, claim_token: str, secret: bytes, laptop_pub: bytes,
+                 name: str) -> str:
+    """What the QR code shows. Phones: lapwing://pair?…; browsers: <server>/app/pair#… (the fragment stays in
+    the browser, so the secret and key never reach the server)."""
+    fields = urlencode({"v": 1, "u": server, "o": offer_id, "t": claim_token, "x": e2ee.b64ue(secret),
+                        "k": e2ee.b64ue(laptop_pub), "n": name}, quote_via=quote)
+    return f"{server}/app/pair#{fields}" if kind == "browser" else f"lapwing://pair?{fields}"
+
+
 async def pair(settings: Settings, on_qr: Callable[[str, float], None],
-               http: httpx.AsyncClient | None = None) -> e2ee.Phone:
-    """Show a QR (via on_qr(url, expires_at)) and wait until a phone scans it. Returns the new phone."""
+               http: httpx.AsyncClient | None = None, *, kind: str = "phone", rules=None) -> e2ee.Phone:
+    """Show a QR (via on_qr(url, expires_at)) and wait until a phone or browser claims it. Returns the new
+    client. `rules` (a policy.Policy) are set for it as soon as it's paired."""
+    if kind not in ("phone", "browser"):
+        raise ValueError(f"unknown kind {kind!r}")
     identity = e2ee.load_identity()
     laptop_pub = e2ee.raw_pub(identity)
     claim_token = e2ee.b64ue(os.urandom(18))
@@ -75,9 +91,7 @@ async def pair(settings: Settings, on_qr: Callable[[str, float], None],
         offer = r.json()
         offer_id = offer["offer_id"]
         # Everything the phone needs. The secret (x) and laptop key (k) never go to the backend.
-        url = "lapwing://pair?" + urlencode({
-            "v": 1, "u": server, "o": offer_id, "t": claim_token,
-            "x": e2ee.b64ue(secret), "k": e2ee.b64ue(laptop_pub), "n": name}, quote_via=quote)
+        url = pairing_link(kind, server, offer_id, claim_token, secret, laptop_pub, name)
         expires = time.time() + 600
         on_qr(url, expires)
 
@@ -90,7 +104,7 @@ async def pair(settings: Settings, on_qr: Callable[[str, float], None],
             r.raise_for_status()
             res = r.json()
             if res.get("status") == "claimed":
-                return _finish(settings, identity, laptop_pub, secret, offer_id, res, new_token)
+                return _finish(settings, identity, laptop_pub, secret, offer_id, res, new_token, kind, rules)
         raise PairingError("nobody scanned the code in time; run pairing again")
     finally:
         if own:
@@ -98,7 +112,7 @@ async def pair(settings: Settings, on_qr: Callable[[str, float], None],
 
 
 def _finish(settings: Settings, identity, laptop_pub: bytes, secret: bytes, offer_id: str, res: dict,
-            new_token: str | None) -> e2ee.Phone:
+            new_token: str | None, kind: str = "phone", rules=None) -> e2ee.Phone:
     p = res["phone"]
     phone_pub, mac = e2ee.b64d(p["pub"]), e2ee.b64d(p["mac"])
     if len(phone_pub) != 32 or not hmac.compare_digest(mac, e2ee.claim_mac(secret, offer_id, laptop_pub, phone_pub)):
@@ -106,13 +120,21 @@ def _finish(settings: Settings, identity, laptop_pub: bytes, secret: bytes, offe
         raise PairingError("the phone's proof didn't match — pairing refused (the code may have been tampered with)")
     key = e2ee.pair_key(e2ee.x25519_shared(identity, phone_pub), secret, offer_id, laptop_pub, phone_pub)
     pid = e2ee.phone_id(phone_pub)
+    if rules is not None:  # in force before the client is known here, so it never connects with more
+        from . import policy
+
+        policy.change(pid, rules, confirm=lambda _why: True)  # chosen at the computer
     # One phone per laptop: pairing a new one replaces the old, whose key is forgotten here, so it can't
-    # connect any more (it's told "not paired"). A phone can still pair with as many laptops as it likes.
-    old = [ph.name for k, ph in e2ee.load_phones().items() if k != pid]
-    if old:
-        log.info("pairing replaced %s", ", ".join(old))
-    phones = {pid: e2ee.Phone(id=pid, name=(p.get("name") or "Phone")[:60], pub=p["pub"], key=e2ee.b64e(key),
-                              added=int(time.time()))}
+    # connect any more (it's told "not paired"). Browsers are kept, and a browser is added next to the rest.
+    # A phone can still pair with as many laptops as it likes.
+    phones = e2ee.load_phones()
+    if kind == "phone":
+        old = [ph.name for k, ph in phones.items() if k != pid and ph.kind == "phone"]
+        if old:
+            log.info("pairing replaced %s", ", ".join(old))
+        phones = {k: ph for k, ph in phones.items() if ph.kind != "phone"}
+    phones[pid] = e2ee.Phone(id=pid, name=(p.get("name") or ("Browser" if kind == "browser" else "Phone"))[:60],
+                             pub=p["pub"], key=e2ee.b64e(key), added=int(time.time()), kind=kind)
     e2ee.save_phones(phones)
     if new_token:  # first phone: this laptop is now on that phone's account
         set_secret("device_token", new_token)
