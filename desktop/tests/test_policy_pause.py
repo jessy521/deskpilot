@@ -1,4 +1,5 @@
 """Pausing a phone after repeated refusals, and what the phone is told (it can't change its rules)."""
+import os
 from pathlib import Path
 
 import pytest
@@ -65,7 +66,7 @@ def test_resuming_needs_the_computer(rules):
 # ---- what the phone is told ----
 def test_the_phone_sees_its_rules_without_hidden_names(rules):
     v = policy.phone_view(PHONE)
-    assert set(v["folders"]) == {"~/Work"}  # ~ and ~/Finance are hidden: not named
+    assert set(v["folders"]) == {f"~{os.sep}Work"}  # ~ and ~/Finance are hidden: not named (shown the OS's way)
     assert set(v["apps"]) == {"com.spotify.client"}
     assert v["can"]["take_over"] and not v["can"]["shell"] and not v["can"]["send_files"]
     policy.pause(PHONE, "test")

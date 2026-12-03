@@ -47,7 +47,10 @@ def cli_command() -> list[str]:
     """How to run the command-line agent: lapwing-cli.exe next to Lapwing.exe when installed, else Python."""
     if getattr(sys, "frozen", False):
         return [str(Path(sys.executable).with_name("lapwing-cli.exe"))]
-    return [sys.executable, "-m", "deskpilot_agent"]
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":  # no console: `setup` in a new console window couldn't read or print
+        exe = exe.with_name("python.exe")
+    return [str(exe), "-m", "deskpilot_agent"]
 
 
 class Status:
