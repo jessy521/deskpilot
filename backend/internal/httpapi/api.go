@@ -47,6 +47,10 @@ func (api *API) Routes() http.Handler {
 	mux := http.NewServeMux()
 	user := api.auth.RequireUser
 
+	// Browser client (web/): the page and its scripts, with a strict CSP
+	mux.Handle("GET /app/", api.webApp())
+	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
+
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 
 	// Public pages (Play Store: privacy policy URL, account deletion URL)
@@ -393,7 +397,9 @@ func (api *API) deviceFromRequest(w http.ResponseWriter, r *http.Request) (store
 func (api *API) wsOpts() *websocket.AcceptOptions {
 	opts := &websocket.AcceptOptions{}
 	if api.cfg.AllowedOrigins == "*" {
-		opts.InsecureSkipVerify = true // mobile apps send no Origin; tighten for web clients
+		// The apps and the computer send no Origin and are let in; a browser always sends one, and it must
+		// be this site (the web client) — another website can't open a socket with a token it got hold of.
+		// (This is the library's default check: Origin absent, or its host equals the request's Host.)
 	} else {
 		opts.OriginPatterns = strings.Split(api.cfg.AllowedOrigins, ",")
 	}

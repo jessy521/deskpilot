@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-time VM setup (Debian/Ubuntu). Run as root from the folder holding the uploaded files:
-#   deskpilot-backend, deskpilot.service, env, [deskpilot.db]
+#   deskpilot-backend, deskpilot.service, env, [deskpilot.db], [web/ = the browser client's build, web/dist]
 # usage: sudo ./setup.sh <domain>
 set -euo pipefail
 DOMAIN="$1"
@@ -19,6 +19,10 @@ if [ -f deskpilot.db ] && [ ! -f /var/lib/deskpilot/deskpilot.db ]; then
   install -o deskpilot -g deskpilot -m 600 deskpilot.db /var/lib/deskpilot/deskpilot.db
 fi
 install -m 644 deskpilot.service /etc/systemd/system/deskpilot.service
+if [ -d web ]; then  # the browser client, served at /app (DP_WEB_DIR)
+  rm -rf /opt/deskpilot/web && cp -r web /opt/deskpilot/web && chmod -R a+rX /opt/deskpilot/web
+  grep -q '^DP_WEB_DIR=' /etc/deskpilot/env || echo 'DP_WEB_DIR=/opt/deskpilot/web' >> /etc/deskpilot/env
+fi
 
 cat > /etc/caddy/Caddyfile <<CADDY
 $DOMAIN {
