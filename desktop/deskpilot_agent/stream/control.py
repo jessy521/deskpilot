@@ -37,6 +37,9 @@ KEYCODES: dict[str, int] = {
     "enter": 36, "tab": 48, "space": 49, "backspace": 51, "escape": 53, "delete": 117,
     "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
     "left": 123, "right": 124, "down": 125, "up": 126,
+    # function keys (a browser's keyboard has them; the phone's doesn't)
+    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101,
+    "f10": 109, "f11": 103, "f12": 111,
 }
 MOD_FLAGS = {"cmd": 1 << 20, "shift": 1 << 17, "alt": 1 << 19, "ctrl": 1 << 18}  # kCGEventFlagMask*
 

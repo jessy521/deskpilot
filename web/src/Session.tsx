@@ -1,0 +1,439 @@
+import type { RemoteAudioTrack, RemoteVideoTrack } from 'livekit-client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { devices, liveKitToken, socketUrl } from './api'
+import { go } from './App'
+import { PairKeys } from './e2ee'
+import { isDrag, isMacPlatform, keyEvent, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
+import { type ControlState, ScreenLink } from './screen'
+import { ControlSocket, type Message } from './socket'
+import { computerKeys, forgetComputer, identity } from './store'
+
+const SOUND = 'lapwing.sound'
+const EXACT = 'lapwing.exactKeys'
+const HIDDEN_STOP_MS = 60_000
+
+const pref = (k: string, d: boolean) => {
+  try {
+    const v = localStorage.getItem(k)
+    return v === null ? d : v === '1'
+  } catch {
+    return d
+  }
+}
+const setPref = (k: string, v: boolean) => {
+  try {
+    localStorage.setItem(k, v ? '1' : '0')
+  } catch {
+    /* fine */
+  }
+}
+
+const viewerIsMac = isMacPlatform(
+  (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || navigator.userAgent,
+)
+
+type Phase = 'loading' | 'unpaired' | 'offline' | 'connecting' | 'live' | 'error'
+
+export default function Session({ deviceId }: { deviceId: string }) {
+  const [name, setName] = useState('')
+  const [targetIsMac, setTargetIsMac] = useState(true)
+  const [phase, setPhase] = useState<Phase>('loading')
+  const [note, setNote] = useState('')
+  const [reconnecting, setReconnecting] = useState(false)
+  const [control, setControl] = useState<ControlState>({ on: false, allowed: true, trusted: true, w: 16, h: 10 })
+  const [sound, setSound] = useState(() => pref(SOUND, true))
+  const [soundBlocked, setSoundBlocked] = useState(false)
+  const [exact, setExact] = useState(() => pref(EXACT, false))
+  const [menu, setMenu] = useState(false)
+  const [kbps, setKbps] = useState<number | null>(null)
+
+  const videoEl = useRef<HTMLVideoElement>(null)
+  const audioEl = useRef<HTMLAudioElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const socket = useRef<ControlSocket | null>(null)
+  const screen = useRef<ScreenLink | null>(null)
+  const keys = useRef<PairKeys | null>(null)
+  const mediaKey = useRef<string | null>(null)
+  const videoTrack = useRef<RemoteVideoTrack | null>(null)
+  const audioTrack = useRef<RemoteAudioTrack | null>(null)
+  const controlRef = useRef(control)
+  controlRef.current = control
+
+  // ---- the screen (LiveKit) ----
+  const stopScreen = useCallback(async () => {
+    const s = screen.current
+    screen.current = null
+    videoTrack.current?.detach()
+    audioTrack.current?.detach()
+    videoTrack.current = audioTrack.current = null
+    await s?.dispose()
+  }, [])
+
+  const startScreen = useCallback(
+    async (key: string) => {
+      if (!keys.current) return
+      await stopScreen()
+      const link = new ScreenLink(keys.current, {
+        onVideo: (t) => {
+          videoTrack.current?.detach()
+          videoTrack.current = t
+          if (t && videoEl.current) t.attach(videoEl.current)
+          if (t) setPhase('live')
+        },
+        onAudio: (t) => {
+          audioTrack.current?.detach()
+          audioTrack.current = t
+          if (t && audioEl.current) {
+            t.attach(audioEl.current)
+            audioEl.current.muted = !pref(SOUND, true)
+            audioEl.current.play().then(() => setSoundBlocked(false), () => setSoundBlocked(true))
+          }
+        },
+        onState: (s) => setControl(s),
+        onReconnecting: setReconnecting,
+        onLost: () => {
+          if (screen.current !== link) return
+          setPhase('connecting')
+          void socket.current?.send('stream.start', {}) // ask again; a fresh key and room come back
+        },
+      })
+      screen.current = link
+      try {
+        const t = await liveKitToken(deviceId)
+        if (screen.current !== link) return
+        await link.connect(t.url, t.token, key)
+      } catch (e) {
+        if (screen.current === link) {
+          setPhase('error')
+          setNote(`Couldn't show the screen: ${(e as Error).message}`)
+        }
+      }
+    },
+    [deviceId, stopScreen],
+  )
+
+  // ---- the control channel ----
+  useEffect(() => {
+    let cancelled = false
+    let hiddenSince = 0
+    let hiddenTimer: ReturnType<typeof setTimeout> | undefined
+
+    async function open() {
+      const [stored, me, list] = await Promise.all([computerKeys(deviceId), identity(), devices().catch(() => [])])
+      if (cancelled) return
+      const dev = list.find((d) => d.id === deviceId)
+      setName(dev?.name || stored?.name || 'Computer')
+      setTargetIsMac((dev?.os ?? 'darwin') === 'darwin')
+      if (!stored) {
+        setPhase('unpaired')
+        return
+      }
+      if (dev && !dev.online) setPhase('offline')
+      else setPhase('connecting')
+      keys.current = new PairKeys(stored.keys, deviceId, me.id)
+      const s = new ControlSocket(() => socketUrl(deviceId), keys.current, {
+        onConnection: (up) => {
+          if (up) void s.send('stream.start', {})
+        },
+        onRejected: () => {
+          void forgetComputer(deviceId)
+          setPhase('unpaired')
+          setNote('This computer no longer knows this browser (it was removed there). Pair it again from Lapwing on the computer.')
+        },
+        onMessage: (m: Message) => {
+          switch (m.type) {
+            case 'stream.key': {
+              const k = String(m.payload.key ?? '')
+              if (k && k !== mediaKey.current) {
+                mediaKey.current = k
+                setPhase((p) => (p === 'live' ? p : 'connecting'))
+                void startScreen(k)
+              }
+              break
+            }
+            case 'device.status':
+              if (m.payload.online === false) {
+                setPhase('offline')
+                void stopScreen()
+                mediaKey.current = null
+              } else if (m.payload.online === true) {
+                setPhase((p) => (p === 'offline' ? 'connecting' : p))
+                if (!screen.current) void s.send('stream.start', {})
+              }
+              break
+            case 'error':
+              setNote(String(m.payload.message ?? 'Something went wrong on the computer.'))
+              if (m.payload.code === 'paused') setPhase('error')
+              break
+          }
+        },
+      })
+      socket.current = s
+      s.connect()
+    }
+    void open().catch((e: Error) => {
+      setPhase('error')
+      setNote(e.message)
+    })
+
+    // hidden for a minute: stop the stream (saves the computer's CPU and your data); back: start again
+    const onVisibility = () => {
+      if (document.hidden) {
+        hiddenSince = Date.now()
+        hiddenTimer = setTimeout(() => {
+          void socket.current?.send('stream.stop', {})
+          mediaKey.current = null
+          void stopScreen()
+        }, HIDDEN_STOP_MS)
+      } else {
+        clearTimeout(hiddenTimer)
+        socket.current?.check()
+        if (hiddenSince && !screen.current) void socket.current?.send('stream.start', {})
+        hiddenSince = 0
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      cancelled = true
+      clearTimeout(hiddenTimer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      const s = socket.current
+      socket.current = null
+      void s?.send('stream.stop', {}).finally(() => s.close())
+      void stopScreen()
+    }
+  }, [deviceId, startScreen, stopScreen])
+
+  // the speed readout
+  useEffect(() => {
+    const t = setInterval(() => setKbps(screen.current?.bitrateKbps() ?? null), 2000)
+    return () => clearInterval(t)
+  }, [])
+
+  // ---- take-over input ----
+  const send = useCallback((ev: Record<string, unknown>, reliable = true) => screen.current?.send(ev, reliable), [])
+
+  const toggleControl = useCallback(() => {
+    const on = !controlRef.current.on
+    screen.current?.setControl(on)
+    if (on) stage.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    const el = stage.current
+    const video = videoEl.current
+    if (!el || !video || !control.on) return
+    let raf = 0
+    let pendingMove: { x: number; y: number } | null = null
+    let text = ''
+    const scroll = new ScrollSum()
+    let press: { x: number; y: number; px: number; py: number; dragging: boolean } | null = null
+    const point = (e: { clientX: number; clientY: number }) =>
+      toFrame(e.clientX, e.clientY, video.getBoundingClientRect(), controlRef.current.w, controlRef.current.h)
+
+    const frame = () => {
+      raf = 0
+      if (pendingMove) send({ t: 'move', ...pendingMove }, false)
+      pendingMove = null
+      const s = scroll.take()
+      if (s) send({ t: 'scroll', ...s })
+      if (text) send({ t: 'text', s: text })
+      text = ''
+    }
+    const soon = () => {
+      if (!raf) raf = requestAnimationFrame(frame)
+    }
+    const flushNow = () => {
+      if (raf) cancelAnimationFrame(raf)
+      frame()
+    }
+
+    const onMove = (e: PointerEvent) => {
+      const p = point(e)
+      if (!p) return
+      if (press && !press.dragging && isDrag(e.clientX - press.px, e.clientY - press.py)) {
+        press.dragging = true
+        flushNow()
+        send({ t: 'down', x: press.x, y: press.y })
+      }
+      pendingMove = p
+      soon()
+    }
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return
+      const p = point(e)
+      if (!p) return
+      el.focus()
+      el.setPointerCapture(e.pointerId)
+      press = { ...p, px: e.clientX, py: e.clientY, dragging: false }
+    }
+    const onUp = (e: PointerEvent) => {
+      if (e.button !== 0 || !press) return
+      const p = point(e) ?? { x: press.x, y: press.y }
+      flushNow()
+      if (press.dragging) send({ t: 'up', ...p })
+      else send({ t: 'click', x: press.x, y: press.y, b: 'left', n: e.detail >= 2 ? 2 : 1 })
+      press = null
+    }
+    const onContext = (e: MouseEvent) => {
+      e.preventDefault()
+      const p = point(e)
+      if (p) {
+        flushNow()
+        send({ t: 'click', ...p, b: 'right', n: 1 })
+      }
+    }
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      scroll.add(wheelPixels(e))
+      soon()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyC') return // the toggle, handled below
+      const out = keyEvent(e, viewerIsMac, targetIsMac, exact)
+      if (!out) return
+      e.preventDefault()
+      if (out.t === 'text') {
+        text += out.s
+        soon()
+      } else {
+        flushNow()
+        send(out)
+      }
+    }
+    el.addEventListener('pointermove', onMove)
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('pointerup', onUp)
+    el.addEventListener('contextmenu', onContext)
+    el.addEventListener('wheel', onWheel, { passive: false })
+    el.addEventListener('keydown', onKey)
+    return () => {
+      if (raf) cancelAnimationFrame(raf)
+      el.removeEventListener('pointermove', onMove)
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('pointerup', onUp)
+      el.removeEventListener('contextmenu', onContext)
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('keydown', onKey)
+    }
+  }, [control.on, targetIsMac, exact, send])
+
+  // Ctrl+Alt+Shift+C toggles control from anywhere on the page
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyC') {
+        e.preventDefault()
+        toggleControl()
+      }
+    }
+    addEventListener('keydown', on)
+    return () => removeEventListener('keydown', on)
+  }, [toggleControl])
+
+  async function fullScreen() {
+    const el = stage.current
+    if (!el) return
+    if (document.fullscreenElement) {
+      await document.exitFullscreen()
+      return
+    }
+    await el.requestFullscreen()
+    // Chrome and Edge: ⌘Tab, Alt+Tab, ⌘W… reach the computer instead of this browser
+    await (navigator as { keyboard?: { lock?: () => Promise<void> } }).keyboard?.lock?.().catch(() => {})
+    el.focus()
+  }
+
+  function toggleSound() {
+    const on = !sound
+    setSound(on)
+    setPref(SOUND, on)
+    if (audioEl.current) {
+      audioEl.current.muted = !on
+      if (on) audioEl.current.play().then(() => setSoundBlocked(false), () => setSoundBlocked(true))
+    }
+  }
+
+  const status =
+    phase === 'unpaired'
+      ? note || 'This browser isn’t paired with this computer. On the computer, open Lapwing → Devices → Pair a browser…'
+      : phase === 'offline'
+        ? `${name || 'The computer'} is offline or asleep.`
+        : phase === 'error'
+          ? note
+          : phase === 'loading' || phase === 'connecting'
+            ? 'Connecting to the screen…'
+            : ''
+
+  return (
+    <div className="session">
+      <header className="toolbar">
+        <button onClick={() => go('/')} title="Back to your computers">
+          ‹
+        </button>
+        <strong className="name">{name}</strong>
+        <div className="spacer" />
+        {phase === 'live' && (
+          <>
+            <button
+              className={control.on ? 'on' : ''}
+              disabled={!control.allowed}
+              onClick={toggleControl}
+              title="Ctrl+Alt+Shift+C"
+            >
+              {control.on ? 'Stop control' : 'Take control'}
+            </button>
+            <button className={sound ? 'on' : ''} onClick={toggleSound}>
+              {sound ? 'Sound on' : 'Sound off'}
+            </button>
+            <button onClick={fullScreen}>Full screen</button>
+            <button onClick={() => setMenu(!menu)}>⋯</button>
+          </>
+        )}
+      </header>
+      {menu && (
+        <div className="menu" onMouseLeave={() => setMenu(false)}>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={exact}
+              onChange={(e) => {
+                setExact(e.target.checked)
+                setPref(EXACT, e.target.checked)
+              }}
+            />
+            Send keys exactly as pressed (no {viewerIsMac ? '⌘ → Ctrl' : 'Ctrl → ⌘'} swap)
+          </label>
+          <div className="muted small">Send a shortcut:</div>
+          {systemShortcuts(targetIsMac).map((s) => (
+            <button key={s.label} disabled={!control.on} onClick={() => send({ t: 'key', k: s.k, mods: s.mods })}>
+              {s.label}
+            </button>
+          ))}
+          <div className="muted small">{kbps !== null ? `${kbps} kbps` : ''}</div>
+        </div>
+      )}
+      <div
+        ref={stage}
+        className={`stage ${control.on ? 'controlling' : ''}`}
+        tabIndex={0}
+        onDoubleClick={(e) => control.on && e.preventDefault()}
+      >
+        <video ref={videoEl} autoPlay playsInline muted />
+        <audio ref={audioEl} autoPlay />
+        {status && <div className="overlay">{status}</div>}
+        {reconnecting && <div className="overlay small">Reconnecting…</div>}
+        {phase === 'live' && soundBlocked && sound && (
+          <button className="chip" onClick={() => audioEl.current?.play().then(() => setSoundBlocked(false), () => {})}>
+            Click to turn on sound
+          </button>
+        )}
+        {phase === 'live' && control.on && !control.trusted && (
+          <div className="banner">Allow Lapwing under Privacy &amp; Security → Accessibility on the Mac, or clicks won't arrive.</div>
+        )}
+        {phase === 'live' && !control.allowed && (
+          <div className="banner">This browser can't control this computer (its permission rules).</div>
+        )}
+      </div>
+    </div>
+  )
+}

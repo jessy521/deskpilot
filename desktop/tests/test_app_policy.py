@@ -203,3 +203,25 @@ def test_the_live_screen_is_untouched_when_every_phone_has_full_access(monkeypat
     frame = b"\x00" * 16
     assert g._hide(frame) is frame
     g._ex.shutdown()
+
+
+def test_function_keys_reach_the_computer_on_both_tables():
+    from deskpilot_agent import win
+    from deskpilot_agent.stream.control import KEYCODES, KEYNAMES
+
+    assert KEYCODES["f1"] == 122 and KEYCODES["f12"] == 111
+    assert all(KEYNAMES[KEYCODES[f"f{i}"]] == f"f{i}" for i in range(1, 13))  # Windows looks keys up by name
+    assert win.VK["f1"] == 0x70 and win.VK["f12"] == 0x7B
+    rc, rec = None, Recorder()
+    rc = RemoteControl(Display(0, 0, 100, 100), backend=rec)
+    rc.handle(json.dumps({"t": "ctl", "on": True}), None)
+    rc.handle(json.dumps({"t": "key", "k": "F5", "mods": []}), None)
+    assert ("key", 96) in rec.calls
+
+
+def test_a_browser_is_held_to_its_rules_like_a_phone(rules, monkeypatch):
+    """Input from any paired client id goes through policy.input_blocked: here a view-only app."""
+    monkeypatch.setattr(appwin, "front", lambda: NOTES)
+    rc, rec = control()
+    send(rc, t="key", k="f5")
+    assert ("key", 96) not in rec.calls

@@ -1,3 +1,48 @@
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
+import { auth } from './api'
+import Computers from './Computers'
+import PairPage from './PairPage'
+import SignIn from './SignIn'
+
+/** Plain history routing under /app: /app, /app/pair#…, /app/c/<deviceId>. */
+export function go(path: string) {
+  history.pushState(null, '', `/app${path}`)
+  dispatchEvent(new PopStateEvent('popstate'))
+}
+
+function usePath() {
+  const [path, setPath] = useState(location.pathname)
+  useEffect(() => {
+    const on = () => setPath(location.pathname)
+    addEventListener('popstate', on)
+    return () => removeEventListener('popstate', on)
+  }, [])
+  return path.replace(/^\/app/, '') || '/'
+}
+
+// the screen needs LiveKit (most of the download): load it only when a computer is opened
+const Session = lazy(() => import('./Session'))
+
+const useSignedIn = () => useSyncExternalStore(auth.subscribe, () => auth.signedIn)
+
 export default function App() {
-  return <main className="shell"><h1>Lapwing</h1></main>
+  const path = usePath()
+  const signedIn = useSignedIn()
+  // the pairing fragment holds the secret: keep it in memory (it must survive signing in) and take it out of
+  // the address bar and history at once
+  const [pairing] = useState(() => (path === '/pair' ? location.hash : ''))
+  useEffect(() => {
+    if (location.hash) history.replaceState(null, '', location.pathname)
+  }, [])
+
+  if (!signedIn) return <SignIn pairing={!!pairing} />
+  if (path === '/pair') return <PairPage fragment={pairing} />
+  const m = path.match(/^\/c\/([\w-]+)$/)
+  if (m)
+    return (
+      <Suspense fallback={<div className="session"><div className="overlay">Loading…</div></div>}>
+        <Session deviceId={m[1]} />
+      </Suspense>
+    )
+  return <Computers />
 }
