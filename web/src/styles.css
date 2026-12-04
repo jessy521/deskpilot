@@ -84,6 +84,22 @@ button.on { background: var(--accent); border-color: var(--accent); color: #fff;
 .msg.user .bubble { background: var(--accent); color: #fff; }
 .msg.agent .bubble { background: #2c2c2e; }
 .msg.system .bubble { background: none; color: #ff9f0a; font-size: 12px; padding: 2px 4px; }
+.msg .bubble.md { white-space: normal; }
+.bubble.md > :first-child { margin-top: 0; }
+.bubble.md > :last-child { margin-bottom: 0; }
+.bubble.md p, .bubble.md ul, .bubble.md ol, .bubble.md pre, .bubble.md blockquote { margin: 0 0 8px; }
+.bubble.md ul, .bubble.md ol { padding-left: 18px; }
+.bubble.md li + li { margin-top: 2px; }
+.bubble.md li > ul { margin: 2px 0 0; }
+.bubble.md .md-h { font-weight: 600; margin-top: 10px; }
+.bubble.md .md-h1 { font-size: 15px; }
+.bubble.md .md-h2, .bubble.md .md-h3 { font-size: 14px; }
+.bubble.md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #3a3a3c; border-radius: 4px; padding: 1px 4px; }
+.bubble.md pre { background: #151517; border-radius: 8px; padding: 8px 10px; overflow-x: auto; }
+.bubble.md pre code { background: none; padding: 0; white-space: pre; }
+.bubble.md blockquote { border-left: 3px solid #48484a; padding-left: 8px; color: #c7c7cc; }
+.bubble.md hr { border: 0; border-top: 1px solid #48484a; margin: 10px 0; }
+.bubble.md .md-link { text-decoration: underline; text-decoration-style: dotted; }
 .options { display: flex; flex-wrap: wrap; gap: 6px; }
 .tool { font-size: 12px; color: #c7c7cc; padding: 0 4px; }
 .tool code { font-size: 11.5px; color: #f5f5f7; }

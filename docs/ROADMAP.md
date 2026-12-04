@@ -24,7 +24,7 @@
 - [ ] Reconnect/backoff everywhere; offline queue
 - [x] End-to-end encryption: chat, commands, approvals, live video and take-over input (safety code confirmed on the Mac)
 - [ ] Biometric lock in app; device revoke
-- [x] Deploy backend to a small VM (GCP e2-micro) with Caddy TLS (`infra/vm`, https://deskpilot.duckdns.org)
+- [x] Deploy backend to a small VM (GCP e2-micro) with Caddy TLS (`infra/vm`, https://lapwing.club; the old https://deskpilot.duckdns.org still answers)
 
 ## Phase 4: Nice to have
 - [x] Take-over mode: full-screen view, tap/drag/scroll/type on the stream → Quartz events on the Mac (over the LiveKit data channel)

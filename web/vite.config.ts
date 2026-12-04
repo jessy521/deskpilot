@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
 
 // Served by the Lapwing server at /app (backend: DP_WEB_DIR). In dev, the API and sockets go to a local server,
-// or to the one in LAPWING_SERVER (e.g. https://deskpilot.duckdns.org) to try the page against real computers.
+// or to the one in LAPWING_SERVER (e.g. https://lapwing.club) to try the page against real computers.
 const server = process.env.LAPWING_SERVER || 'http://localhost:8080'
 
 export default defineConfig({

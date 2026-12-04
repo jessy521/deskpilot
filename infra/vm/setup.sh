@@ -24,11 +24,19 @@ if [ -d web ]; then  # the browser client, served at /app (DP_WEB_DIR)
   grep -q '^DP_WEB_DIR=' /etc/deskpilot/env || echo 'DP_WEB_DIR=/opt/deskpilot/web' >> /etc/deskpilot/env
 fi
 
-cat > /etc/caddy/Caddyfile <<CADDY
+if [ -d site ]; then  # the marketing website (website/dist), served at / on lapwing.club
+  rm -rf /opt/deskpilot/site && cp -r site /opt/deskpilot/site && chmod -R a+rX /opt/deskpilot/site
+fi
+
+if [ -f Caddyfile ]; then  # production: lapwing.club (site + backend paths), www redirect, old address
+  install -m 644 Caddyfile /etc/caddy/Caddyfile
+else
+  cat > /etc/caddy/Caddyfile <<CADDY
 $DOMAIN {
 	reverse_proxy 127.0.0.1:8080
 }
 CADDY
+fi
 
 systemctl daemon-reload
 systemctl enable --now deskpilot

@@ -1,6 +1,7 @@
 import { type DragEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { type FileItem, type FileTransfers, humanSize } from './files'
 import { allows, type Approval, type Policy, type SessionState, type TimelineItem } from './chatState'
+import { renderMarkdown } from './markdown'
 
 /** The chat with the agent beside the screen: messages, tool steps, files, and the box to write in. */
 export function ChatPanel({
@@ -165,7 +166,12 @@ function Item({
   if (item.kind === 'file') return <FileCard f={item.file} />
   return (
     <div className={`msg ${item.sender}`}>
-      <div className="bubble">{item.text}</div>
+      {/* the agent writes Markdown (bold, lists, code): render it, like the phone app, instead of showing raw ** */}
+      {item.sender === 'agent' ? (
+        <div className="bubble md">{renderMarkdown(item.text)}</div>
+      ) : (
+        <div className="bubble">{item.text}</div>
+      )}
       {(item.options.length > 0 || (item.handover && canTakeOver)) && (
         <div className="options">
           {item.handover && canTakeOver && (

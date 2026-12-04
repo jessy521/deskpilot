@@ -24,7 +24,7 @@ class ProviderConfig(BaseModel):
     supports_vision: bool = False
 
 
-PUBLIC_SERVER = "https://deskpilot.duckdns.org"
+PUBLIC_SERVER = "https://lapwing.club"
 
 
 def default_server() -> str:

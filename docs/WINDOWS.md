@@ -120,7 +120,7 @@ delete that folder to remove them too.
    so name the public one once; it's saved.)
 
    ```powershell
-   .venv\Scripts\lapwing pair --server https://deskpilot.duckdns.org
+   .venv\Scripts\lapwing pair --server https://lapwing.club
    ```
 
 5. Start the agent and keep the window open, or run the tray app instead:
@@ -159,5 +159,5 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 
 It writes `packaging\windows\output\LapwingSetup-<version>.exe` (the version comes from `pyproject.toml`).
 `dist\Lapwing\` holds the unpacked app: `Lapwing.exe` (tray) and `lapwing-cli.exe` (command line) share
-one bundled Python, so users need nothing else. The installed app talks to `https://deskpilot.duckdns.org`
+one bundled Python, so users need nothing else. The installed app talks to `https://lapwing.club`
 by default.
