@@ -83,6 +83,25 @@ func TestWebAppFilesFallbackAndHeaders(t *testing.T) {
 	}
 }
 
+func TestWebAppManifestAndPermissions(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>app</html>"), 0o644)
+	os.WriteFile(filepath.Join(dir, "manifest.webmanifest"), []byte(`{"name":"Lapwing"}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "sw.js"), []byte("self.x=1"), 0o644)
+	srv := webServer(t, dir)
+	res, _ := get(t, srv.URL+"/app/manifest.webmanifest")
+	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/manifest+json") {
+		t.Fatalf("manifest type %q", ct)
+	}
+	res, _ = get(t, srv.URL+"/app/sw.js")
+	if res.Header.Get("Cache-Control") != "no-cache" || !strings.Contains(res.Header.Get("Content-Type"), "javascript") {
+		t.Fatalf("service worker headers: %v", res.Header)
+	}
+	if pp := res.Header.Get("Permissions-Policy"); !strings.Contains(pp, "microphone=(self)") || !strings.Contains(pp, "camera=(self)") {
+		t.Fatalf("permissions policy %q", pp)
+	}
+}
+
 func TestWebAppOffWithoutAFolder(t *testing.T) {
 	srv := webServer(t, "")
 	if res, _ := get(t, srv.URL+"/app/"); res.StatusCode != 404 {

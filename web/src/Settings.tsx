@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { auth, signOut } from './api'
 import { computers, osName } from './computers'
+import { install } from './install'
 import { Confirm } from './Dialog'
 import { browserName } from './pair'
 import { type Theme, prefs } from './prefs'
@@ -15,6 +16,7 @@ const THEMES: [Theme, string][] = [
 /** This browser's settings: who it is, what it's paired with, how it looks and notifies, and signing out. */
 export default function Settings() {
   const p = useSyncExternalStore(prefs.subscribe, prefs.get)
+  const inst = useSyncExternalStore(install.subscribe, install.get)
   const { rows } = useSyncExternalStore(computers.subscribe, computers.get)
   const [clientId, setClientId] = useState('')
   const [confirmForget, setConfirmForget] = useState(false)
@@ -74,6 +76,29 @@ export default function Settings() {
         )}
       </div>
       <p className="group-foot">What this browser may do on each computer is set there, in Lapwing → Permissions.</p>
+
+      <h2 className="group-title">App</h2>
+      <div className="group">
+        <div className="row">
+          <div className="label">
+            Install Lapwing
+            <div className="sub">
+              {inst.installed
+                ? 'Installed: Lapwing opens in its own window from your Dock, taskbar or Start menu.'
+                : inst.available
+                  ? 'Its own window and icon, like an app. Nothing else is installed.'
+                  : /Safari/.test(navigator.userAgent) && !/Chrome|Edg/.test(navigator.userAgent)
+                    ? 'In Safari: File → Add to Dock.'
+                    : 'Your browser offers it in its address bar or menu once Lapwing is ready to install.'}
+            </div>
+          </div>
+          {inst.available && (
+            <button className="primary" onClick={() => void install.prompt()}>
+              Install
+            </button>
+          )}
+        </div>
+      </div>
 
       <h2 className="group-title">Appearance</h2>
       <div className="group">

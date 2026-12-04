@@ -2,12 +2,18 @@ package httpapi
 
 import (
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"strings"
 )
+
+func init() {
+	// the browser client's web app manifest (Go's table doesn't know the extension)
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
 
 // webApp serves the browser client's build (cfg.WebDir) at /app/. Unknown paths get index.html (the app
 // routes them itself). Every response carries a strict Content-Security-Policy: scripts only from this
@@ -23,7 +29,7 @@ func (api *API) webApp() http.Handler {
 		h.Set("Content-Security-Policy", csp)
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+		h.Set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()") // camera: pairing QR; mic: voice
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 
 		name := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(r.URL.Path, "/app/")), "/")
