@@ -104,6 +104,10 @@ export const register = (mail: string, password: string) => signIn('/api/auth/re
 
 export const devices = () => call<Device[]>('GET', '/api/devices')
 
+/** Renames a computer on the account (everyone paired with it sees the new name). */
+export const renameDevice = (id: string, name: string) =>
+  call<{ id: string; name: string }>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { name })
+
 /** Claims a computer's pairing offer for this account. */
 export const claimPairing = (offerId: string, claimToken: string, client: { pub: string; name: string; mac: string }) =>
   call<{ device_id: string; name: string; os: string }>('POST', '/api/pairing/claim', {

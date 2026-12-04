@@ -9,7 +9,8 @@ import { clipboardShortcut, isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, Scroll
 import { type ControlState, ScreenLink } from './screen'
 import { allows, SessionState } from './chatState'
 import { ControlSocket, type Message } from './socket'
-import { computerKeys, forgetComputer, identity } from './store'
+import { thumbChanged } from './computers'
+import { computerKeys, forgetComputer, identity, saveThumb } from './store'
 
 const SOUND = 'lapwing.sound'
 const CHAT = 'lapwing.chatOpen'
@@ -85,14 +86,41 @@ export default function Session({ deviceId }: { deviceId: string }) {
   }, [state, files])
 
   // ---- the screen (LiveKit) ----
+  // the last picture of this computer, kept in this browser for the computer list (never sent anywhere)
+  const keepPicture = useCallback(() => {
+    const v = videoEl.current
+    if (!v || !v.videoWidth || !videoTrack.current) return
+    const w = 320
+    const h = Math.round((v.videoHeight / v.videoWidth) * w)
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    c.getContext('2d')?.drawImage(v, 0, 0, w, h)
+    c.toBlob(
+      (blob) => {
+        if (!blob) return
+        void saveThumb(deviceId, blob).then(() => thumbChanged(deviceId, blob))
+      },
+      'image/jpeg',
+      0.7,
+    )
+  }, [deviceId])
+
   const stopScreen = useCallback(async () => {
+    keepPicture()
     const s = screen.current
     screen.current = null
     videoTrack.current?.detach()
     audioTrack.current?.detach()
     videoTrack.current = audioTrack.current = null
     await s?.dispose()
-  }, [])
+  }, [keepPicture])
+
+  // refresh it now and then too, so the list stays current even if the tab is just closed
+  useEffect(() => {
+    const t = setInterval(keepPicture, 60_000)
+    return () => clearInterval(t)
+  }, [keepPicture])
 
   const startScreen = useCallback(
     async (key: string) => {
@@ -103,7 +131,10 @@ export default function Session({ deviceId }: { deviceId: string }) {
           videoTrack.current?.detach()
           videoTrack.current = t
           if (t && videoEl.current) t.attach(videoEl.current)
-          if (t) setPhase('live')
+          if (t) {
+            setPhase('live')
+            setTimeout(keepPicture, 3000) // the first picture for the computer list
+          }
         },
         onAudio: (t) => {
           audioTrack.current?.detach()
@@ -134,7 +165,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
         }
       }
     },
-    [deviceId, stopScreen],
+    [deviceId, stopScreen, keepPicture],
   )
 
   // ---- the control channel ----

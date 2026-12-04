@@ -4,6 +4,7 @@
  *
  *   identity            {priv: CryptoKey, pub: Uint8Array, id}   one X25519 key pair per browser profile
  *   computer:<device>   {keys: ChannelKeys, name}               one entry per paired computer
+ *   thumb:<device>      Blob (JPEG)                             the last picture this browser saw of it
  */
 import { type ChannelKeys, clientIdOf, rawPub, UnsupportedBrowser, x25519Supported } from './e2ee'
 
@@ -63,7 +64,14 @@ export interface Computer {
 
 export const computerKeys = (deviceId: string) => get<Computer>(`computer:${deviceId}`)
 export const saveComputer = (deviceId: string, c: Computer) => put(`computer:${deviceId}`, c)
-export const forgetComputer = (deviceId: string) => tx('readwrite', (s) => s.delete(`computer:${deviceId}`))
+export async function forgetComputer(deviceId: string) {
+  await tx('readwrite', (s) => s.delete(`computer:${deviceId}`))
+  await tx('readwrite', (s) => s.delete(`thumb:${deviceId}`))
+}
+
+/** The last picture of a computer this browser saw (kept here only, never sent anywhere). */
+export const thumb = (deviceId: string) => get<Blob>(`thumb:${deviceId}`)
+export const saveThumb = (deviceId: string, jpeg: Blob) => put(`thumb:${deviceId}`, jpeg)
 
 /** Every computer this browser has keys for. */
 export async function pairedIds(): Promise<string[]> {

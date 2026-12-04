@@ -1,0 +1,220 @@
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { go } from './App'
+import { type ComputerRow, computers, forget, osName, rename, statusOf } from './computers'
+import { Confirm, Prompt } from './Dialog'
+import { Icon, IconButton } from './icons'
+import { PairDialog } from './PairDialog'
+
+const COLLAPSED = 'lapwing.sideCollapsed'
+
+const useComputers = () => useSyncExternalStore(computers.subscribe, computers.get)
+
+const STATUS_TEXT = { online: 'Online', asleep: 'Asleep', offline: 'Offline' }
+
+/**
+ * The app around every signed-in page: a sidebar with the computers and Settings, and the page itself. On wide
+ * windows both show; on narrow ones the sidebar is the start page and anything else fills the screen.
+ */
+export function Shell({ path, children }: { path: string; children: ReactNode }) {
+  const { rows } = useComputers()
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSED) === '1'
+    } catch {
+      return false
+    }
+  })
+  const [pairing, setPairing] = useState(false)
+  const home = path === '/'
+  const openId = path.match(/^\/c\/([\w-]+)$/)?.[1]
+
+  const toggle = () => {
+    setCollapsed(!collapsed)
+    try {
+      localStorage.setItem(COLLAPSED, collapsed ? '0' : '1')
+    } catch {
+      /* fine */
+    }
+  }
+
+  return (
+    <div className={`app ${home ? 'at-home' : 'at-page'} ${collapsed ? 'collapsed' : ''}`}>
+      <nav className="side" aria-label="Computers">
+        <div className="side-head">
+          <button className="brand-btn" onClick={() => go('/')}>
+            <img src={`${import.meta.env.BASE_URL}lapwing-64.png`} alt="" width="20" height="20" />
+            Lapwing
+          </button>
+          <IconButton name="sidebar" label="Hide the sidebar" onClick={toggle} className="hide-side" />
+        </div>
+        <div className="side-title">Computers</div>
+        <div className="side-list">
+          {rows === null
+            ? [0, 1].map((i) => <div key={i} className="nav-row skeleton" />)
+            : rows.map((c) => <ComputerNav key={c.id} c={c} active={c.id === openId} />)}
+        </div>
+        <button className="nav-row add" onClick={() => setPairing(true)}>
+          <span className="thumb small add-icon">
+            <Icon name="plus" />
+          </span>
+          Pair with a computer
+        </button>
+        <div className="grow" />
+        <button className={`nav-row ${path === '/settings' ? 'active' : ''}`} onClick={() => go('/settings')}>
+          <span className="thumb small add-icon">
+            <Icon name="settings" />
+          </span>
+          Settings
+        </button>
+      </nav>
+      <main className="main">
+        {collapsed && (
+          <IconButton name="sidebar" label="Show the sidebar" onClick={toggle} className="show-side" />
+        )}
+        {children}
+      </main>
+      {pairing && <PairDialog onClose={() => setPairing(false)} />}
+    </div>
+  )
+}
+
+/** One computer in the sidebar: picture, name, status, and its ⋯ menu. */
+function ComputerNav({ c, active }: { c: ComputerRow; active: boolean }) {
+  const s = statusOf(c)
+  return (
+    <div className={`nav-row computer ${active ? 'active' : ''} ${c.paired ? '' : 'unpaired'}`}>
+      <button
+        className="nav-main"
+        onClick={() => go(`/c/${c.id}`)}
+        aria-current={active ? 'page' : undefined}
+        title={c.paired ? `${c.name}: ${STATUS_TEXT[s]}` : `${c.name}: not paired with this browser`}
+      >
+        <Thumb c={c} small />
+        <span className="nav-text">
+          <span className="nav-name">{c.name}</span>
+          <span className="nav-sub">
+            <span className={`dot ${s}`} />
+            {c.paired ? STATUS_TEXT[s] : 'Not paired here'}
+          </span>
+        </span>
+      </button>
+      <ComputerMenu c={c} />
+    </div>
+  )
+}
+
+export function Thumb({ c, small }: { c: ComputerRow; small?: boolean }) {
+  return (
+    <span className={`thumb ${small ? 'small' : ''}`}>
+      {c.thumb ? <img src={c.thumb} alt="" /> : <Icon name="computer" size={small ? 14 : 28} />}
+    </span>
+  )
+}
+
+/** Rename (on the account) and Forget on this browser. */
+export function ComputerMenu({ c }: { c: ComputerRow }) {
+  const [open, setOpen] = useState(false)
+  const [dialog, setDialog] = useState<'rename' | 'forget' | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false)
+    }
+    addEventListener('mousedown', close)
+    return () => removeEventListener('mousedown', close)
+  }, [open])
+  return (
+    <div className="menu-wrap" ref={box}>
+      <IconButton name="more" label={`More for ${c.name}`} onClick={() => setOpen(!open)} className="row-more" />
+      {open && (
+        <div className="popover" role="menu">
+          <button role="menuitem" onClick={() => (setOpen(false), setDialog('rename'))}>
+            Rename…
+          </button>
+          {c.paired && (
+            <button role="menuitem" className="danger-text" onClick={() => (setOpen(false), setDialog('forget'))}>
+              Forget on this browser…
+            </button>
+          )}
+        </div>
+      )}
+      {dialog === 'rename' && (
+        <Prompt
+          title={`Rename ${c.name}`}
+          label="Name"
+          initial={c.name}
+          action="Rename"
+          onSubmit={(name) => rename(c.id, name)}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'forget' && (
+        <Confirm
+          title={`Forget ${c.name} on this browser?`}
+          body={
+            <>
+              This browser deletes its keys for {c.name} and can't reach it any more until you pair again from Lapwing on
+              that computer. The computer and your other devices aren't affected.
+            </>
+          }
+          action="Forget"
+          danger
+          onConfirm={async () => {
+            await forget(c.id)
+            if (location.pathname.endsWith(`/c/${c.id}`)) go('/')
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+/** The start page on wide windows: every computer as a card with its last picture. */
+export function Home() {
+  const { rows, error } = useComputers()
+  const [pairing, setPairing] = useState(false)
+  return (
+    <div className="page">
+      <h1>Your computers</h1>
+      {error && <p className="error">{error}</p>}
+      <div className="cards">
+        {rows === null
+          ? [0, 1, 2].map((i) => <div key={i} className="card-computer skeleton" />)
+          : rows.map((c) => {
+              const s = statusOf(c)
+              return (
+                <div key={c.id} className={`card-computer ${c.paired ? '' : 'unpaired'}`}>
+                  <button className="card-open" onClick={() => go(`/c/${c.id}`)} aria-label={`Open ${c.name}`}>
+                    <Thumb c={c} />
+                  </button>
+                  <div className="card-info">
+                    <div className="card-text">
+                      <div className="card-name">{c.name}</div>
+                      <div className="card-sub">
+                        <span className={`dot ${s}`} />
+                        {c.paired ? `${STATUS_TEXT[s]} · ${osName(c.os)}` : 'Not paired with this browser'}
+                      </div>
+                    </div>
+                    <ComputerMenu c={c} />
+                  </div>
+                </div>
+              )
+            })}
+        <button className="card-computer card-add" onClick={() => setPairing(true)}>
+          <Icon name="plus" size={22} />
+          Pair with a computer
+        </button>
+      </div>
+      {rows && rows.length === 0 && (
+        <p className="muted">
+          No computers on this account yet. Install Lapwing on a computer, then pair this browser from its Lapwing panel
+          (Devices → Pair a browser…).
+        </p>
+      )}
+      <p className="muted small foot">Everything between this browser and your computers is end-to-end encrypted.</p>
+      {pairing && <PairDialog onClose={() => setPairing(false)} />}
+    </div>
+  )
+}

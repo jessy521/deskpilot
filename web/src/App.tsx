@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { auth } from './api'
-import Computers from './Computers'
 import PairPage from './PairPage'
+import Settings from './Settings'
+import { Home, Shell } from './Shell'
 import SignIn from './SignIn'
 
-/** Plain history routing under /app: /app, /app/pair#…, /app/c/<deviceId>. */
+/** Plain history routing under /app: /app, /app/pair#…, /app/c/<deviceId>, /app/settings. */
 export function go(path: string) {
   history.pushState(null, '', `/app${path}`)
   dispatchEvent(new PopStateEvent('popstate'))
@@ -38,11 +39,17 @@ export default function App() {
   if (!signedIn) return <SignIn pairing={!!pairing} />
   if (path === '/pair') return <PairPage fragment={pairing} />
   const m = path.match(/^\/c\/([\w-]+)$/)
-  if (m)
-    return (
-      <Suspense fallback={<div className="session"><div className="overlay">Loading…</div></div>}>
-        <Session deviceId={m[1]} />
-      </Suspense>
-    )
-  return <Computers />
+  return (
+    <Shell path={path}>
+      {m ? (
+        <Suspense fallback={<div className="session"><div className="overlay">Loading…</div></div>}>
+          <Session key={m[1]} deviceId={m[1]} />
+        </Suspense>
+      ) : path === '/settings' ? (
+        <Settings />
+      ) : (
+        <Home />
+      )}
+    </Shell>
+  )
 }
