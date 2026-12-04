@@ -13,7 +13,8 @@ import { connection, describe as describeQuality, QUALITY_TEXT, type Sample } fr
 import { type ControlState, ScreenLink } from './screen'
 import { allows, SessionState } from './chatState'
 import { ControlSocket, type Message } from './socket'
-import { thumbChanged } from './computers'
+import { computers, thumbChanged } from './computers'
+import { Dialog } from './Dialog'
 import { computerKeys, forgetComputer, identity, saveThumb } from './store'
 
 const SOUND = 'lapwing.sound'
@@ -475,17 +476,31 @@ export default function Session({ deviceId }: { deviceId: string }) {
     }
   }, [control.on, targetIsMac, exact, send, state])
 
-  // Ctrl+Alt+Shift+C toggles control from anywhere on the page
+  // page shortcuts: Ctrl+Alt+Shift+ C control, F full screen, M sound, Z zoom, K chat; ? lists them
+  const shortcuts = useRef<Record<string, () => void>>({})
+  const [help, setHelp] = useState(false)
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyC') {
+      if (e.ctrlKey && e.altKey && e.shiftKey) {
+        const act = { KeyC: toggleControl, ...shortcuts.current }[e.code]
+        if (act) {
+          e.preventDefault()
+          act()
+        }
+        return
+      }
+      const typing = (e.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable]')
+      if (e.key === '?' && !typing && !controlRef.current.on) {
         e.preventDefault()
-        toggleControl()
+        setHelp(true)
       }
     }
     addEventListener('keydown', on)
     return () => removeEventListener('keydown', on)
   }, [toggleControl])
+
+  // while connecting: the last picture of this computer, blurred, so the page isn't just black
+  const lastPicture = useSyncExternalStore(computers.subscribe, () => computers.get().rows?.find((r) => r.id === deviceId)?.thumb)
 
   // the whole session goes full screen, toolbar included, so "Exit full screen" is always there
   useEffect(() => {
@@ -558,6 +573,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
   }
   const paired = phase !== 'unpaired' && phase !== 'loading'
 
+  shortcuts.current = { KeyF: () => void fullScreen(), KeyM: toggleSound, KeyZ: () => toggleZoom(), KeyK: () => toggleChat() }
   const quality = phase === 'live' ? connection(sample) : 'unknown'
   const toggleZoom = () => {
     setActualSize(!actualSize)
@@ -633,6 +649,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
                   {systemShortcuts(targetIsMac).map((k) => (
                     <span key={k.label}>{item(k.label, () => send({ t: 'key', k: k.k, mods: k.mods }), !control.on)}</span>
                   ))}
+                  {item('Keyboard shortcuts…', () => setHelp(true))}
                   <div className="menu-title">This computer</div>
                   {item('Wake the display', () => void socket.current?.send('system.wake', {}), phase === 'offline' || snap.policy.paused)}
                   {item('Lock it', () => void socket.current?.send('system.lock', {}), phase === 'offline' || snap.policy.paused)}
@@ -653,6 +670,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
         >
           <video ref={videoEl} autoPlay playsInline muted />
           <audio ref={audioEl} autoPlay />
+          {phase !== 'live' && lastPicture && <img className="connecting-pic" src={lastPicture} alt="" />}
           {status && <div className="overlay">{status}</div>}
           {phase === 'offline' && (
             <div className="away">
@@ -707,6 +725,35 @@ export default function Session({ deviceId }: { deviceId: string }) {
       {snap.approval && <ApprovalDialog a={snap.approval} state={state} />}
       {showRules && <PermissionsDialog p={snap.policy} onClose={() => setShowRules(false)} />}
       <Toast state={state} />
+      {help && (
+        <Dialog title="Keyboard shortcuts" onClose={() => setHelp(false)}>
+          <dl className="shortcuts">
+            {(
+              [
+                ['Ctrl+Alt+Shift+C', 'Take control, or stop'],
+                ['Ctrl+Alt+Shift+F', 'Full screen, or leave it (Esc also leaves)'],
+                ['Ctrl+Alt+Shift+M', 'Sound on or off'],
+                ['Ctrl+Alt+Shift+Z', 'Fit to the window, or actual size'],
+                ['Ctrl+Alt+Shift+K', 'Show or hide the chat'],
+                [viewerIsMac ? '⌘C / ⌘V' : 'Ctrl+C / Ctrl+V', 'While controlling: copy there and paste here, and the other way'],
+                ['?', 'This list (when not controlling)'],
+              ] as const
+            ).map(([k, what]) => (
+              <span key={k} className="contents">
+                <dt>
+                  <kbd>{k}</kbd>
+                </dt>
+                <dd>{what}</dd>
+              </span>
+            ))}
+          </dl>
+          <div className="actions">
+            <button className="primary" onClick={() => setHelp(false)}>
+              Done
+            </button>
+          </div>
+        </Dialog>
+      )}
     </div>
   )
 }

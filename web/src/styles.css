@@ -315,3 +315,13 @@ h1.brand { font-size: 22px; margin: 0 0 6px; }
 .composer .mic { display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0; border-radius: 15px; }
 .composer .mic.recording { background: var(--bad); color: #fff; animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 25%, transparent); } }
+.actions.start { justify-content: flex-start; }
+.offline-bar { background: var(--warn); color: #000; text-align: center; font-size: 12px; font-weight: 500; padding: 6px 12px; }
+/* while connecting: the last picture of the computer, blurred, behind "Connecting…" */
+.connecting-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: blur(14px) brightness(.55);
+  transform: scale(1.04); pointer-events: none; }
+.shortcuts { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; }
+.shortcuts kbd { font-family: var(--mono); font-size: 11.5px; background: var(--hover); border-radius: 5px; padding: 2px 6px;
+  box-shadow: inset 0 -1px 0 var(--border); white-space: nowrap; }
+.shortcuts dd { margin: 0; color: var(--text-2); }
+.contents { display: contents; }

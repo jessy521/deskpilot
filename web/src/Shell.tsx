@@ -9,6 +9,17 @@ const COLLAPSED = 'lapwing.sideCollapsed'
 
 const useComputers = () => useSyncExternalStore(computers.subscribe, computers.get)
 
+/** Whether this computer has a network connection (the browser's own idea of it). */
+function subscribeOnline(l: () => void) {
+  addEventListener('online', l)
+  addEventListener('offline', l)
+  return () => {
+    removeEventListener('online', l)
+    removeEventListener('offline', l)
+  }
+}
+const useOnline = () => useSyncExternalStore(subscribeOnline, () => navigator.onLine)
+
 const STATUS_TEXT = { online: 'Online', asleep: 'Asleep', offline: 'Offline' }
 
 /**
@@ -17,6 +28,7 @@ const STATUS_TEXT = { online: 'Online', asleep: 'Asleep', offline: 'Offline' }
  */
 export function Shell({ path, children }: { path: string; children: ReactNode }) {
   const { rows } = useComputers()
+  const online = useOnline()
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(COLLAPSED) === '1'
@@ -68,6 +80,11 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
         </button>
       </nav>
       <main className="main">
+        {!online && (
+          <div className="offline-bar" role="status">
+            You're offline. Lapwing reconnects to your computers as soon as the internet is back.
+          </div>
+        )}
         {collapsed && (
           <IconButton name="sidebar" label="Show the sidebar" onClick={toggle} className="show-side" />
         )}
