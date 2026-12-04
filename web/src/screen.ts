@@ -22,6 +22,8 @@ export interface ControlState {
   on: boolean
   allowed: boolean
   trusted: boolean
+  /** Windows: the lock screen is up (unlocking is done from the phone, which holds the unlock key) */
+  locked: boolean
   w: number
   h: number
 }
@@ -48,7 +50,7 @@ export class ScreenLink {
   private lost = false
   private disposed = false
   private hasVideo = false
-  state: ControlState = { on: false, allowed: true, trusted: true, w: 16, h: 10 }
+  state: ControlState = { on: false, allowed: true, trusted: true, locked: false, w: 16, h: 10 }
 
   constructor(keys: PairKeys, ev: ScreenEvents) {
     this.keys = keys
@@ -128,6 +130,7 @@ export class ScreenLink {
         on: m.on === true,
         allowed: m.allowed !== false,
         trusted: m.trusted !== false,
+        locked: m.locked === true,
         w: w > 0 ? w : this.state.w,
         h: h > 0 ? h : this.state.h,
       }

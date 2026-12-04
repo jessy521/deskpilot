@@ -48,12 +48,15 @@ export default function Session({ deviceId }: { deviceId: string }) {
   const [phase, setPhase] = useState<Phase>('loading')
   const [note, setNote] = useState('')
   const [reconnecting, setReconnecting] = useState(false)
-  const [control, setControl] = useState<ControlState>({ on: false, allowed: true, trusted: true, w: 16, h: 10 })
+  const [control, setControl] = useState<ControlState>({ on: false, allowed: true, trusted: true, locked: false, w: 16, h: 10 })
   const [sound, setSound] = useState(() => pref(SOUND, true))
   const [soundBlocked, setSoundBlocked] = useState(false)
   const [exact, setExact] = useState(() => pref(EXACT, false))
   const [menu, setMenu] = useState(false)
   const [sample, setSample] = useState<Sample | null>(null)
+  // asleep: the computer said it was going to sleep; wakeAt: when this browser asked it to wake (see the phone's
+  // sleep_state.dart: a wake request is collected during the computer's short dark wakes)
+  const [sleep, setSleep] = useState<{ asleep: boolean; wakeAt: number | null; error: string }>({ asleep: false, wakeAt: null, error: '' })
   const [actualSize, setActualSize] = useState(() => pref(ZOOM, false))
   const menuBox = useRef<HTMLDivElement>(null)
   const [isFull, setIsFull] = useState(false)
@@ -189,7 +192,10 @@ export default function Session({ deviceId }: { deviceId: string }) {
         setPhase('unpaired')
         return
       }
-      if (dev && !dev.online) setPhase('offline')
+      if (dev && !dev.online) {
+        setPhase('offline')
+        setSleep({ asleep: !!dev.asleep, wakeAt: dev.wake_at ?? null, error: '' })
+      }
       else setPhase('connecting')
       keys.current = new PairKeys(stored.keys, deviceId, me.id)
       const s = new ControlSocket(() => socketUrl(deviceId), keys.current, {
@@ -216,6 +222,11 @@ export default function Session({ deviceId }: { deviceId: string }) {
               break
             }
             case 'device.status':
+              setSleep((z) => ({
+                asleep: m.payload.asleep === true,
+                wakeAt: typeof m.payload.wake_at === 'number' ? m.payload.wake_at : m.payload.online ? null : z.wakeAt,
+                error: m.payload.online || m.payload.asleep ? '' : z.error,
+              }))
               if (m.payload.online === false) {
                 setPhase('offline')
                 void stopScreen()
@@ -229,6 +240,12 @@ export default function Session({ deviceId }: { deviceId: string }) {
               if (m.payload.code === 'paused') {
                 setNote(String(m.payload.message ?? 'This browser is paused.'))
                 setPhase('error')
+              } else if (m.payload.code === 'device_offline') {
+                setSleep((z) =>
+                  z.wakeAt
+                    ? { asleep: false, wakeAt: null, error: 'It\u2019s off or has no internet, so it can\u2019t be woken. Lapwing can only wake a computer that went to sleep.' }
+                    : z,
+                )
               } else if (m.payload.code === 'screen') {
                 setNote(String(m.payload.message ?? 'The screen couldn\u2019t start.'))
               }
@@ -481,7 +498,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
     phase === 'unpaired'
       ? note || 'This browser isn’t paired with this computer. On the computer, open Lapwing → Devices → Pair a browser…'
       : phase === 'offline'
-        ? `${name || 'The computer'} is offline or asleep.`
+        ? ''
         : phase === 'error'
           ? note
           : phase === 'loading' || phase === 'connecting'
@@ -508,7 +525,13 @@ export default function Session({ deviceId }: { deviceId: string }) {
     setChatOpen(!chatOpen)
     setPref(CHAT, !chatOpen)
   }
-  const canControl = control.allowed && allows(snap.policy, 'take_over') && !snap.policy.paused
+  const canControl = control.allowed && allows(snap.policy, 'take_over') && !snap.policy.paused && !control.locked
+  const WAKE_EXPIRY_MS = 30 * 60_000 // after this the computer is probably in deep sleep: open its lid
+  const waking = sleep.wakeAt !== null && Date.now() - sleep.wakeAt < WAKE_EXPIRY_MS
+  const wake = () => {
+    socket.current?.sendPlain('wake')
+    setSleep({ asleep: sleep.asleep, wakeAt: Date.now(), error: '' })
+  }
   const paired = phase !== 'unpaired' && phase !== 'loading'
 
   const quality = phase === 'live' ? connection(sample) : 'unknown'
@@ -587,6 +610,8 @@ export default function Session({ deviceId }: { deviceId: string }) {
                     <span key={k.label}>{item(k.label, () => send({ t: 'key', k: k.k, mods: k.mods }), !control.on)}</span>
                   ))}
                   <div className="menu-title">This computer</div>
+                  {item('Wake the display', () => void socket.current?.send('system.wake', {}), phase === 'offline' || snap.policy.paused)}
+                  {item('Lock it', () => void socket.current?.send('system.lock', {}), phase === 'offline' || snap.policy.paused)}
                   {item('Permissions…', () => setShowRules(true))}
                   {phase === 'live' && sample && <div className="menu-note">{QUALITY_TEXT[quality]}: {describeQuality(sample)}</div>}
                 </div>
@@ -605,6 +630,32 @@ export default function Session({ deviceId }: { deviceId: string }) {
           <video ref={videoEl} autoPlay playsInline muted />
           <audio ref={audioEl} autoPlay />
           {status && <div className="overlay">{status}</div>}
+          {phase === 'offline' && (
+            <div className="away">
+              <Icon name="power" size={28} />
+              <h2>{name || 'The computer'} is {sleep.asleep ? 'asleep' : 'offline'}</h2>
+              {sleep.error ? (
+                <p className="muted">{sleep.error}</p>
+              ) : waking ? (
+                <p className="muted">
+                  Waking it… A sleeping computer checks in every few minutes, so this can take a little while. If it doesn\u2019t wake
+                  within half an hour, it\u2019s in deep sleep: open its lid or press a key there.
+                </p>
+              ) : sleep.asleep ? (
+                <p className="muted">It went to sleep. Lapwing can wake it the next time it checks in.</p>
+              ) : (
+                <p className="muted">It isn\u2019t connected. It may be switched off, have no internet, or Lapwing isn\u2019t running there.</p>
+              )}
+              {sleep.asleep && !waking && (
+                <button className="primary" onClick={wake}>
+                  Wake it
+                </button>
+              )}
+            </div>
+          )}
+          {phase === 'live' && control.locked && (
+            <div className="banner">This PC is locked. Unlock it from your phone (Lapwing app → ⋯ → Unlock), or at the PC.</div>
+          )}
           {reconnecting && <div className="overlay small">Reconnecting…</div>}
           {phase === 'live' && soundBlocked && sound && (
             <button className="chip" onClick={() => audioEl.current?.play().then(() => setSoundBlocked(false), () => {})}>
@@ -614,7 +665,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
           {phase === 'live' && control.on && !control.trusted && (
             <div className="banner">Allow Lapwing under Privacy &amp; Security → Accessibility on the Mac, or clicks won't arrive.</div>
           )}
-          {phase === 'live' && !canControl && (
+          {phase === 'live' && !canControl && !control.locked && (
             <div className="banner">This browser can't control this computer (its permission rules).</div>
           )}
         </div>

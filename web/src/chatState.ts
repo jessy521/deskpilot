@@ -291,6 +291,14 @@ export class SessionState {
         else this.notice(p.action === 'paste' ? 'Pasted on the computer' : 'Sent to the computer’s clipboard')
         return
       }
+      case 'system.status': {
+        // the answer to Lock or Wake display (a plain status check shows nothing)
+        const locked = p.locked === true
+        if (p.action === 'lock') this.notice(locked ? 'Locked the computer' : 'Couldn\u2019t lock the computer')
+        else if (p.action === 'wake')
+          this.notice(locked ? 'The screen is on; it\u2019s locked (unlock it there, or from your phone)' : 'The screen is on')
+        return
+      }
       case 'policy.state':
         this.changed({ policy: policyFrom(p) })
         return

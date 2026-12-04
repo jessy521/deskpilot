@@ -108,6 +108,16 @@ describe('ControlSocket', () => {
     expect(rejected()).toBe(1)
   })
 
+  it('wake goes to the server as a plain envelope (no content)', async () => {
+    const { s, sockets } = await setup()
+    s.connect()
+    sockets[0].open()
+    s.sendPlain('wake')
+    const env = JSON.parse(sockets[0].sent[0])
+    expect(env.type).toBe('wake')
+    expect(env.payload).toEqual({})
+  })
+
   it('backoff grows to 10 s', () => {
     expect([0, 1, 2, 3, 4, 5].map(backoffMs)).toEqual([1000, 2000, 4000, 8000, 10000, 10000])
   })

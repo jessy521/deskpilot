@@ -104,6 +104,11 @@ export class ControlSocket {
     return this.outgoing
   }
 
+  /** A message for the server itself, not the computer: `wake` (no content, so nothing to encrypt). */
+  sendPlain(type: 'wake') {
+    this.sendRaw(envelope(type, {}))
+  }
+
   private sendRaw(env: Envelope) {
     if (this.closed) return
     const data = JSON.stringify(env)

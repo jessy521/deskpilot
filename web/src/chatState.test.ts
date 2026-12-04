@@ -92,3 +92,17 @@ describe('SessionState', () => {
     expect((s.snapshot().timeline[0] as ChatMessage).sender).toBe('system')
   })
 })
+
+describe('computer status', () => {
+  it('lock and wake answers become notices; a status check is silent', () => {
+    const sent: unknown[] = []
+    const s = new SessionState((t, p) => sent.push([t, p]))
+    s.apply('system.status', { action: 'lock', locked: true })
+    expect(s.snapshot().notice?.text).toBe('Locked the computer')
+    s.apply('system.status', { action: 'wake', locked: true })
+    expect(s.snapshot().notice?.text).toContain('locked')
+    const n = s.snapshot().notice?.n
+    s.apply('system.status', { action: 'status', locked: false })
+    expect(s.snapshot().notice?.n).toBe(n)
+  })
+})
