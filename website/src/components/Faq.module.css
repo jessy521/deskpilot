@@ -4,7 +4,7 @@
   display: grid;
   grid-template-columns: calc(420 * var(--u)) 1fr;
   gap: calc(40 * var(--u));
-  padding: calc(130 * var(--u)) var(--edge);
+  padding: var(--section-y) var(--edge);
   background: var(--paper-2);
   border-top: 1px solid var(--line);
   color: var(--ink);
@@ -14,21 +14,6 @@
   display: flex;
   flex-direction: column;
   gap: calc(40 * var(--u));
-}
-
-.label {
-  display: flex;
-  align-items: center;
-  gap: calc(8 * var(--u));
-  font-size: var(--small-size);
-}
-
-.dot {
-  width: calc(11 * var(--u));
-  height: calc(11 * var(--u));
-  border-radius: 50%;
-  background: var(--amber);
-  box-shadow: 0 0 0 1.5px var(--ink);
 }
 
 .title {
@@ -118,7 +103,7 @@
 @media (max-width: 1023px) {
   .faq {
     grid-template-columns: 1fr;
-    padding: calc(90 * var(--u)) var(--edge);
+    padding: var(--section-y) var(--edge);
   }
   .head {
     gap: calc(24 * var(--u));

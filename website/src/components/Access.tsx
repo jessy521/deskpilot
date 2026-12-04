@@ -64,30 +64,16 @@ export function Access({ ready, reduced }: { ready: boolean; reduced: boolean })
     if (!ready) return;
     const r = root.current!;
     const ctx = gsap.context(() => {
-      const words = r.querySelectorAll('[data-head] [data-word]');
-      const parts = r.querySelectorAll('[data-reveal]');
       const attempts = r.querySelectorAll('[data-attempt]');
       const ticks = r.querySelectorAll('[data-tick]');
       const count = r.querySelector<HTMLElement>('[data-count]')!;
       const paused = r.querySelector<HTMLElement>('[data-paused]')!;
       if (reduced) {
-        gsap.set([...words, ...parts, ...attempts, paused], { opacity: 1 });
+        gsap.set([...attempts, paused], { opacity: 1 });
         ticks.forEach((t) => t.setAttribute('data-on', ''));
         count.textContent = String(PAUSE_AFTER);
         return;
       }
-      const head = { trigger: r, start: 'top 70%', toggleActions: 'play none none reverse' };
-      gsap.fromTo(
-        words,
-        { opacity: 0, filter: 'blur(12px)', yPercent: 25 },
-        { opacity: 1, filter: 'blur(0px)', yPercent: 0, duration: 0.7, stagger: 0.09, ease: 'power2.out', clearProps: 'filter,transform', scrollTrigger: head },
-      );
-      gsap.fromTo(
-        parts,
-        { opacity: 0, y: 12 },
-        { opacity: 1, y: 0, duration: 0.6, stagger: 0.08, delay: 0.3, ease: 'power2.out', clearProps: 'transform', scrollTrigger: head },
-      );
-
       // The enforcement story plays once, when the log is on screen.
       const tl = gsap.timeline({ scrollTrigger: { trigger: r.querySelector('[data-guard]'), start: 'top 70%', once: true } });
       gsap.set(attempts, { opacity: 0, y: 8 });
@@ -111,11 +97,7 @@ export function Access({ ready, reduced }: { ready: boolean; reduced: boolean })
   return (
     <section ref={root} id="access" className={styles.access} aria-label="Access control" data-nav="ink" data-nav-link="Security">
       <header className={styles.head}>
-        <div className={styles.label} data-reveal>
-          <span className={styles.dot} />
-          <span className="trim">Access control</span>
-        </div>
-        <h2 className={`${styles.title} trim`} data-head aria-label="Give it the keys you choose.">
+        <h2 className={`${styles.title} trim`} data-reveal-words aria-label="Give it the keys you choose.">
           <span aria-hidden>
             <Words text="Give it the keys" />
           </span>

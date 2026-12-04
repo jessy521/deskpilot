@@ -1,11 +1,17 @@
 import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot, hydrateRoot } from 'react-dom/client'
 import './styles/tokens.css'
 import './styles/global.css'
 import { Page } from './components/Page'
 
-createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root')!
+const app = (
   <StrictMode>
     <Page />
-  </StrictMode>,
+  </StrictMode>
 )
+
+// The production build ships the page pre-rendered (scripts/prerender.mjs): take over that HTML.
+// In development the root is empty, so render from scratch.
+if (root.hasChildNodes()) hydrateRoot(root, app)
+else createRoot(root).render(app)

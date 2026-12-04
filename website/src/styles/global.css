@@ -82,6 +82,12 @@ button:focus-visible {
   outline-offset: 3px;
 }
 
+/* Revealed as they scroll in (Page.tsx, lib/reveal.ts). */
+[data-reveal],
+[data-reveal-words] {
+  opacity: 0;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

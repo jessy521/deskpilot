@@ -54,7 +54,7 @@ export function HeroCopy() {
       <div className={styles.column}>
         <div className={styles.badge} data-intro="badge">
           <span className={styles.square} />
-          <span className={`${styles.badgeText} trim`}>End-to-end encrypted from the first message</span>
+          <span className={`${styles.badgeText} trim`}>End-to-end encrypted · Free AI models or your own key</span>
         </div>
         <h1
           className={`${styles.headline} trim`}
@@ -74,11 +74,11 @@ export function HeroCopy() {
       </div>
 
       <div className={styles.buttons} data-intro="buttons">
-        <a href={LINKS.webApp} className={`${styles.button} ${styles.solid}`}>
-          <span className="trim">Open in your browser</span>
+        <a href="#download" className={`${styles.button} ${styles.solid}`}>
+          <span className="trim">Get Lapwing</span>
         </a>
-        <a href="#download" className={`${styles.button} ${styles.outline}`}>
-          <span className="trim">Get the phone app</span>
+        <a href={LINKS.webApp} className={`${styles.button} ${styles.outline}`}>
+          <span className="trim">Open in your browser</span>
         </a>
       </div>
 

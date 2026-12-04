@@ -1,43 +1,26 @@
 .access {
   position: relative;
   z-index: 1;
-  padding: calc(150 * var(--u)) var(--edge) calc(130 * var(--u));
+  padding: var(--section-y) var(--edge);
   background: var(--paper-2);
   color: var(--ink);
   border-top: 1px solid var(--line);
 }
 
 /* Header */
+/* Headline on the right, the explanation on the left (sides alternate down the page). */
 .head {
   display: grid;
-  grid-template-columns: 1fr calc(440 * var(--u));
+  grid-template-columns: calc(440 * var(--u)) 1fr;
   column-gap: calc(40 * var(--u));
   row-gap: calc(48 * var(--u));
   align-items: end;
 }
 
-.label {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: calc(8 * var(--u));
-  font-size: var(--small-size);
-  letter-spacing: -0.01em;
-}
-
-.label span:last-child {
-  display: block;
-}
-
-.dot {
-  width: calc(11 * var(--u));
-  height: calc(11 * var(--u));
-  border-radius: 50%;
-  background: var(--amber);
-  box-shadow: 0 0 0 1.5px var(--ink);
-}
-
 .title {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: right;
   --lh: var(--display-leading);
   font-family: var(--serif);
   font-size: var(--display-size);
@@ -54,6 +37,8 @@
 }
 
 .lead {
+  grid-column: 1;
+  grid-row: 1;
   --lh: var(--body-leading);
   font-size: var(--body-size);
   letter-spacing: -0.01em;
@@ -451,11 +436,17 @@
 
 @media (max-width: 1023px) {
   .access {
-    padding: calc(100 * var(--u)) var(--edge) calc(90 * var(--u));
+    padding: var(--section-y) var(--edge);
   }
   .head {
     grid-template-columns: 1fr;
     row-gap: calc(32 * var(--u));
+  }
+  .title,
+  .lead {
+    grid-column: 1;
+    grid-row: auto;
+    text-align: left;
   }
   .stage {
     grid-template-columns: 1fr;

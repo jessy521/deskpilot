@@ -1,7 +1,7 @@
 .agent {
   position: relative;
   z-index: 1;
-  padding: calc(150 * var(--u)) var(--edge) calc(130 * var(--u));
+  padding: var(--section-y) var(--edge);
   background: var(--paper);
   color: var(--ink);
 }
@@ -17,31 +17,9 @@
   align-items: end;
 }
 
-.label {
-  grid-column: 1 / -1;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: calc(8 * var(--u));
-  font-size: var(--small-size);
-  letter-spacing: -0.01em;
-}
-
-.label span:last-child {
-  display: block;
-}
-
-.dot {
-  width: calc(11 * var(--u));
-  height: calc(11 * var(--u));
-  border-radius: 50%;
-  background: var(--amber);
-  box-shadow: 0 0 0 1.5px var(--ink);
-}
-
 .title {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 1;
   text-align: right;
   --lh: var(--display-leading);
   font-family: var(--serif);
@@ -60,7 +38,7 @@
 
 .aside {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: calc(20 * var(--u));
@@ -383,14 +361,11 @@
 
 @media (max-width: 1023px) {
   .agent {
-    padding: calc(100 * var(--u)) var(--edge) calc(90 * var(--u));
+    padding: var(--section-y) var(--edge);
   }
   .head {
     grid-template-columns: 1fr;
     row-gap: calc(32 * var(--u));
-  }
-  .label {
-    justify-content: flex-start;
   }
   .title,
   .aside {

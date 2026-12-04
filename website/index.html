@@ -22,6 +22,19 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+    <!-- Without JavaScript, show everything the intro and scroll reveals would otherwise fade in. -->
+    <noscript>
+      <style>
+        [data-intro], [data-ready], [data-reveal], [data-reveal-words], [data-word], [data-step],
+        [data-attempt], [data-paused], [data-card], [data-layer] {
+          opacity: 1 !important;
+          visibility: visible !important;
+        }
+        [data-layer] {
+          transform: none !important;
+        }
+      </style>
+    </noscript>
   </head>
   <body>
     <div id="root"></div>

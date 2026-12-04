@@ -5,7 +5,7 @@
   grid-template-columns: 1fr 1fr;
   gap: calc(40 * var(--u));
   align-items: end;
-  padding: calc(130 * var(--u)) var(--edge);
+  padding: var(--section-y) var(--edge);
   background: var(--paper);
   border-top: 1px solid var(--line);
   color: var(--ink);
@@ -95,7 +95,7 @@ a.option:focus-visible {
 @media (max-width: 1023px) {
   .download {
     grid-template-columns: 1fr;
-    padding: calc(90 * var(--u)) var(--edge);
+    padding: var(--section-y) var(--edge);
   }
   .title {
     font-size: calc(80 * var(--u));

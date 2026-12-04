@@ -5,14 +5,6 @@
   color: var(--ink);
 }
 
-.features [data-reveal] {
-  opacity: 0;
-}
-
-.features [data-words] {
-  opacity: 0;
-}
-
 /* Intro */
 .intro {
   display: flex;
@@ -195,7 +187,7 @@
 
 /* And everything else */
 .more {
-  padding: calc(200 * var(--u)) var(--edge) calc(120 * var(--u));
+  padding: var(--section-y) var(--edge) 0;
 }
 
 .moreHead {
@@ -391,7 +383,7 @@
     display: none;
   }
   .more {
-    padding: calc(120 * var(--u)) var(--edge) calc(80 * var(--u));
+    padding: var(--section-y) var(--edge) 0;
   }
   .moreHead {
     flex-direction: column;
@@ -434,7 +426,7 @@
 
 /* Remote desktop, and then some */
 .compare {
-  padding: calc(80 * var(--u)) var(--edge) calc(130 * var(--u));
+  padding: calc(64 * var(--u)) var(--edge) var(--section-y);
 }
 
 .why {
@@ -595,7 +587,7 @@
 
 @media (max-width: 1023px) {
   .compare {
-    padding: calc(56 * var(--u)) var(--edge) calc(90 * var(--u));
+    padding: calc(48 * var(--u)) var(--edge) var(--section-y);
   }
   .why {
     grid-template-columns: 1fr;

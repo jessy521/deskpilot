@@ -1,7 +1,7 @@
 .footer {
   position: relative;
   z-index: 1;
-  padding: calc(120 * var(--u)) var(--edge) calc(28 * var(--u));
+  padding: var(--section-y) var(--edge) calc(28 * var(--u));
   background: var(--ink);
   color: var(--paper);
 }

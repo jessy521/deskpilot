@@ -48,6 +48,8 @@
   --radius-pill: 100px;
   --radius-small: 2px;
   --radius-card: 24px;
+  /* Space at the top and bottom of every section (so about twice this between two sections). */
+  --section-y: calc(80 * var(--u));
 
   /* Motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -64,5 +66,6 @@
     --body-leading: calc(22 * var(--u));
     --ui-size: max(13px, calc(14 * var(--fit) * var(--u)));
     --cta-h: max(calc(38 * var(--u)), 44px);
+    --section-y: calc(56 * var(--u));
   }
 }

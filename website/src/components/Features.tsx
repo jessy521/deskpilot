@@ -1,6 +1,3 @@
-import { useEffect, useRef } from 'react';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import styles from './Features.module.css';
 import { Words } from './Words';
 
@@ -80,60 +77,13 @@ const MARK: Record<Mark, { sign: string; label: string }> = {
   soon: { sign: '◔', label: 'Coming soon' },
 };
 
-
-export function Features({ ready, reduced }: { ready: boolean; reduced: boolean }) {
-  const root = useRef<HTMLElement>(null);
-
-  useEffect(() => {
-    if (!ready) return;
-    const r = root.current!;
-    const ctx = gsap.context(() => {
-      // Blur-in for anything marked data-reveal, as it enters.
-      const reveal = (els: HTMLElement[]) => {
-        if (reduced) {
-          gsap.to(els, { opacity: 1, duration: 0.4, ease: 'power1.out' });
-          return;
-        }
-        gsap.fromTo(
-          els,
-          { opacity: 0, filter: 'blur(10px)', y: 24 },
-          { opacity: 1, filter: 'blur(0px)', y: 0, duration: 0.8, ease: 'power2.out', stagger: 0.08, clearProps: 'filter,transform' },
-        );
-      };
-      ScrollTrigger.batch(r.querySelectorAll<HTMLElement>('[data-reveal]'), {
-        start: 'top 88%',
-        once: true,
-        onEnter: (els) => reveal(els as HTMLElement[]),
-      });
-
-      // Headlines word by word, scrubbed with the scroll.
-      r.querySelectorAll<HTMLElement>('[data-words]').forEach((h) => {
-        gsap.set(h, { opacity: 1 });
-        const words = h.querySelectorAll('[data-word]');
-        if (reduced) return;
-        gsap.fromTo(
-          words,
-          { opacity: 0.08, filter: 'blur(8px)', yPercent: 20 },
-          {
-            opacity: 1,
-            filter: 'blur(0px)',
-            yPercent: 0,
-            ease: 'none',
-            stagger: 0.12,
-            scrollTrigger: { trigger: h, start: 'top 90%', end: 'top 45%', scrub: 0.6 },
-          },
-        );
-      });
-    }, r);
-    ScrollTrigger.refresh();
-    return () => ctx.revert();
-  }, [ready, reduced]);
-
+// Content is plain and visible as it scrolls in: no reveal effects.
+export function Features() {
   return (
-    <section ref={root} id="features" className={styles.features} aria-label="Features" data-nav="ink" data-nav-link="Features">
+    <section id="features" className={styles.features} aria-label="Features" data-nav="ink" data-nav-link="Features">
       <div className={styles.more}>
         <div className={styles.moreHead}>
-          <h2 className={`${styles.mid} trim`} data-words aria-label="And everything else">
+          <h2 className={`${styles.mid} trim`} data-reveal-words aria-label="And everything else">
             <span aria-hidden>
               <Words text="And everything" /> <Words text="else." className={styles.accent} />
             </span>
@@ -154,7 +104,7 @@ export function Features({ ready, reduced }: { ready: boolean; reduced: boolean 
 
       <div className={styles.compare}>
         <div className={styles.moreHead}>
-          <h2 className={`${styles.mid} trim`} data-words aria-label="Remote desktop, and then some.">
+          <h2 className={`${styles.mid} trim`} data-reveal-words aria-label="Remote desktop, and then some.">
             <span aria-hidden>
               <Words text="Remote desktop," /> <Words text="and then some." className={styles.accent} />
             </span>

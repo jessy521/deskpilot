@@ -52,7 +52,7 @@ export function Agent({ ready, reduced }: { ready: boolean; reduced: boolean }) 
   const pausedRef = useRef(false);
   const demo = DEMOS[index];
 
-  // Section reveal, and whether the demo is on screen (it only plays while it is).
+  // Whether the demo is on screen: it only plays while it is.
   useEffect(() => {
     if (!ready) return;
     const r = root.current!;
@@ -63,26 +63,9 @@ export function Agent({ ready, reduced }: { ready: boolean; reduced: boolean }) 
         end: 'bottom 15%',
         onToggle: (st) => setInView(st.isActive),
       });
-      const words = r.querySelectorAll('[data-head] [data-word]');
-      const parts = r.querySelectorAll('[data-reveal]');
-      if (reduced) {
-        gsap.set([...words, ...parts], { opacity: 1 });
-        return;
-      }
-      const trigger = { trigger: r, start: 'top 70%', toggleActions: 'play none none reverse' };
-      gsap.fromTo(
-        words,
-        { opacity: 0, filter: 'blur(12px)', yPercent: 25 },
-        { opacity: 1, filter: 'blur(0px)', yPercent: 0, duration: 0.7, stagger: 0.09, ease: 'power2.out', clearProps: 'filter,transform', scrollTrigger: trigger },
-      );
-      gsap.fromTo(
-        parts,
-        { opacity: 0, y: 12 },
-        { opacity: 1, y: 0, duration: 0.6, stagger: 0.08, delay: 0.3, ease: 'power2.out', clearProps: 'transform', scrollTrigger: trigger },
-      );
     }, r);
     return () => ctx.revert();
-  }, [ready, reduced]);
+  }, [ready]);
 
   // The demo: the command is heard (or typed), then the steps tick through.
   useEffect(() => {
@@ -160,11 +143,7 @@ export function Agent({ ready, reduced }: { ready: boolean; reduced: boolean }) 
   return (
     <section ref={root} className={styles.agent} aria-label="The assistant" data-nav="ink" data-nav-link="Product">
       <header className={styles.head}>
-        <div className={styles.label} data-reveal>
-          <span className={styles.dot} />
-          <span className="trim">The assistant</span>
-        </div>
-        <h2 className={`${styles.title} trim`} data-head aria-label="Say it or type it. It does the whole job.">
+        <h2 className={`${styles.title} trim`} data-reveal-words aria-label="Say it or type it. It does the whole job.">
           <span aria-hidden>
             {/* Follows the demo below: Say while the spoken example plays, Type during the typed one. */}
             <span ref={verb} className={styles.accent} data-word style={{ display: 'inline-block' }}>

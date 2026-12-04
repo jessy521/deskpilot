@@ -45,6 +45,53 @@
   height: 100%;
 }
 
+.art {
+  container-type: inline-size;
+}
+
+/* Two real phone screenshots, fanned: the computer list behind, the live session in front. */
+.stack {
+  position: absolute;
+  inset: 0;
+}
+
+.phone {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14%;
+  margin: 0;
+  padding: 0.55%;
+  border-radius: 2.9cqw;
+  background: #0b0d14;
+  box-shadow:
+    0 0 0 1px var(--paper-line),
+    0 3cqw 6cqw -2cqw rgba(0, 0, 0, 0.6);
+}
+
+.phone img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 2.4cqw;
+}
+
+.back {
+  transform: translate(-96%, -47%) rotate(-7deg);
+  opacity: 0.92;
+}
+
+.front {
+  transform: translate(-14%, -51%) rotate(4deg);
+}
+
+.note {
+  display: block;
+  margin-top: 0.9em;
+  font-size: max(12px, 0.8em);
+  color: rgba(245, 241, 232, 0.55);
+}
+
 .title {
   font-size: var(--display-size);
   letter-spacing: -0.02em;
@@ -150,32 +197,63 @@
   color: var(--paper-soft);
 }
 
+/* Phones: one column in reading order, so nothing can overlap whatever the text length. */
 @media (max-width: 1023px) {
-  .wordmark {
-    top: calc(400 * var(--u));
+  .ready {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    padding: calc(110 * var(--u)) var(--edge) calc(56 * var(--u));
   }
-  .device {
-    top: calc(400 * var(--u));
-    width: calc(830 * var(--u));
+  .title {
+    display: contents;
+  }
+  .first,
+  .second,
+  .more,
+  .device,
+  .text,
+  .button {
+    position: relative;
+    inset: auto;
+    transform: none;
   }
   .first {
-    top: calc(167 * var(--u) - var(--cap-serif) * var(--display-size));
+    order: 1;
   }
   .more {
-    top: calc(190 * var(--u));
+    order: 2;
+    align-self: flex-end;
+    margin-top: calc(-8 * var(--u));
+  }
+  .device {
+    order: 3;
+    left: auto;
+    top: auto;
+    width: 100%;
+    height: calc(340 * var(--u));
+    aspect-ratio: auto;
+    margin: calc(12 * var(--u)) 0 calc(28 * var(--u));
+  }
+  .phone {
+    width: 40%;
   }
   .second {
-    top: auto;
-    bottom: calc(116 * var(--u) + 2 * var(--body-leading) + var(--cap) * var(--body-size) + 44 * var(--u));
+    order: 4;
+    align-self: flex-end;
   }
   .text {
-    right: var(--edge);
+    order: 5;
     width: auto;
-    max-width: calc(375 * var(--u));
-    bottom: calc(116 * var(--u));
+    margin-top: calc(32 * var(--u));
   }
   .button {
-    right: var(--edge);
+    order: 6;
+    margin-top: calc(28 * var(--u));
+  }
+  .wordmark {
+    top: calc(400 * var(--u));
   }
   .scroll {
     display: none;
