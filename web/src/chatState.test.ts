@@ -106,3 +106,19 @@ describe('computer status', () => {
     expect(s.snapshot().notice?.n).toBe(n)
   })
 })
+
+describe('voice', () => {
+  it('sends the clip and resolves with the computer\u2019s text (or its error)', async () => {
+    const sent: [string, Record<string, unknown>][] = []
+    const s = new SessionState((t, p) => sent.push([t, p]))
+    const text = s.transcribe('UklGRg==')
+    const [type, p] = sent[0]
+    expect(type).toBe('voice.transcribe')
+    expect(p).toMatchObject({ audio: 'UklGRg==', mime: 'audio/wav' })
+    s.apply('voice.text', { id: p.id, text: 'zip my pdfs' })
+    await expect(text).resolves.toBe('zip my pdfs')
+    const failed = s.transcribe('x')
+    s.apply('voice.text', { id: sent[1][1].id, error: 'no AI key for voice' })
+    await expect(failed).rejects.toThrow('no AI key')
+  })
+})

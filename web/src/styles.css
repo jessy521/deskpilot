@@ -312,3 +312,6 @@ h1.brand { font-size: 22px; margin: 0 0 6px; }
 .away p { max-width: 420px; margin: 0; color: var(--overlay-text); }
 .away button { margin-top: 8px; }
 .notify-offer { align-self: flex-start; text-align: left; }
+.composer .mic { display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0; border-radius: 15px; }
+.composer .mic.recording { background: var(--bad); color: #fff; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 25%, transparent); } }

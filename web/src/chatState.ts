@@ -180,6 +180,21 @@ export class SessionState {
     this.changed({ approval: null })
   }
 
+  private voice = new Map<string, { resolve: (t: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+
+  /** Sends a recorded clip (WAV, base64) to the computer to turn into text; resolves with the text. */
+  transcribe(audioBase64: string, mime = 'audio/wav', context = ''): Promise<string> {
+    const id = crypto.randomUUID()
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.voice.delete(id)
+        reject(new Error('the computer didn\u2019t answer'))
+      }, 60_000)
+      this.voice.set(id, { resolve, reject, timer })
+      this.send('voice.transcribe', { id, audio: audioBase64, mime, context })
+    })
+  }
+
   notice(text: string) {
     this.changed({ notice: { text, n: (this.snap.notice?.n ?? 0) + 1 } })
   }
@@ -289,6 +304,15 @@ export class SessionState {
         if (p.ok !== true) this.notice(err || 'Couldn’t use the computer’s clipboard.')
         else if (err) this.notice(err)
         else this.notice(p.action === 'paste' ? 'Pasted on the computer' : 'Sent to the computer’s clipboard')
+        return
+      }
+      case 'voice.text': {
+        const v = this.voice.get(String(p.id))
+        if (!v) return
+        this.voice.delete(String(p.id))
+        clearTimeout(v.timer)
+        if (typeof p.error === 'string' && p.error) v.reject(new Error(p.error))
+        else v.resolve(String(p.text ?? ''))
         return
       }
       case 'system.status': {

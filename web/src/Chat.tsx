@@ -2,7 +2,9 @@ import { type DragEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, 
 import { type FileItem, type FileTransfers, humanSize } from './files'
 import { allows, type Approval, type Policy, type SessionState, type TimelineItem } from './chatState'
 import { renderMarkdown } from './markdown'
+import { Icon } from './icons'
 import { canAsk } from './notify'
+import { base64, MAX_SECONDS, Recording } from './voice'
 import { prefs } from './prefs'
 
 /** The chat with the agent beside the screen: messages, tool steps, files, and the box to write in. */
@@ -24,6 +26,52 @@ export function ChatPanel({
   const fileInput = useRef<HTMLInputElement>(null)
   const canChat = allows(snap.policy, 'chat') && !snap.policy.paused
   const canSend = allows(snap.policy, 'send_files') && !snap.policy.paused
+
+  // voice: hold the mic (or click to start, click to stop); the text lands in the box to edit and send
+  const [voice, setVoice] = useState<{ phase: 'idle' | 'recording' | 'working'; seconds: number }>({ phase: 'idle', seconds: 0 })
+  const recording = useRef<Recording | null>(null)
+  const ticker = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
+  async function startVoice() {
+    if (recording.current) return
+    const r = new Recording()
+    recording.current = r
+    r.onLimit = () => void stopVoice()
+    try {
+      await r.start()
+      const began = Date.now()
+      setVoice({ phase: 'recording', seconds: 0 })
+      ticker.current = setInterval(() => setVoice({ phase: 'recording', seconds: Math.round((Date.now() - began) / 1000) }), 500)
+    } catch {
+      recording.current = null
+      setVoice({ phase: 'idle', seconds: 0 })
+      state.notice('No microphone, or this browser didn\u2019t allow it. Allow the microphone for Lapwing in the site settings.')
+    }
+  }
+  async function stopVoice() {
+    const r = recording.current
+    if (!r) return
+    recording.current = null
+    clearInterval(ticker.current)
+    setVoice({ phase: 'working', seconds: 0 })
+    const wav = await r.stop()
+    if (wav.length < 16000) {
+      // under half a second: nothing worth sending
+      setVoice({ phase: 'idle', seconds: 0 })
+      return
+    }
+    try {
+      const said = (await state.transcribe(base64(wav), 'audio/wav', text)).trim()
+      if (said) setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said))
+    } catch (e) {
+      state.notice(`Couldn\u2019t turn it into text: ${(e as Error).message}`)
+    } finally {
+      setVoice({ phase: 'idle', seconds: 0 })
+    }
+  }
+  useEffect(() => () => {
+    clearInterval(ticker.current)
+    recording.current?.cancel()
+  }, [])
 
   // keep the newest message in view
   useEffect(() => {
@@ -116,10 +164,15 @@ export function ChatPanel({
           />
           <textarea
             rows={1}
-            placeholder="Message the agent"
+            placeholder={voice.phase === 'recording' ? `Listening… ${voice.seconds}s (click the mic to stop)` : voice.phase === 'working' ? 'Turning it into text…' : 'Message the agent'}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
+          />
+          <MicButton
+            state={voice}
+            onStart={startVoice}
+            onStop={stopVoice}
           />
           <button className="primary" disabled={!text.trim()}>
             Send
@@ -344,4 +397,41 @@ export function Toast({ state }: { state: SessionState }) {
     return () => clearTimeout(t)
   }, [snap.notice])
   return shown ? <div className="toast">{shown}</div> : null
+}
+
+/** The mic: click to start and click to stop, or hold it down and let go to stop. */
+function MicButton({
+  state,
+  onStart,
+  onStop,
+}: {
+  state: { phase: 'idle' | 'recording' | 'working'; seconds: number }
+  onStart: () => Promise<void>
+  onStop: () => Promise<void>
+}) {
+  const pressedAt = useRef(0)
+  const recording = state.phase === 'recording'
+  return (
+    <button
+      type="button"
+      className={`mic ${recording ? 'on recording' : ''}`}
+      disabled={state.phase === 'working'}
+      title={recording ? 'Stop and turn it into text' : `Speak instead of typing (up to ${MAX_SECONDS} s)`}
+      aria-label={recording ? 'Stop recording' : 'Speak instead of typing'}
+      aria-pressed={recording}
+      onPointerDown={() => {
+        pressedAt.current = Date.now()
+        if (!recording) void onStart()
+      }}
+      onPointerUp={() => {
+        // held for a while: letting go stops it; a quick click leaves it recording until the next click
+        if (recording && Date.now() - pressedAt.current > 600) void onStop()
+      }}
+      onClick={() => {
+        if (recording && Date.now() - pressedAt.current < 600) void onStop()
+      }}
+    >
+      <Icon name="mic" />
+    </button>
+  )
 }
