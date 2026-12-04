@@ -40,6 +40,9 @@
 
 .link {
   display: block;
+  /* 24px click height (the accessibility minimum) without moving the layout */
+  padding: 8px 0;
+  margin: -8px 0;
   font-size: var(--small-size);
   letter-spacing: -0.01em;
   transition: opacity var(--fast) var(--ease-out);

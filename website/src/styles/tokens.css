@@ -11,7 +11,8 @@
   --ink-soft: #4b4f5e;
   --mist: #8a8476;
   --amber: #f2b544;
-  --amber-deep: #b97c17;
+  --amber-deep: #b97c17; /* large text only: 3.1:1 on paper */
+  --amber-text: #8a5a0c; /* small text on paper: 5.2:1 */
   --sun: rgba(242, 181, 68, 0.42);
   --line: rgba(30, 34, 48, 0.14);
   --line-strong: rgba(30, 34, 48, 0.55);
@@ -19,8 +20,6 @@
   --paper-soft: rgba(245, 241, 232, 0.72);
   --glass: rgba(245, 241, 232, 0.66);
   --glass-dark: rgba(30, 34, 48, 0.5);
-  --cursor-fill: rgba(242, 181, 68, 0.3);
-  --cursor-edge: rgba(30, 34, 48, 0.45);
 
   /* Type: Instrument Serif for display, Geist for everything else */
   --font: 'Geist', system-ui, sans-serif;
@@ -41,9 +40,10 @@
   /* Spacing and shape */
   --edge: calc(20 * var(--u));
   --bottom: calc(40 * var(--u));
-  --pill-h: calc(39 * var(--u));
-  --cta-h: calc(39 * var(--u));
-  --button-h: calc(47 * var(--u));
+  /* Never below 44px, so every control is easy to tap. */
+  --pill-h: max(calc(39 * var(--u)), 44px);
+  --cta-h: max(calc(39 * var(--u)), 44px);
+  --button-h: max(calc(47 * var(--u)), 44px);
   --icon: calc(23 * var(--u));
   --radius-pill: 100px;
   --radius-small: 2px;
@@ -62,7 +62,7 @@
     --display-leading: calc(52 * var(--u));
     --body-size: calc(18 * var(--fit) * var(--u));
     --body-leading: calc(22 * var(--u));
-    --ui-size: calc(14 * var(--fit) * var(--u));
-    --cta-h: calc(38 * var(--u));
+    --ui-size: max(13px, calc(14 * var(--fit) * var(--u)));
+    --cta-h: max(calc(38 * var(--u)), 44px);
   }
 }

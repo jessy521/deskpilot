@@ -1,15 +1,16 @@
 import styles from './Footer.module.css';
 import { Wordmark } from './Icons';
+import { LINKS } from '../links';
 
-const COLUMNS = [
-  { title: 'Product', links: ['Features', 'Security', 'Download', 'Changelog'] },
-  { title: 'Help', links: ['Support', 'Setup guide', 'Windows notes', 'Status'] },
-  { title: 'Legal', links: ['Privacy', 'Terms', 'Delete account'] },
+const COLUMNS: { title: string; links: [string, string][] }[] = [
+  { title: 'Product', links: [['Features', '#features'], ['Security', '#access'], ['FAQ', '#faq'], ['Download', '#download']] },
+  { title: 'Use it', links: [['Open in your browser', LINKS.webApp], ['Sign in', LINKS.webApp]] },
+  { title: 'Legal', links: [['Privacy', LINKS.privacy], ['Delete account', LINKS.deleteAccount]] },
 ];
 
 export function Footer() {
   return (
-    <footer className={styles.footer} data-nav="paper" data-nav-link="Support">
+    <footer className={styles.footer} data-nav="paper" data-nav-link="Download">
       <div className={styles.top}>
         <p className={`${styles.tagline} trim`}>
           Your computers, <em>a message away.</em>
@@ -18,8 +19,8 @@ export function Footer() {
           {COLUMNS.map((c) => (
             <div key={c.title} className={styles.column}>
               <span className={`${styles.colTitle} trim`}>{c.title}</span>
-              {c.links.map((l) => (
-                <a key={l} href="#" className={`${styles.link} trim`}>
+              {c.links.map(([l, href]) => (
+                <a key={l} href={href} className={`${styles.link} trim`}>
                   {l}
                 </a>
               ))}

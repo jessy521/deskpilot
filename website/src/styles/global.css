@@ -11,8 +11,16 @@ html {
   overflow-x: clip;
 }
 
-html[data-locked] {
-  overflow: hidden;
+/* Jumps to a section land below the fixed nav, smoothly unless motion is reduced. */
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 76px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }
 
 ::selection {
@@ -68,12 +76,10 @@ p {
   }
 }
 
-@media (hover: hover) and (pointer: fine) {
-  body,
-  a,
-  button {
-    cursor: none;
-  }
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--amber-text);
+  outline-offset: 3px;
 }
 
 .sr-only {

@@ -1,105 +1,7 @@
 import styles from './Visuals.module.css';
 import { LapwingMark } from './Icons';
 
-/** Illustrations for the feature panels. Drawn in container units of the panel's visual box. */
-
-export function AskVisual() {
-  return (
-    <div className={styles.chat} aria-hidden>
-      <div className={`${styles.msg} ${styles.me}`}>Find the invoice PDFs from October and email them to me</div>
-      <div className={styles.tools}>
-        <span>list_dir ~/Documents</span>
-        <span>run_shell mdfind</span>
-        <span>open_app Mail</span>
-      </div>
-      <div className={`${styles.msg} ${styles.agent}`}>
-        Found 4 invoices from October. I've attached them to a new email to you. Send it?
-      </div>
-      <div className={styles.input}>
-        <span>Ask your computer anything</span>
-        <i>↑</i>
-      </div>
-    </div>
-  );
-}
-
-export function LiveVisual() {
-  return (
-    <div className={styles.live} aria-hidden>
-      <div className={styles.liveScreen}>
-        <div className={styles.liveTop}>
-          <span className={styles.rec} /> LIVE
-          <em>60 fps · H.264</em>
-        </div>
-        <div className={styles.windows}>
-          <i />
-          <i />
-          <i />
-        </div>
-      </div>
-      <div className={styles.eq}>
-        {Array.from({ length: 28 }, (_, i) => (
-          <i key={i} style={{ animationDelay: `${(i * 137) % 900}ms` }} />
-        ))}
-        <span>♪ Computer sound</span>
-      </div>
-    </div>
-  );
-}
-
-export function TakeOverVisual() {
-  return (
-    <div className={styles.take} aria-hidden>
-      <div className={styles.takeScreen}>
-        <div className={styles.takeWin}>
-          <div className={styles.takeBar} />
-          <div className={styles.takeBody}>
-            <i />
-            <i />
-            <i />
-          </div>
-        </div>
-        <span className={styles.ripple} />
-        <span className={`${styles.ripple} ${styles.ripple2}`} />
-        <span className={styles.finger} />
-      </div>
-      <div className={styles.gestures}>
-        <span>Tap</span>
-        <span>Drag</span>
-        <span>Scroll</span>
-        <span>Type</span>
-      </div>
-    </div>
-  );
-}
-
-export function ApproveVisual() {
-  return (
-    <div className={styles.approve} aria-hidden>
-      <div className={styles.request}>
-        <div className={styles.reqHead}>
-          <LapwingMark className={styles.reqMark} /> Lapwing wants to run
-        </div>
-        <code>rm -rf ~/Downloads/old-builds</code>
-        <div className={styles.reqButtons}>
-          <span>Deny</span>
-          <span className={styles.allow}>Allow</span>
-        </div>
-      </div>
-      <ul className={styles.log}>
-        <li>
-          <b>✓</b> 14:02 read_file notes.md <em>auto</em>
-        </li>
-        <li>
-          <b>✓</b> 14:03 run_shell git pull <em>allowed</em>
-        </li>
-        <li>
-          <b>✕</b> 14:05 write_file .zshrc <em>denied</em>
-        </li>
-      </ul>
-    </div>
-  );
-}
+/** Illustrations for the "from anywhere, privately" cards. Drawn in container units of the card's visual box. */
 
 export function PrivateVisual() {
   // A deterministic pseudo-QR pattern.
@@ -150,6 +52,41 @@ export function AnywhereVisual() {
         <em>Home Wi-Fi, Pune</em>
       </div>
       <div className={styles.toast}>Reconnected · caught up on 3 messages</div>
+    </div>
+  );
+}
+
+export function ComputersVisual() {
+  const rows = [
+    { name: 'Work laptop', os: 'Mac', state: 'online' },
+    { name: 'Home PC', os: 'Windows', state: 'online' },
+    { name: 'Studio Mac', os: 'Mac', state: 'asleep' },
+  ];
+  return (
+    <div className={styles.computers} aria-hidden>
+      <div className={styles.from}>
+        <span className={styles.fromOn}>iPhone</span>
+        <span>Android</span>
+        <span>Browser</span>
+      </div>
+      <ul className={styles.list}>
+        {rows.map((r) => (
+          <li key={r.name} className={styles.item} data-state={r.state}>
+            <LapwingMark className={styles.itemMark} />
+            <span className={styles.itemName}>
+              {r.name}
+              <em>{r.os}</em>
+            </span>
+            {r.state === 'online' ? (
+              <span className={styles.online}>
+                <i /> online
+              </span>
+            ) : (
+              <span className={styles.wake}>Wake</span>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

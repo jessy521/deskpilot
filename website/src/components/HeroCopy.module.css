@@ -4,7 +4,6 @@
   z-index: 2;
   color: var(--ink);
   pointer-events: none;
-  will-change: transform;
 }
 
 .hero > * {

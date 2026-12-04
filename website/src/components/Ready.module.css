@@ -1,11 +1,11 @@
 .ready {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
+  position: relative;
+  z-index: 1;
+  height: 100svh;
+  min-height: calc(760 * var(--u));
+  overflow: hidden;
   background: var(--ink);
   color: var(--paper);
-  opacity: 0;
-  visibility: hidden;
 }
 
 .ready [data-ready]:not([data-ready='float']):not([data-ready='art']) {
@@ -141,6 +141,8 @@
   position: absolute;
   right: var(--edge);
   bottom: var(--bottom);
+  padding: 16px 0;
+  margin-bottom: -16px;
   z-index: 2;
   --lh: 1em;
   font-size: var(--body-size);

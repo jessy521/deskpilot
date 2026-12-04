@@ -3,34 +3,24 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import styles from './Page.module.css';
 import { Nav, type NavTheme } from './Nav';
-import { Portal, type PortalState } from './Portal';
-import { Preloader } from './Preloader';
+import { Scene } from './Scene';
 import { HeroCopy } from './HeroCopy';
 import { Ready } from './Ready';
+import { Agent } from './Agent';
+import { Access } from './Access';
+import { Reach } from './Reach';
 import { Features } from './Features';
-import { Closing } from './Closing';
+import { Faq } from './Faq';
+import { Download } from './Download';
 import { Footer } from './Footer';
-import { segment as seg } from '../lib/quad';
 
 gsap.registerPlugin(ScrollTrigger);
 ScrollTrigger.config({ ignoreMobileResize: true });
 
 // Loading
 const FONTS = ['300 1em "Geist"', '400 1em "Geist"', '500 1em "Geist"', '400 1em "Instrument Serif"', 'italic 400 1em "Instrument Serif"'];
-const COUNTER_FOLLOW = 0.4;
+const FONT_WAIT_MS = 700; // start the intro after the fonts, or after this long, whichever comes first
 const NAV_LINE = 40; // px from the top: the section under this line colours the nav
-const COUNTER_CAP = 0.9;
-
-// Scroll transition (fractions of p)
-const SCROLL_SCREENS = 1.5;
-const SCRUB = 0.6;
-const COPY_RISE = 120;
-const COPY_RISE_SPAN = [0.2, 0.8] as const;
-const READY_FADE = [0.79, 0.81] as const;
-const NAV_DARK_AT = 0.76;
-const REVEAL_AT = 0.8;
-const UNREVEAL_AT = 0.74;
-const REDUCED_FADE = [0.3, 0.6] as const;
 
 // Second screen
 const TILT_Y = 8;
@@ -53,19 +43,15 @@ const WORDS_TO = {
 };
 
 export function Page() {
-  const state = useRef<PortalState>({ scale: 0, face: 0, flash: 0, p: 0 });
   const main = useRef<HTMLElement>(null);
-  const counter = useRef({ v: 0 });
+  const ready = useRef<HTMLElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [nav, setNav] = useState<{ theme: NavTheme; active: string }>({ theme: 'ink', active: 'Product' });
   const [scrollReady, setScrollReady] = useState(false);
   const reduced = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)').matches, []);
 
-  // Links, scroll position and the scroll lock.
+  // In-page links that scroll smoothly to a section by id (data-scroll-to).
   useEffect(() => {
-    history.scrollRestoration = 'manual';
-    window.scrollTo(0, 0);
-    document.documentElement.dataset.locked = '';
     const click = (e: MouseEvent) => {
       const a = (e.target as Element).closest('a');
       if (!a) return;
@@ -73,44 +59,22 @@ export function Page() {
       if (to) {
         e.preventDefault();
         const el = document.getElementById(to);
-        if (el && !document.documentElement.hasAttribute('data-locked'))
-          window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY, behavior: 'smooth' });
-      } else if (a.getAttribute('href') === '#') {
-        e.preventDefault();
+        if (el) el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
       }
     };
     document.addEventListener('click', click);
-    return () => {
-      document.removeEventListener('click', click);
-      delete document.documentElement.dataset.locked;
-    };
+    return () => document.removeEventListener('click', click);
   }, []);
 
-  // Loading: the fonts (the hero is drawn in code, so there are no photos to wait for).
+  // Wait briefly for the fonts so the headline doesn't reflow mid-intro; never longer than FONT_WAIT_MS.
   useEffect(() => {
     let stale = false;
-    const c = counter.current;
-    const write = () => {
-      const el = document.querySelector<HTMLElement>('[data-pre="count"]');
-      if (el) el.textContent = String(Math.round(c.v)).padStart(2, '0');
-    };
-    const follow = gsap.quickTo(c, 'v', { duration: COUNTER_FOLLOW, ease: 'power1.out', onUpdate: write });
-    let done = 0;
-    Promise.all(
-      FONTS.map((f) =>
-        document.fonts
-          .load(f)
-          .catch((e) => console.error('Font failed to load', e))
-          .finally(() => follow((++done / FONTS.length) * COUNTER_CAP * 100)),
-      ),
-    ).then(() => {
-      if (stale) return;
-      gsap.killTweensOf(c);
-      setLoaded(true);
+    const fonts = Promise.all(FONTS.map((f) => document.fonts.load(f).catch((e) => console.error('Font failed to load', e))));
+    Promise.race([fonts, new Promise((r) => setTimeout(r, FONT_WAIT_MS))]).then(() => {
+      if (!stale) setLoaded(true);
     });
     return () => {
       stale = true;
-      gsap.killTweensOf(c);
     };
   }, []);
 
@@ -150,77 +114,63 @@ export function Page() {
     };
   }, []);
 
-  // Intro, the portal transition and the second screen.
+  // Intro, then the second screen's reveal as it scrolls in. The hero itself doesn't move on scroll.
   useEffect(() => {
     if (!loaded) return;
-    window.scrollTo(0, 0);
     const m = main.current!;
-    const s = state.current;
+    const r = ready.current!;
     const nav = document.querySelector<HTMLElement>('[data-intro="nav"]')!;
-    // While the second screen shows, the pinned <main> counts as an ink section for the nav.
-    let dark = false;
-    const setDark = (v: boolean) => {
-      if (v !== dark) {
-        dark = v;
-        m.dataset.nav = v ? 'paper' : 'ink';
-        m.dataset.navLink = v ? 'Features' : 'Product';
-        window.dispatchEvent(new Event('lapwing:nav'));
-      }
-    };
 
     const ctx = gsap.context((self) => {
-      const q = <T extends Element = HTMLElement>(sel: string) => m.querySelector<T>(sel)!;
-      const qa = (sel: string) => Array.from(m.querySelectorAll<HTMLElement>(sel));
-      const hero = q('[data-hero]');
-      const headline = q('[data-intro="headline"]');
-      const readyEl = q('[data-ready="section"]');
-      const items = qa('[data-ready="item"]');
-      const unlock = () => {
-        delete document.documentElement.dataset.locked;
+      const q = <T extends Element = HTMLElement>(root: Element, sel: string) => root.querySelector<T>(sel)!;
+      const media = q(m, '[data-layer]');
+      const scene = q(m, '[data-box]');
+      const headline = q(m, '[data-intro="headline"]');
+      const items = Array.from(r.querySelectorAll<HTMLElement>('[data-ready="item"]'));
+      const done = () => {
         ScrollTrigger.refresh();
+        window.dispatchEvent(new Event('lapwing:intro'));
       };
 
-      // M1 · intro
+      // Intro: grow the scene from the centre, flicker the live screens on, then the copy. Scrolling is never blocked.
       const tl = gsap.timeline();
       if (reduced) {
-        gsap.set(s, { scale: 1, face: 1 });
-        const all = [...qa('[data-layer]'), nav, q('[data-intro="badge"]'), headline, q('[data-intro="buttons"]'), q('[data-intro="lead"]')];
+        gsap.set(media, { scale: 1 });
+        const all = [media, nav, q(m, '[data-intro="badge"]'), headline, q(m, '[data-intro="buttons"]'), q(m, '[data-intro="lead"]')];
         tl.fromTo(all, { opacity: 0 }, { opacity: 1, duration: 0.4, ease: 'power1.out' }, 0);
-        tl.call(unlock, undefined, 0.4);
+        tl.call(done, undefined, 0.4);
       } else {
-        const c = counter.current;
-        const countEl = q('[data-pre="count"]');
-        tl.to(c, { v: 100, duration: 0.5, ease: 'power1.out', onUpdate: () => void (countEl.textContent = String(Math.round(c.v)).padStart(2, '0')) }, 0);
-        tl.to(q('[data-pre="counter"]'), { opacity: 0, duration: 0.15, ease: 'power1.in' }, 0.5);
-        tl.to(s, { scale: 1, duration: 0.85, ease: 'power2.out' }, 0.6);
-        tl.to(q('[data-pre="wordmark"]'), { opacity: 0, duration: 0.4, ease: 'power1.out' }, 0.7);
-        tl.to(s, { keyframes: { face: [0, 0.8, 0.15, 1, 0.55, 1] }, duration: 0.45, ease: 'none' }, 1.05);
-        tl.to(s, { keyframes: { flash: [0, 1, 0] }, duration: 0.7, ease: 'power1.out' }, 1.05);
-        tl.fromTo(q('[data-intro="badge"]'), blurIn(10).from, blurIn(10).to, 1.1);
-        tl.fromTo(nav, blurIn(8).from, blurIn(8).to, 1.15);
-        tl.set(headline, { opacity: 1 }, 1.25);
-        tl.fromTo(headline.querySelectorAll('[data-word]'), WORDS_FROM, WORDS_TO, 1.25);
-        tl.fromTo(q('[data-intro="buttons"]'), blurIn(10).from, blurIn(10).to, 1.55);
-        tl.fromTo(q('[data-intro="lead"]'), blurIn(10).from, blurIn(10).to, 1.85);
-        tl.call(unlock, undefined, 2.3);
+        gsap.set(scene, { '--face': 0 });
+        tl.fromTo(media, { scale: 0.92, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.7, ease: 'power2.out' }, 0);
+        tl.to(scene, { keyframes: { '--face': [0, 0.8, 0.15, 1, 0.55, 1] }, duration: 0.45, ease: 'none' }, 0.35);
+        tl.fromTo(nav, blurIn(8).from, blurIn(8).to, 0.1);
+        tl.fromTo(q(m, '[data-intro="badge"]'), blurIn(10).from, blurIn(10).to, 0.2);
+        tl.set(headline, { opacity: 1 }, 0.3);
+        tl.fromTo(headline.querySelectorAll('[data-word]'), WORDS_FROM, WORDS_TO, 0.3);
+        tl.fromTo(q(m, '[data-intro="buttons"]'), blurIn(10).from, blurIn(10).to, 0.6);
+        tl.fromTo(q(m, '[data-intro="lead"]'), blurIn(10).from, blurIn(10).to, 0.75);
+        tl.call(done, undefined, 1.4);
       }
 
-      // M4 · the second screen's reveal
-      const rt = gsap.timeline({ paused: true });
-      const device = q('[data-ready="device"]');
-      const float = q('[data-ready="float"]');
-      const art = q('[data-ready="art"]');
-      const first = q('[data-ready="first"]');
-      const second = q('[data-ready="second"]');
-      const wordmark = q('[data-ready="wordmark"]');
+      // The second screen reveals as it scrolls in, and hides again if you scroll back above it.
+      const device = q(r, '[data-ready="device"]');
+      const float = q(r, '[data-ready="float"]');
+      const art = q(r, '[data-ready="art"]');
+      const first = q(r, '[data-ready="first"]');
+      const second = q(r, '[data-ready="second"]');
+      const wordmark = q(r, '[data-ready="wordmark"]');
+      const rt = gsap.timeline({
+        paused: true,
+        scrollTrigger: { trigger: r, start: 'top 60%', toggleActions: 'play none none reverse' },
+      });
       if (reduced) {
         rt.to([device, first, second, wordmark, ...items], { opacity: 1, duration: 0.4, ease: 'power1.out' }, 0);
       } else {
         rt.fromTo(device, { opacity: 0 }, { opacity: 1, duration: 0.5, ease: 'power1.out' }, 0);
         rt.fromTo(
           float,
-          { rotationY: -70, rotation: 18, scale: 0.75, filter: 'blur(16px) brightness(1.6)' },
-          { rotationY: 0, rotation: 0, scale: 1, filter: 'blur(0px) brightness(1)', duration: 1.4, ease: 'power3.out', clearProps: 'filter' },
+          { rotationY: -30, rotation: 6, scale: 0.9, filter: 'blur(12px)' },
+          { rotationY: 0, rotation: 0, scale: 1, filter: 'blur(0px)', duration: 1.2, ease: 'power3.out', clearProps: 'filter' },
           0,
         );
         rt.set(first, { opacity: 1 }, 0.15);
@@ -232,7 +182,7 @@ export function Page() {
           if (items[i]) rt.fromTo(items[i], blurIn(10).from, blurIn(10).to, t);
         });
 
-        // The device floats all the time and tilts towards the pointer.
+        // The device floats gently and tilts towards the pointer.
         gsap.fromTo(
           art,
           { yPercent: 0.75, rotation: -0.75 },
@@ -248,53 +198,7 @@ export function Page() {
         window.addEventListener('pointermove', tilt);
         self.add(() => () => window.removeEventListener('pointermove', tilt));
       }
-
-      // M3 · through the portal
-      let shown = false;
-      const apply = (p: number) => {
-        s.p = p;
-        if (reduced) {
-          const o = seg(p, REDUCED_FADE[0], REDUCED_FADE[1]);
-          readyEl.style.opacity = String(o);
-          readyEl.style.visibility = o > 0 ? 'visible' : 'hidden';
-          if (o >= 1 && !shown) {
-            shown = true;
-            rt.timeScale(1).play();
-          } else if (p < REDUCED_FADE[0] && shown) {
-            shown = false;
-            rt.timeScale(1).reverse();
-          }
-          setDark(o >= 1);
-          return;
-        }
-        hero.style.transform = `translateY(calc(${-COPY_RISE * seg(p, COPY_RISE_SPAN[0], COPY_RISE_SPAN[1])} * var(--u)))`;
-        const o = seg(p, READY_FADE[0], READY_FADE[1]);
-        readyEl.style.opacity = String(o);
-        readyEl.style.visibility = o > 0 ? 'visible' : 'hidden';
-        setDark(p >= NAV_DARK_AT);
-        if (p >= REVEAL_AT && !shown) {
-          shown = true;
-          rt.timeScale(1).play();
-        } else if (p < UNREVEAL_AT && shown) {
-          shown = false;
-          rt.timeScale(2).reverse();
-        }
-      };
-      const proxy = { p: 0 };
-      gsap.to(proxy, {
-        p: 1,
-        ease: 'none',
-        onUpdate: () => apply(proxy.p),
-        scrollTrigger: {
-          trigger: m,
-          start: 'top top',
-          end: () => '+=' + innerHeight * SCROLL_SCREENS,
-          pin: true,
-          scrub: reduced ? true : SCRUB,
-          invalidateOnRefresh: true,
-        },
-      });
-    }, m);
+    });
     setScrollReady(true);
 
     return () => {
@@ -306,16 +210,21 @@ export function Page() {
   return (
     <>
       <Nav theme={nav.theme} active={nav.active} />
-      <div>
-        <main ref={main} className={styles.main} data-nav="ink" data-nav-link="Product">
-          <Preloader />
-          <Portal state={state} reduced={reduced} />
-          <HeroCopy />
-          <Ready />
-        </main>
-      </div>
+      <main ref={main} id="top" className={styles.main} data-nav="ink" data-nav-link="Product">
+        <div className={styles.media} data-layer>
+          <Scene />
+        </div>
+        <HeroCopy />
+      </main>
+      {/* Each nav item covers one unbroken stretch: Product (hero, assistant, live screen),
+          Security (access control, from anywhere privately), then Features, FAQ and Download. */}
+      <Agent ready={scrollReady} reduced={reduced} />
+      <Ready ref={ready} />
+      <Access ready={scrollReady} reduced={reduced} />
+      <Reach ready={scrollReady} reduced={reduced} />
       <Features ready={scrollReady} reduced={reduced} />
-      <Closing ready={scrollReady} reduced={reduced} />
+      <Faq />
+      <Download />
       <Footer />
     </>
   );
