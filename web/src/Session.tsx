@@ -7,6 +7,8 @@ import { FileTransfers } from './files'
 import { PairKeys } from './e2ee'
 import { clipboardShortcut, isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
 import { Icon, IconButton } from './icons'
+import { context as notifyContext, firstLine, markTitle, shouldNotify, show as showNotification } from './notify'
+import { prefs } from './prefs'
 import { connection, describe as describeQuality, QUALITY_TEXT, type Sample } from './quality'
 import { type ControlState, ScreenLink } from './screen'
 import { allows, SessionState } from './chatState'
@@ -288,6 +290,28 @@ export default function Session({ deviceId }: { deviceId: string }) {
       void stopScreen()
     }
   }, [deviceId, startScreen, stopScreen, state])
+
+  // background notifications (while the tab is open): the agent wants an OK, or finished a task
+  const wasBusy = useRef(false)
+  useEffect(() => {
+    markTitle(!!snap.approval)
+    const c = notifyContext(prefs.get().notifications)
+    if (snap.approval && shouldNotify(c)) {
+      showNotification(`Lapwing: ${name || 'your computer'} needs your OK`, snap.approval.reason || `The agent wants to run ${snap.approval.name}.`, 'approval')
+    }
+  }, [snap.approval, name])
+  useEffect(() => {
+    const busy = snap.agentState !== 'idle'
+    if (wasBusy.current && !busy) {
+      const c = notifyContext(prefs.get().notifications)
+      const last = [...snap.timeline].reverse().find((i) => i.kind === 'message' && i.sender === 'agent')
+      if (shouldNotify(c)) {
+        showNotification(`Lapwing: done on ${name || 'your computer'}`, last && last.kind === 'message' ? firstLine(last.text) : 'The agent finished.', 'done')
+      }
+    }
+    wasBusy.current = busy
+  }, [snap.agentState, snap.timeline, name])
+  useEffect(() => () => markTitle(false), [])
 
   // the connection dot: a sample every 2 s while the screen is up
   useEffect(() => {

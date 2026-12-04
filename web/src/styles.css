@@ -311,3 +311,4 @@ h1.brand { font-size: 22px; margin: 0 0 6px; }
 .away h2 { color: #fff; margin: 4px 0 0; }
 .away p { max-width: 420px; margin: 0; color: var(--overlay-text); }
 .away button { margin-top: 8px; }
+.notify-offer { align-self: flex-start; text-align: left; }

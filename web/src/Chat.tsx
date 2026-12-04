@@ -2,6 +2,8 @@ import { type DragEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, 
 import { type FileItem, type FileTransfers, humanSize } from './files'
 import { allows, type Approval, type Policy, type SessionState, type TimelineItem } from './chatState'
 import { renderMarkdown } from './markdown'
+import { canAsk } from './notify'
+import { prefs } from './prefs'
 
 /** The chat with the agent beside the screen: messages, tool steps, files, and the box to write in. */
 export function ChatPanel({
@@ -216,6 +218,10 @@ function FileCard({ f }: { f: FileItem }) {
 /** The agent wants to do something risky: the person at the browser decides. */
 export function ApprovalDialog({ a, state }: { a: Approval; state: SessionState }) {
   const [remember, setRemember] = useState(false)
+  // the first time an approval shows while you're looking: offer to be notified when the tab is in the background
+  const [offer, setOffer] = useState(() =>
+    canAsk({ enabled: prefs.get().notifications, permission: typeof Notification === 'undefined' ? 'denied' : Notification.permission }),
+  )
   const args = Object.entries(a.args)
     .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
     .join('\n')
@@ -232,6 +238,17 @@ export function ApprovalDialog({ a, state }: { a: Approval; state: SessionState 
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
           Don't ask again for this kind of action in this session
         </label>
+        {offer && (
+          <button
+            className="link small notify-offer"
+            onClick={() => {
+              setOffer(false)
+              void Notification.requestPermission()
+            }}
+          >
+            Notify me when this tab is in the background, so the agent doesn\u2019t wait unseen
+          </button>
+        )}
         <div className="actions">
           <button onClick={() => state.respond(false)}>Deny</button>
           <button className="primary" onClick={() => state.respond(true, remember)}>
