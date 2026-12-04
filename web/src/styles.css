@@ -288,3 +288,19 @@ h1.brand { font-size: 22px; margin: 0 0 6px; }
     box-shadow: -8px 0 24px rgba(0, 0, 0, .2); }
 }
 .group-foot { margin: 6px 12px 0; font-size: 12px; color: var(--text-2); }
+
+/* toolbar details */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.quality { display: inline-flex; align-items: center; padding: 0 6px; }
+.control-btn { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; }
+.chat-btn { position: relative; display: inline-flex; }
+.badge { position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad);
+  box-shadow: 0 0 0 2px var(--group); pointer-events: none; }
+.toolbar .menu-wrap { position: static; }
+.menu-title { font-size: 11px; font-weight: 600; color: var(--text-2); padding: 8px 8px 2px; }
+.menu-note { font-size: 11px; color: var(--text-2); padding: 8px 8px 4px; border-top: .5px solid var(--sep); margin-top: 4px; }
+.menu span { display: contents; }
+/* actual size: one video pixel per CSS pixel, scrolling */
+.stage.actual { overflow: auto; display: block; }
+.stage.actual video { width: auto; height: auto; max-width: none; max-height: none; object-fit: none; display: block; }
+@media (min-width: 761px) { .back-btn { display: none; } }

@@ -6,6 +6,8 @@ import { ApprovalDialog, ChatPanel, PermissionsDialog, Toast } from './Chat'
 import { FileTransfers } from './files'
 import { PairKeys } from './e2ee'
 import { clipboardShortcut, isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
+import { Icon, IconButton } from './icons'
+import { connection, describe as describeQuality, QUALITY_TEXT, type Sample } from './quality'
 import { type ControlState, ScreenLink } from './screen'
 import { allows, SessionState } from './chatState'
 import { ControlSocket, type Message } from './socket'
@@ -14,6 +16,7 @@ import { computerKeys, forgetComputer, identity, saveThumb } from './store'
 
 const SOUND = 'lapwing.sound'
 const CHAT = 'lapwing.chatOpen'
+const ZOOM = 'lapwing.zoomActual'
 const EXACT = 'lapwing.exactKeys'
 const HIDDEN_STOP_MS = 60_000
 
@@ -50,7 +53,9 @@ export default function Session({ deviceId }: { deviceId: string }) {
   const [soundBlocked, setSoundBlocked] = useState(false)
   const [exact, setExact] = useState(() => pref(EXACT, false))
   const [menu, setMenu] = useState(false)
-  const [kbps, setKbps] = useState<number | null>(null)
+  const [sample, setSample] = useState<Sample | null>(null)
+  const [actualSize, setActualSize] = useState(() => pref(ZOOM, false))
+  const menuBox = useRef<HTMLDivElement>(null)
   const [isFull, setIsFull] = useState(false)
   const [chatOpen, setChatOpen] = useState(() => pref(CHAT, true))
   const [showRules, setShowRules] = useState(false)
@@ -267,11 +272,26 @@ export default function Session({ deviceId }: { deviceId: string }) {
     }
   }, [deviceId, startScreen, stopScreen, state])
 
-  // the speed readout
+  // the connection dot: a sample every 2 s while the screen is up
   useEffect(() => {
-    const t = setInterval(() => setKbps(screen.current?.bitrateKbps() ?? null), 2000)
+    const t = setInterval(async () => setSample((await screen.current?.sample()) ?? null), 2000)
     return () => clearInterval(t)
   }, [])
+
+  // the ⋯ menu closes on a click outside it or Escape
+  useEffect(() => {
+    if (!menu) return
+    const onDown = (e: MouseEvent) => {
+      if (!menuBox.current?.contains(e.target as Node)) setMenu(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false)
+    addEventListener('mousedown', onDown)
+    addEventListener('keydown', onKey)
+    return () => {
+      removeEventListener('mousedown', onDown)
+      removeEventListener('keydown', onKey)
+    }
+  }, [menu])
 
   // ---- take-over input ----
   const send = useCallback((ev: Record<string, unknown>, reliable = true) => screen.current?.send(ev, reliable), [])
@@ -491,86 +511,94 @@ export default function Session({ deviceId }: { deviceId: string }) {
   const canControl = control.allowed && allows(snap.policy, 'take_over') && !snap.policy.paused
   const paired = phase !== 'unpaired' && phase !== 'loading'
 
+  const quality = phase === 'live' ? connection(sample) : 'unknown'
+  const toggleZoom = () => {
+    setActualSize(!actualSize)
+    setPref(ZOOM, !actualSize)
+  }
+  const item = (label: string, onClick: () => void, disabled = false) => (
+    <button
+      role="menuitem"
+      disabled={disabled}
+      onClick={() => {
+        setMenu(false)
+        onClick()
+      }}
+    >
+      {label}
+    </button>
+  )
+
   return (
     <div className="session" ref={root}>
       <header className="toolbar">
-        <button onClick={() => go('/')} title="Back to your computers">
-          ‹
-        </button>
+        <IconButton name="back" label="Back to your computers" onClick={() => go('/')} className="back-btn" />
         <strong className="name">{name}</strong>
+        {phase === 'live' && (
+          <span className="quality" title={`${QUALITY_TEXT[quality]}${sample ? ` (${describeQuality(sample)})` : ''}`}>
+            <span className={`dot ${quality}`} />
+            <span className="sr-only">{QUALITY_TEXT[quality]}</span>
+          </span>
+        )}
         <div className="spacer" />
         {phase === 'live' && (
           <>
-            <button className={control.on ? 'on' : ''} disabled={!canControl} onClick={toggleControl} title="Ctrl+Alt+Shift+C">
+            <button
+              className={`control-btn ${control.on ? 'on' : ''}`}
+              disabled={!canControl}
+              onClick={toggleControl}
+              title={canControl ? 'Click and type on the computer (Ctrl+Alt+Shift+C)' : 'This browser may not control this computer'}
+            >
+              <Icon name="cursor" />
               {control.on ? 'Stop control' : 'Take control'}
             </button>
-            <button className={sound ? 'on' : ''} onClick={toggleSound}>
-              {sound ? 'Sound on' : 'Sound off'}
-            </button>
-            <button className={isFull ? 'on' : ''} onClick={fullScreen} title="Esc also leaves full screen">
-              {isFull ? 'Exit full screen' : 'Full screen'}
-            </button>
+            <IconButton name={sound ? 'sound' : 'soundOff'} label={sound ? 'Mute the computer\u2019s sound' : 'Play the computer\u2019s sound'} onClick={toggleSound} on={sound} />
+            <IconButton name={actualSize ? 'zoomFit' : 'zoomActual'} label={actualSize ? 'Fit to the window' : 'Actual size (sharper, scrolls)'} onClick={toggleZoom} />
+            <IconButton name={isFull ? 'exitFullscreen' : 'fullscreen'} label={isFull ? 'Leave full screen (Esc)' : 'Full screen'} onClick={fullScreen} on={isFull} />
           </>
         )}
         {paired && (
           <>
-            <button className={chatOpen ? 'on' : ''} onClick={toggleChat} title="Chat with the agent">
-              Chat{snap.approval ? ' •' : ''}
-            </button>
-            <button onClick={() => setMenu(!menu)}>⋯</button>
+            <span className="chat-btn">
+              <IconButton name="chat" label="Chat with the agent" onClick={toggleChat} on={chatOpen} />
+              {snap.approval && <span className="badge" aria-label="Waiting for your OK" />}
+            </span>
+            <div className="menu-wrap" ref={menuBox}>
+              <IconButton name="more" label="More" onClick={() => setMenu(!menu)} on={menu} />
+              {menu && (
+                <div className="menu" role="menu">
+                  <div className="menu-title">Clipboard</div>
+                  {item('Paste my clipboard on the computer', () => void sendClipboard(true), snap.policy.paused)}
+                  {item('Copy my clipboard to the computer', () => void sendClipboard(false), snap.policy.paused)}
+                  {item('Get the computer\u2019s clipboard', () => void socket.current?.send('clipboard.get', {}), snap.policy.paused)}
+                  <div className="menu-title">Keyboard</div>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={exact}
+                      onChange={(e) => {
+                        setExact(e.target.checked)
+                        setPref(EXACT, e.target.checked)
+                      }}
+                    />
+                    Send keys exactly as pressed (no {viewerIsMac ? '⌘ → Ctrl' : 'Ctrl → ⌘'} swap)
+                  </label>
+                  {systemShortcuts(targetIsMac).map((k) => (
+                    <span key={k.label}>{item(k.label, () => send({ t: 'key', k: k.k, mods: k.mods }), !control.on)}</span>
+                  ))}
+                  <div className="menu-title">This computer</div>
+                  {item('Permissions…', () => setShowRules(true))}
+                  {phase === 'live' && sample && <div className="menu-note">{QUALITY_TEXT[quality]}: {describeQuality(sample)}</div>}
+                </div>
+              )}
+            </div>
           </>
         )}
       </header>
-      {menu && (
-        <div className="menu" onMouseLeave={() => setMenu(false)}>
-          <div className="muted small">Clipboard</div>
-          <button disabled={!paired || snap.policy.paused} onClick={() => sendClipboard(true)}>
-            Paste my clipboard on the computer
-          </button>
-          <button disabled={!paired || snap.policy.paused} onClick={() => sendClipboard(false)}>
-            Copy my clipboard to the computer
-          </button>
-          <button
-            disabled={!paired || snap.policy.paused}
-            onClick={() => {
-              setMenu(false)
-              void socket.current?.send('clipboard.get', {})
-            }}
-          >
-            Get the computer's clipboard
-          </button>
-          <div className="muted small">Keyboard</div>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={exact}
-              onChange={(e) => {
-                setExact(e.target.checked)
-                setPref(EXACT, e.target.checked)
-              }}
-            />
-            Send keys exactly as pressed (no {viewerIsMac ? '⌘ → Ctrl' : 'Ctrl → ⌘'} swap)
-          </label>
-          {systemShortcuts(targetIsMac).map((s) => (
-            <button key={s.label} disabled={!control.on} onClick={() => send({ t: 'key', k: s.k, mods: s.mods })}>
-              {s.label}
-            </button>
-          ))}
-          <button
-            onClick={() => {
-              setMenu(false)
-              setShowRules(true)
-            }}
-          >
-            Permissions…
-          </button>
-          <div className="muted small">{kbps !== null ? `Screen: ${kbps} kbps` : ''}</div>
-        </div>
-      )}
       <div className="body">
         <div
           ref={stage}
-          className={`stage ${control.on ? 'controlling' : ''}`}
+          className={`stage ${control.on ? 'controlling' : ''} ${actualSize ? 'actual' : ''}`}
           tabIndex={0}
           onDoubleClick={(e) => control.on && e.preventDefault()}
         >

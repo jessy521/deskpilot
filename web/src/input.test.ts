@@ -95,3 +95,12 @@ describe('clipboardShortcut', () => {
     expect(clipboardShortcut(k('c', 'KeyC'), false)).toBeNull()
   })
 })
+
+describe('toFrame at actual size', () => {
+  it('maps through a scrolled, larger-than-window video', () => {
+    // a 1920x1200 picture at 1:1, scrolled 600 px right and 300 px down: its box starts off-screen
+    const box = { left: -600, top: -300, width: 1920, height: 1200 }
+    expect(toFrame(360, 300, box, 1920, 1200)).toEqual({ x: 0.5, y: 0.5 })
+    expect(toFrame(-600, -300, box, 1920, 1200)).toEqual({ x: 0, y: 0 })
+  })
+})

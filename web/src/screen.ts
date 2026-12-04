@@ -16,6 +16,7 @@ import {
   Track,
 } from 'livekit-client'
 import type { PairKeys } from './e2ee'
+import { readStats, type Sample } from './quality'
 
 export interface ControlState {
   on: boolean
@@ -153,12 +154,19 @@ export class ScreenLink {
     this.send({ t: 'ctl', on })
   }
 
-  /** Current receive bitrate of the screen, for the speed readout. */
-  bitrateKbps(): number | null {
+  private prevPackets: { lost: number; received: number } | null = null
+
+  /** One sample of the screen's connection (frame rate, bitrate, round trip, loss), for the toolbar's dot. */
+  async sample(): Promise<Sample | null> {
     for (const p of this.room?.remoteParticipants.values() ?? []) {
       for (const pub of p.videoTrackPublications.values()) {
         const t = pub.track as RemoteVideoTrack | undefined
-        if (t) return Math.round(t.currentBitrate / 1000)
+        if (!t) continue
+        const report = await t.getRTCStatsReport().catch(() => undefined)
+        if (!report) return null
+        const r = readStats(report.values() as Iterable<Record<string, unknown>>, this.prevPackets)
+        this.prevPackets = { lost: r.lostTotal, received: r.receivedTotal }
+        return { fps: r.fps, kbps: Math.round(t.currentBitrate / 1000), rttMs: r.rttMs, lost: r.lost, received: r.received }
       }
     }
     return null
