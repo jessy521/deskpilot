@@ -25,6 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var state = "Starting…" { didSet { refresh() } }
     private var streaming = false { didSet { refresh() } }
     private var controlled = false { didSet { refresh() } }
+    // invites (deskpilot_agent/guests.py): who is watching now; a bar shows it with Stop
+    private var guests: [String] = [] { didSet { refresh(); guestBar.show(guests) } }
+    private let guestBar = GuestBar()
+    private let guestItem = NSMenuItem(title: "", action: #selector(stopGuests), keyEquivalent: "")
     private var shownPairingOnce = false
     private var pairing: PairWindow?
 
@@ -59,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(stateItem)
         menu.addItem(phoneItem)
         menu.addItem(streamItem)
+        guestItem.target = self
+        guestItem.isHidden = true
+        menu.addItem(guestItem)
         menu.addItem(.separator())
         pairItem.target = self
         menu.addItem(pairItem)
@@ -269,6 +276,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             phoneOpen = true  // only logged for the paired phone (see runtime.py _presence)
         } else if line.contains("phone disconnected: ") {
             phoneOpen = false
+        } else if let r = line.range(of: "guest watching: ") {
+            let name = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !guests.contains(name) { guests.append(name) }
+        } else if let r = line.range(of: "guest left: ") {
+            let rest = String(line[r.upperBound...])
+            let name = (rest.range(of: " (").map { String(rest[..<$0.lowerBound]) } ?? rest)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guests.removeAll { $0 == name }
         } else if line.contains("remote control: on") {
             controlled = true
         } else if line.contains("remote control: off") {
@@ -331,11 +346,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refresh() {
         guard let button = statusItem?.button else { return }
         // idle: Lapwing's own outline mark; while someone watches or controls the Mac, a status sign
-        let image = controlled ? NSImage(systemSymbolName: "hand.tap.fill", accessibilityDescription: "Lapwing")
-            : streaming ? NSImage(systemSymbolName: "eye.circle.fill", accessibilityDescription: "Lapwing")
-            : Self.menuBarMark
-        image?.isTemplate = true
-        button.image = image
+        if !guests.isEmpty {
+            // a guest is watching: a red mark nobody can miss
+            let red = NSImage.SymbolConfiguration(paletteColors: [.systemRed])
+            button.image = NSImage(systemSymbolName: "eye.circle.fill", accessibilityDescription: "Lapwing: a guest is watching")?
+                .withSymbolConfiguration(red)
+        } else {
+            let image = controlled ? NSImage(systemSymbolName: "hand.tap.fill", accessibilityDescription: "Lapwing")
+                : streaming ? NSImage(systemSymbolName: "eye.circle.fill", accessibilityDescription: "Lapwing")
+                : Self.menuBarMark
+            image?.isTemplate = true
+            button.image = image
+        }
+        guestItem.isHidden = guests.isEmpty
+        guestItem.title = "Stop \(guests.joined(separator: ", ")) watching"
+
         button.appearsDisabled = !connected
         button.toolTip = "Lapwing: \(state)"
         stateItem.title = "Lapwing: \(state)"
@@ -437,6 +462,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let p = process, p.isRunning { p.terminate() } else if !paused { startAgent() }
     }
 
+    /// The Stop in the menu or on the bar: the agent ends every invite's session (it checks this file).
+    @objc func stopGuests() {
+        FileManager.default.createFile(atPath: deskpilotDir.appendingPathComponent("guests.stop").path, contents: Data())
+    }
+
     @objc private func showPairing() {
         guard let path = agentPath() else { return }
         if pairing == nil {
@@ -522,6 +552,62 @@ app.run()
 /// "Pair a phone" window: runs `lapwing pair --json`, draws the QR code it returns, and reports success.
 /// The QR carries a one-time secret and this Mac's public key, so the phone that scans it is end-to-end
 /// encrypted with this Mac from its first message.
+/// "<name> is watching your screen · Stop": always on top, on every Space, top centre of the main display, while a
+/// guest (an invite) is in. Stop writes ~/.deskpilot/guests.stop, which the agent acts on within 2 seconds.
+final class GuestBar: NSObject {
+    private var panel: NSPanel?
+    private let label = NSTextField(labelWithString: "")
+
+    func show(_ names: [String]) {
+        if names.isEmpty {
+            panel?.orderOut(nil)
+            return
+        }
+        let p = panel ?? make()
+        label.stringValue = "\(names.joined(separator: ", ")) \(names.count == 1 ? "is" : "are") watching your screen"
+        p.contentView?.layoutSubtreeIfNeeded()
+        let size = p.contentView?.fittingSize ?? NSSize(width: 360, height: 40)
+        if let screen = NSScreen.main {
+            let f = screen.visibleFrame
+            p.setFrame(NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height - 8, width: size.width,
+                              height: size.height), display: true)
+        }
+        p.orderFrontRegardless()
+    }
+
+    private func make() -> NSPanel {
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 40),
+                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        let box = NSVisualEffectView()
+        box.material = .hudWindow
+        box.state = .active
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 12
+        let dot = NSTextField(labelWithString: "●")
+        dot.textColor = .systemRed
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        let stop = NSButton(title: "Stop", target: NSApp.delegate, action: #selector(AppDelegate.stopGuests))
+        stop.bezelStyle = .rounded
+        let row = NSStackView(views: [dot, label, stop])
+        row.spacing = 10
+        row.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 8)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: box.leadingAnchor), row.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            row.topAnchor.constraint(equalTo: box.topAnchor), row.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        p.contentView = box
+        panel = p
+        return p
+    }
+}
+
 final class PairWindow: NSObject, NSWindowDelegate {
     private let agentPath: String
     private let onPaired: () -> Void
