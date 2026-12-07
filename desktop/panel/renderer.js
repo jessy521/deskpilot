@@ -248,8 +248,18 @@ const pages = {
   },
 
   async phones() {
-    const r = await api('phones');
-    const rows = r.phones.length ? r.phones.map((p) => row(p.name, btn('Remove', async () => {
+    const [r, inv] = await Promise.all([api('phones'), api('invite_list')]);
+    const devices = r.phones.filter((p) => p.kind !== 'guest');
+    const guestRows = inv.invites.map((i) => {
+      const left = Math.max(0, Math.round((i.expires * 1000 - Date.now()) / 60000));
+      const what = i.apps.length ? `may use ${i.apps.join(', ')}` : 'can watch only';
+      return row(i.guest ? `${i.guest} is watching` : 'Invite not used yet', btn(i.guest ? 'Stop' : 'Cancel', async (ev) => {
+        ev.target.disabled = true;
+        await api('invite_stop', { id: i.id });
+        changed(i.guest ? `${i.guest} is out` : 'Invite cancelled'); show('phones', { quiet: true });
+      }, i.guest ? 'danger' : ''), { sub: `${what} · ends in ${left} min` });
+    });
+    const rows = devices.length ? devices.map((p) => row(p.name, btn('Remove', async () => {
       if (!confirm(`Remove ${p.name}? It will no longer be able to reach this computer.`)) return;
       await api('remove_phone', { id: p.id }); changed(`${KIND_NAMES[p.kind] || 'Device'} removed`); show('phones');
     }, 'danger'), { sub: `${KIND_NAMES[p.kind] || 'Phone'} · paired ${when(p.added)}` }))
@@ -257,6 +267,9 @@ const pages = {
     return [
       group('Paired devices', rows, 'Everything between a device and this computer is end-to-end encrypted.'),
       el('div', { class: 'actions' }, btn('Pair a browser…', pairBrowser), btn('Pair a phone…', pairPhone, 'default')),
+      group('Guests', guestRows.length ? guestRows : [el('div', { class: 'empty', text: 'Let someone see your screen for a while, from a link: no account, and you let them in here when they open it.' })],
+        'A guest sees your screen (Lapwing itself is always hidden) and can use only the apps you pick. No files, folders or agent.'),
+      el('div', { class: 'actions' }, btn('Invite someone…', inviteSomeone)),
     ];
   },
 
@@ -594,7 +607,67 @@ const TITLES = { overview: 'Overview', models: 'Models and keys', phones: 'Devic
 
 // ---------------- pairing ----------------
 
-const KIND_NAMES = { phone: 'Phone', browser: 'Browser' };
+const KIND_NAMES = { phone: 'Phone', browser: 'Browser', guest: 'Guest' };
+
+// someone without an account watches (and maybe uses some apps) for a while, from a link; let in here
+function inviteSomeone() {
+  const sheet = $('#sheet');
+  const close = () => $('#modal').classList.add('hidden');
+  let minutes = 60;
+  const apps = new Map(); // key -> name
+  const LENGTHS = [[30, '30 min'], [60, '1 hour'], [240, '4 hours']];
+  const lengthSeg = el('div', { class: 'segmented' }, LENGTHS.map(([m, label]) => {
+    const b = el('button', { class: m === minutes ? 'on' : '', text: label, onclick: () => {
+      minutes = m; lengthSeg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    } });
+    return b;
+  }));
+  const picked = el('div', { class: 'chips' });
+  const drawPicked = () => picked.replaceChildren(...(apps.size
+    ? [...apps].map(([k, n]) => el('span', { class: 'chip' }, n, el('button', { class: 'icon-btn', text: '✕', title: `Don't let them use ${n}`, onclick: () => { apps.delete(k); drawPicked(); } })))
+    : [el('span', { class: 'muted', text: 'Watch only: they can\u2019t click or type anything.' })]));
+  drawPicked();
+  const search = el('input', { type: 'text', placeholder: 'Let them use an app, e.g. Excel', class: 'wide' });
+  const matches = el('div', { class: 'group hidden' });
+  search.addEventListener('input', () => {
+    clearTimeout(search.t);
+    search.t = setTimeout(async () => {
+      const q = search.value.trim();
+      if (!q) { matches.classList.add('hidden'); return; }
+      const r = await window.lapwing.call('policy_app_search', { query: q }).then((x) => x.result || { apps: [] }, () => ({ apps: [] }));
+      if (search.value.trim() !== q) return;
+      matches.replaceChildren(...r.apps.map((a) => row(a.name, btn('Add', () => { apps.set(a.key, a.name); search.value = ''; matches.classList.add('hidden'); drawPicked(); }), { cls: 'link' })));
+      matches.classList.toggle('hidden', !r.apps.length);
+    }, 150);
+  });
+  const make = btn('Make the link', async (ev) => {
+    ev.target.disabled = true; ev.target.textContent = 'Making…';
+    try {
+      const r = await api('invite_create', { minutes, apps: [...apps].map(([key, name]) => ({ key, name })) });
+      showInviteLink(r, [...apps.values()]);
+    } catch (e) { toast(e.message, 7000); ev.target.disabled = false; ev.target.textContent = 'Make the link'; }
+  }, 'default');
+  sheet.replaceChildren(el('h2', { text: 'Invite someone' }),
+    el('p', { text: 'They open a link in any browser, with no account. You\u2019re asked here to let them in, and a bar shows while they watch, with Stop.' }),
+    el('div', { class: 'group-title', text: 'For how long' }), lengthSeg,
+    el('div', { class: 'group-title', text: 'What they may do' }), picked, search, matches,
+    el('div', { class: 'actions' }, btn('Cancel', close), make));
+  $('#modal').classList.remove('hidden');
+}
+
+function showInviteLink(r, appNames) {
+  const sheet = $('#sheet');
+  const close = () => { $('#modal').classList.add('hidden'); show('phones', { quiet: true }); };
+  const link = el('input', { type: 'text', value: r.link, readonly: true });
+  const until = new Date(r.expires * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  sheet.replaceChildren(el('h2', { text: 'Send this link' }),
+    el('p', { text: `Send it to the person you want to show your screen (email, chat). It works for one person, until ${until}. When they open it, you\u2019ll be asked here to let them in.` }),
+    link,
+    el('p', { class: 'muted', text: appNames.length ? `They can watch and use ${appNames.join(', ')}.` : 'They can watch only.' }),
+    el('div', { class: 'actions' }, btn('Done', close), btn('Copy link', async (e) => {
+      try { await navigator.clipboard.writeText(r.link); e.target.textContent = 'Copied'; } catch { link.select(); }
+    }, 'default')));
+}
 let pairingKind = 'phone';
 
 // a browser on another computer: choose its access first (it's in force before the browser connects)

@@ -198,6 +198,8 @@ def policy_get(_: dict) -> dict:
     out = []
     tampered = policy.load_all() is None
     for p in e2ee.load_phones().values():
+        if p.kind == "guest":
+            continue  # its rules come with its invite (Devices → Guests)
         rules = policy.for_phone(p.id)
         out.append({"id": p.id, "name": p.name, "kind": p.kind, "preset": rules.preset, "version": rules.version,
                     "full_access": rules.full_access, "paused": rules.paused, "paused_reason": rules.paused_reason,
@@ -561,6 +563,30 @@ def _tail(path: os.PathLike, n: int) -> list[str]:
     return lines[-n:] if size <= n * 400 else lines[1:][-n:]
 
 
+# ---- invites (see invites.py): links for someone to watch this computer, let in here ----
+def invite_create(args: dict) -> dict:
+    from . import invites
+
+    minutes = int(args.get("minutes", 60))
+    apps = {str(a["key"]): str(a.get("name") or a["key"]) for a in (args.get("apps") or []) if a.get("key")}
+    inv, link = invites.make(Settings.load(), minutes, apps)
+    return {"id": inv.id, "link": link, "expires": inv.expires}
+
+
+def invite_list(_: dict) -> dict:
+    from . import invites
+
+    return {"invites": [{"id": i.id, "expires": i.expires, "guest": i.guest_name, "apps": list(i.apps.values())}
+                        for i in invites.load() if not i.expired]}
+
+
+def invite_stop(args: dict) -> dict:
+    from . import invites
+
+    invites.stop(Settings.load(), str(args.get("id", "")))
+    return invite_list({})
+
+
 COMMANDS: dict[str, Callable[[dict], dict]] = {
     "overview": overview, "models": models, "set_providers": set_providers, "set_key": set_key,
     "test_model": test_model, "phones": phones, "remove_phone": remove_phone, "audit": read_audit,
@@ -569,6 +595,7 @@ COMMANDS: dict[str, Callable[[dict], dict]] = {
     "policy_get": policy_get, "policy_set": policy_set, "policy_resume": policy_resume,
     "policy_pause": policy_pause, "policy_app_key": policy_app_key,
     "policy_app_search": policy_app_search,
+    "invite_create": invite_create, "invite_list": invite_list, "invite_stop": invite_stop,
 }
 
 

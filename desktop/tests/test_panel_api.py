@@ -162,3 +162,25 @@ def test_the_pairing_qr_scales_to_its_box(monkeypatch):
     svg = events[0]["svg"]
     assert re.search(r'viewBox="0 0 \d+ \d+"', svg)
     assert not re.search(r'<svg[^>]* (width|height)=', svg)
+
+
+def test_invites_from_the_panel(monkeypatch):
+    import time
+
+    from deskpilot_agent import invites
+
+    made = {}
+
+    def fake_make(settings, minutes, apps=None, http=None):
+        inv = invites.Invite(id="inv1", secret="s", expires=int(time.time()) + minutes * 60, apps=apps or {})
+        invites.save([inv])
+        made.update(minutes=minutes, apps=apps)
+        return inv, "https://lapwing.test/app/join/inv1#s=x"
+
+    monkeypatch.setattr(invites, "make", fake_make)
+    monkeypatch.setattr(invites, "stop", lambda settings, inv_id, http=None: invites.save(
+        [i for i in invites.load() if i.id != inv_id]))
+    r = panel_api.invite_create({"minutes": 30, "apps": [{"key": "com.spotify.client", "name": "Spotify"}]})
+    assert r["link"].endswith("#s=x") and made == {"minutes": 30, "apps": {"com.spotify.client": "Spotify"}}
+    assert panel_api.invite_list({})["invites"][0]["apps"] == ["Spotify"]
+    assert panel_api.invite_stop({"id": "inv1"})["invites"] == []

@@ -211,3 +211,8 @@ pre.log { margin: 0; padding: 12px; font: 11.5px/1.55 var(--mono); white-space: 
 .guide-name { font-weight: 600; }
 .guide-text { color: var(--text-2); }
 .guide-note { grid-column: 1 / -1; font-size: 12px; color: var(--text-2); border-top: .5px solid var(--sep); padding-top: 10px; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border-radius: 12px; background: var(--group);
+  box-shadow: 0 0 0 .5px var(--sep); }
+#sheet input.wide { font-family: var(--font); }
