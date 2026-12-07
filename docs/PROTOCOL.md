@@ -49,6 +49,30 @@ Rules:
 - When several phones are connected to one device, every phone receives desktop → phone messages.
 - An `approval.request` with no response within 120 s counts as **denied**.
 
+## Invites (guests)
+
+Someone without an account can watch the computer (and use only the apps the invite names) from a link made at
+the computer: `<server>/app/join/<invite_id>#s=&k=&d=&n=&o=&c=` (`s` 16-byte secret, `k` the computer's X25519
+key, `d` device id, `n` name, `o` OS, `c` 1 if any app may be used). The server gets only the id, the SHA-256 of
+the guest token and the expiry (`POST /api/invites` and `DELETE /api/invites/<id>`, device token; at most 4 h).
+
+- Guest token = base64url(HKDF(secret, "guest token")). The guest connects to `/ws/guest?invite=&token=` (one
+  connection per invite, closed at expiry) and gets video with `POST /api/guest/livekit/token {invite, token}`
+  (subscribe only; identity `guest-…`).
+- The guest's first message is plain: `guest.join {pub, name, mac}`, mac = HMAC(secret, "guest|" ‖
+  transcript(invite_id, computer_pub, guest_pub)). The server stamps `invite` on it (and on everything a guest
+  sends) and passes it to the computer.
+- The computer checks the mac, asks the person there (Let in / Deny, 60 s), and on yes saves the guest as a
+  temporary client (kind `guest`) with the invite's rules, then sends `guest.admitted {expires, control, apps}`
+  inside `e2ee.msg`. No: `e2ee.reject {to, invite, reason}` and `guest.close {invite}`.
+- Pair key with a guest: as for phones, with the invite id as the offer id. A guest may send only `stream.start`
+  and `stream.stop` (and take-over input to the apps it may use); the computer drops anything else.
+- Routing: a desktop message that carries `invite` goes only to that invite's guest; messages without it go
+  only to phones and browsers. `guest.close {invite}` (desktop → backend) ends the guest's connection; the
+  backend sends `guest.left {invite}` to the computer when a guest disconnects.
+- It ends at expiry, on Stop (panel, `lapwing invite --stop`, the menu bar / tray bar), or when the guest
+  leaves; the computer then removes the guest's key and restarts the video with a new key.
+
 ## Take-over input (LiveKit data channel)
 
 While the screen stream is up, the phone sends input on the LiveKit **data channel**

@@ -127,8 +127,23 @@ by that browser's permission rules on the computer, and it can't touch phones or
 app doesn't have this weakness (its code is installed, not fetched). Give a browser only the access you
 need, and remove browsers you no longer use (Devices → Remove).
 
+### Invites (guests, no account)
+
+An invite lets one person watch this computer for 30 min, 1 h or 4 h, and use only the apps picked for it
+(Devices → **Invite someone…**, or `lapwing invite`). It can be made only at the computer. The link's secret
+and the computer's key are in the fragment; the server holds only a hash of a token derived from the secret,
+so the server (or anyone who reads its database) can't join. Having the link isn't enough: the guest proves
+it holds the secret with a MAC over its own key, and **the person at the computer must press Let in**. One
+guest per invite; while it is in, the menu bar / tray turns red and a bar on screen shows "<name> is watching
+your screen" with **Stop**. A guest has its own key and rules (every app visible except Lapwing, the invite's
+apps usable, no folders, no chat, no files, no AI), can't do anything else even if its page is altered, and
+loses its key and the video key when it ends. The server limits wrong tokens per address.
+
+Anyone who has the link before it is used can ask to join, so send it only to the person you mean, and stop
+it if you're not expecting a request.
+
 Manage: `lapwing phones` (list), `lapwing phones --remove <id>`, `lapwing unpair` (forget all keys).
 Implementation: `desktop/deskpilot_agent/e2ee.py`, `pair.py`, `connection/secure.py`,
-`mobile/lib/core/e2ee.dart`, `pairing.dart`, `web/src/e2ee.ts`, `pair.ts`, `store.ts`,
+`mobile/lib/core/e2ee.dart`, `pairing.dart`, `web/src/e2ee.ts`, `pair.ts`, `store.ts`, `guest.ts`, `invites.py`, `guests.py`,
 `backend/internal/pairing`, `backend/internal/httpapi/webapp.go`; shared test vectors in
 `desktop/tests/test_e2ee.py`, `mobile/test/e2ee_test.dart` and `web/src/e2ee.test.ts`.
