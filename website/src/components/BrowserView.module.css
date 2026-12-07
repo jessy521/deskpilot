@@ -59,7 +59,7 @@
 .stage {
   grid-area: stage;
   position: relative;
-  height: calc(520 * var(--u));
+  height: calc(550 * var(--u));
   margin-top: calc(40 * var(--u));
 }
 
@@ -121,7 +121,7 @@
 /* The browser client's window */
 .window {
   width: calc(940 * var(--u));
-  aspect-ratio: 2000 / 912;
+  aspect-ratio: var(--ar);
   border: 1.5px solid var(--ink);
   border-radius: calc(16 * var(--u));
   background: var(--ink-2);

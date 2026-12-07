@@ -4,7 +4,7 @@
 //  3. Writes robots.txt, and with SITE_URL set, a sitemap, a canonical link and absolute share URLs.
 //
 // Set SITE_URL to the site's public address when deploying, for example:
-//   SITE_URL=https://lapwing.app npm run build
+//   SITE_URL=https://lapwing.club npm run build
 import { readFile, writeFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 

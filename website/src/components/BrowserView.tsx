@@ -7,6 +7,8 @@ import sound from '../assets/browser-sound.webp';
 import full from '../assets/browser-full.webp';
 import chat from '../assets/browser-chat.webp';
 import rules from '../assets/browser-rules.webp';
+import music from '../assets/browser-music.webp';
+import computers from '../assets/browser-computers.webp';
 
 /** Where a toolbar button sits in the 2000 × 912 screenshot, so it can be ringed. */
 type Spot = { x: number; y: number; w: number; h: number };
@@ -22,6 +24,8 @@ type View = {
   spot?: Spot;
   /** Where to crop on phones, where the window is taller than the screenshot. */
   focus?: string;
+  /** The screenshot's size, when it isn't 2000 × 912. */
+  size?: [number, number];
 };
 
 // The browser client's own toolbar, in its own words, plus the rules set on the computer.
@@ -61,11 +65,30 @@ const VIEWS: View[] = [
     focus: '100% 0',
   },
   {
+    id: 'music',
+    name: 'Play music',
+    text: 'Ask for music: it finds some on YouTube and you hear it.',
+    src: music,
+    alt: 'The browser client with the assistant’s chat open. Asked to “play some music”, it found no music app on the laptop, offered a few choices, and on “Today’s top hits” opened a playlist on YouTube, now playing on the laptop. The video is blurred.',
+    size: [1667, 717],
+    focus: '100% 0',
+  },
+  {
+    id: 'computers',
+    name: 'Your computers',
+    text: 'Every computer you pair, one click away.',
+    src: computers,
+    alt: 'The browser client’s sidebar listing your computers: the vivobook, online, and a MacBook Pro. Beside it, the vivobook’s live screen shows the Lapwing website open in Edge.',
+    size: [2000, 992],
+    focus: '0 0',
+  },
+  {
     id: 'rules',
     name: 'Rules',
     text: 'The computer decides what each browser may do.',
     src: rules,
     panel: true,
+    size: [1570, 1110],
     alt: 'Lapwing’s control panel on the computer, showing the rules for “Edge on Windows · browser”: view only, the home folder’s file names, Spotify fully usable, every other app see-only, with Pause and Save rules buttons.',
   },
 ];
@@ -89,6 +112,8 @@ const DECK = [
   { x: -200, y: -44, r: -6, s: 0.84, b: 0.72 },
   { x: 240, y: -58, r: 7, s: 0.78, b: 0.62 },
   { x: -280, y: -70, r: -9, s: 0.72, b: 0.54 },
+  { x: 310, y: -80, r: 9, s: 0.68, b: 0.48 },
+  { x: -320, y: -88, r: -11, s: 0.64, b: 0.44 },
 ];
 
 /** Desktop to desktop: a deck of real screenshots, one card per toolbar action, that swap as you pick them. */
@@ -213,6 +238,7 @@ export function BrowserView({ reduced }: { reduced: boolean }) {
                     '--r': `${at.r}deg`,
                     '--s': at.s,
                     '--b': at.b,
+                    '--ar': `${(v.size ?? [2000, 912]).join(' / ')}`,
                     zIndex: N - depth,
                   } as CSSProperties
                 }
@@ -229,8 +255,8 @@ export function BrowserView({ reduced }: { reduced: boolean }) {
                   src={v.src}
                   alt={depth === 0 ? v.alt : ''}
                   style={v.focus ? ({ '--focus': v.focus } as CSSProperties) : undefined}
-                  width={v.panel ? 1570 : 2000}
-                  height={v.panel ? 1110 : 912}
+                  width={(v.size ?? [2000, 912])[0]}
+                  height={(v.size ?? [2000, 912])[1]}
                   loading="lazy"
                   decoding="async"
                 />
@@ -284,7 +310,7 @@ export function BrowserView({ reduced }: { reduced: boolean }) {
       <p className={styles.caption}>{view.text}</p>
       <p className={styles.note} data-reveal>
         Real screenshots of a Windows laptop controlled from a browser on another computer. Personal details and the
-        news feed are blurred; the playing video is an illustration.
+        news feed are blurred, and so is the music video; the sunrise video is an illustration.
       </p>
     </section>
   );

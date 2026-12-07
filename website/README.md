@@ -7,7 +7,7 @@ Static marketing site for Lapwing. Vite + React + TypeScript + GSAP (ScrollTrigg
 npm install
 npm run dev      # http://localhost:5173
 npm run build    # static files in dist/, works from any folder (base "./")
-SITE_URL=https://your-domain npm run build   # same, plus canonical link, sitemap and absolute share URLs
+SITE_URL=https://lapwing.club npm run build   # same, plus canonical link, sitemap and absolute share URLs
 ```
 
 ## Search engines and crawlers

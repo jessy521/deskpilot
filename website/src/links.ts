@@ -1,6 +1,6 @@
 // Every place the site links out to, in one file. Fill in the empty ones when they're published:
 // a button whose link is empty shows "coming soon" instead of going nowhere.
-const SERVER = 'https://deskpilot.duckdns.org';
+const SERVER = 'https://lapwing.club';
 
 export const LINKS = {
   /** The browser client: control your computers from any web browser, nothing to install. */

@@ -84,7 +84,7 @@ export const Scene = forwardRef<HTMLDivElement>(function Scene(_, ref) {
             <i />
           </span>
           <span className={styles.tab}>Home PC · Lapwing</span>
-          <span className={styles.url}>lapwing.app/app</span>
+          <span className={styles.url}>lapwing.club/app</span>
         </div>
         <div className={styles.toolbar}>
           <span className={styles.device}>
