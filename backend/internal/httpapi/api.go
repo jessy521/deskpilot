@@ -32,6 +32,7 @@ type API struct {
 	loginFails *ratelimit.Keyed
 	pairFails  *ratelimit.Keyed
 	offers     *ratelimit.Keyed
+	guestFails *ratelimit.Keyed // wrong invite tokens per IP
 }
 
 func New(cfg config.Config, a *auth.Auth, s *store.Store, h *hub.Hub, p *pairing.Service) *API {
@@ -40,6 +41,7 @@ func New(cfg config.Config, a *auth.Auth, s *store.Store, h *hub.Hub, p *pairing
 		loginFails: &ratelimit.Keyed{Max: 10, Window: 15 * time.Minute},
 		pairFails:  &ratelimit.Keyed{Max: 10, Window: 10 * time.Minute},
 		offers:     &ratelimit.Keyed{Max: 30, Window: 10 * time.Minute},
+		guestFails: &ratelimit.Keyed{Max: 20, Window: 10 * time.Minute},
 	}
 }
 
@@ -76,6 +78,12 @@ func (api *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/pairing/offer/{id}", api.pairPoll)
 	mux.HandleFunc("POST /api/device/livekit/token", api.deviceLiveKitToken)
 	mux.HandleFunc("GET /ws/device", api.deviceWS)
+	mux.HandleFunc("POST /api/invites", api.createInvite)
+	mux.HandleFunc("DELETE /api/invites/{id}", api.deleteInvite)
+
+	// Guests (an invite link; no account): see invites.go
+	mux.HandleFunc("GET /ws/guest", api.guestWS)
+	mux.HandleFunc("POST /api/guest/livekit/token", api.guestLiveKitToken)
 
 	return logging(cors(api.cfg.AllowedOrigins, mux))
 }

@@ -82,6 +82,14 @@ CREATE TABLE IF NOT EXISTS pair_offers (
   user_id            TEXT NOT NULL DEFAULT '',
   claim              TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS invites (
+  id          TEXT PRIMARY KEY,
+  device_id   TEXT NOT NULL,
+  token_hash  TEXT NOT NULL,
+  expires_at  INTEGER NOT NULL,
+  used_at     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS invites_device ON invites(device_id);
 DROP TABLE IF EXISTS pairing_codes;`
 
 func Open(path string) (*Store, error) {
@@ -270,4 +278,59 @@ func (s *Store) ClaimOffer(ctx context.Context, id, userID, deviceID, claim stri
 
 func (s *Store) DeleteOffer(ctx context.Context, id string) {
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM pair_offers WHERE id=?`, id)
+}
+
+// ---- invites (guest links made at a computer; see docs/superpowers/plans/2026-12-08-invites.md) ----
+
+// Invite lets one guest watch (and maybe control) one computer until it expires. The server holds only the
+// hash of the guest token; the pairing secret stays in the link's fragment.
+type Invite struct {
+	ID        string
+	DeviceID  string
+	TokenHash string
+	ExpiresAt time.Time
+	UsedAt    time.Time // first guest connection; zero = not used yet
+}
+
+// MaxInviteTTL caps how long an invite can be open (the panel offers 30 min, 1 h and 4 h).
+const MaxInviteTTL = 4*time.Hour + time.Minute
+
+func (s *Store) CreateInvite(ctx context.Context, in Invite) error {
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM invites WHERE expires_at<?`, time.Now().Unix()) // housekeeping
+	_, err := s.db.ExecContext(ctx, `INSERT INTO invites(id,device_id,token_hash,expires_at) VALUES(?,?,?,?)`,
+		in.ID, in.DeviceID, in.TokenHash, in.ExpiresAt.Unix())
+	return err
+}
+
+// GetInvite returns an invite that hasn't expired.
+func (s *Store) GetInvite(ctx context.Context, id string) (Invite, error) {
+	var in Invite
+	var exp, used int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id,device_id,token_hash,expires_at,used_at FROM invites WHERE id=? AND expires_at>?`, id, time.Now().Unix()).
+		Scan(&in.ID, &in.DeviceID, &in.TokenHash, &exp, &used)
+	if errors.Is(err, sql.ErrNoRows) {
+		return in, ErrNotFound
+	}
+	in.ExpiresAt = time.Unix(exp, 0)
+	if used > 0 {
+		in.UsedAt = time.Unix(used, 0)
+	}
+	return in, err
+}
+
+func (s *Store) MarkInviteUsed(ctx context.Context, id string) {
+	_, _ = s.db.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE id=? AND used_at=0`, time.Now().Unix(), id)
+}
+
+// DeleteInvite removes one of a device's invites; ErrNotFound if it has none by that id.
+func (s *Store) DeleteInvite(ctx context.Context, id, deviceID string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM invites WHERE id=? AND device_id=?`, id, deviceID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
