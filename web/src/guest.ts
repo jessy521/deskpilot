@@ -78,6 +78,20 @@ export function guestSocketUrl(g: GuestSession): string {
   return u.toString()
 }
 
+/** After a dropped connection: does the server still know this invite? False once it was stopped or expired. */
+export async function inviteAlive(g: GuestSession): Promise<boolean> {
+  try {
+    const res = await fetch('/api/guest/livekit/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invite: g.link.id, token: g.token }),
+    })
+    return res.ok || (res.status !== 404 && res.status !== 401 && res.status !== 403)
+  } catch {
+    return true // no network: can't tell, keep trying
+  }
+}
+
 export async function guestLiveKitToken(g: GuestSession): Promise<{ url: string; token: string }> {
   const res = await fetch('/api/guest/livekit/token', {
     method: 'POST',

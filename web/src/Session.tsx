@@ -4,7 +4,7 @@ import { devices, liveKitToken, socketUrl } from './api'
 import { go } from './App'
 import { ApprovalDialog, ChatPanel, PermissionsDialog, Toast } from './Chat'
 import { FileTransfers } from './files'
-import { type GuestSession, guestLiveKitToken, guestSocketUrl } from './guest'
+import { type GuestSession, guestLiveKitToken, guestSocketUrl, inviteAlive } from './guest'
 import { PairKeys } from './e2ee'
 import { clipboardShortcut, isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
 import { Icon, IconButton } from './icons'
@@ -213,7 +213,18 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
       keys.current = g.keys
       const s = new ControlSocket(() => guestSocketUrl(g), g.keys, {
         onConnection: (up) => {
-          if (!up) return
+          if (!up) {
+            // stopped at the computer or expired: the server closed the connection and forgets the invite
+            if (admitted)
+              void inviteAlive(g).then((alive) => {
+                if (alive || cancelled) return
+                setPhase('ended')
+                setNote('The session has ended.')
+                s.close()
+                void stopScreen()
+              })
+            return
+          }
           // first (and after a dropped connection, if not let in yet): introduce ourselves; the computer asks
           if (admitted) void s.send('stream.start', {})
           else s.sendPlain('guest.join', g.join)
@@ -641,6 +652,8 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
     setChatOpen(!chatOpen)
     setPref(CHAT, !chatOpen)
   }
+  // a guest whose invite names no apps only watches: no take-over button, no banner about it
+  const watchOnly = !!guest && !guest.link.control
   const canControl = control.allowed && allows(snap.policy, 'take_over') && !snap.policy.paused && !control.locked &&
     (!guest || guest.link.control) // a watch-only guest has nothing to control
   const WAKE_EXPIRY_MS = 30 * 60_000 // after this the computer is probably in deep sleep: open its lid
@@ -695,7 +708,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
         <div className="spacer" />
         {phase === 'live' && (
           <>
-            <button
+            {watchOnly ? null : <button
               className={`control-btn ${control.on ? 'on' : ''}`}
               disabled={!canControl}
               onClick={toggleControl}
@@ -703,7 +716,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
             >
               <Icon name="cursor" />
               {control.on ? 'Stop control' : 'Take control'}
-            </button>
+            </button>}
             <IconButton name={sound ? 'sound' : 'soundOff'} label={sound ? 'Mute the computer\u2019s sound' : 'Play the computer\u2019s sound'} onClick={toggleSound} on={sound} />
             <IconButton name={actualSize ? 'zoomFit' : 'zoomActual'} label={actualSize ? 'Fit to the window' : 'Actual size (sharper, scrolls)'} onClick={toggleZoom} />
             <IconButton name={isFull ? 'exitFullscreen' : 'fullscreen'} label={isFull ? 'Leave full screen (Esc)' : 'Full screen'} onClick={fullScreen} on={isFull} />
@@ -796,7 +809,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
           {phase === 'live' && control.on && !control.trusted && (
             <div className="banner">Allow Lapwing under Privacy &amp; Security → Accessibility on the Mac, or clicks won't arrive.</div>
           )}
-          {phase === 'live' && !canControl && !control.locked && (
+          {phase === 'live' && !watchOnly && !canControl && !control.locked && (
             <div className="banner">This browser can't control this computer (its permission rules).</div>
           )}
         </div>

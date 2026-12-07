@@ -1,8 +1,8 @@
 // The guest's crypto must match the computer's (desktop/deskpilot_agent/invites.py). Values from Python with the
 // same fixed keys: laptop key bytes 1..32, guest key bytes 33..64, secret bytes 100..115, invite "inv-test-0001".
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { b64ue, concat, hex, hmacSha256, pairKey, rawPub, transcript, unhex, x25519Shared } from './e2ee'
-import { guestToken, parseInvite } from './guest'
+import { guestToken, inviteAlive, parseInvite } from './guest'
 
 const range = (a: number, b: number) => Uint8Array.from({ length: b - a }, (_, i) => a + i)
 const SECRET = range(100, 116)
@@ -42,5 +42,27 @@ describe('parseInvite', () => {
     expect(parseInvite('inv-test-0001', '#s=abc')).toBeNull()
     expect(parseInvite('bad id!', frag)).toBeNull()
     expect(parseInvite('inv-test-0001', frag.replace('&d=dev-123456', ''))).toBeNull()
+  })
+})
+
+describe('inviteAlive', () => {
+  const g = { link: { id: 'inv-test-0001' }, token: 't' } as unknown as Parameters<typeof inviteAlive>[0]
+  const answer = (status: number | Error) =>
+    vi.stubGlobal('fetch', async () => {
+      if (status instanceof Error) throw status
+      return new Response('{}', { status })
+    })
+  afterEach(() => vi.unstubAllGlobals())
+  it('ended once the server no longer knows the invite', async () => {
+    answer(404)
+    expect(await inviteAlive(g)).toBe(false)
+    answer(200)
+    expect(await inviteAlive(g)).toBe(true)
+  })
+  it('keeps trying when it can not tell', async () => {
+    answer(503)
+    expect(await inviteAlive(g)).toBe(true)
+    answer(new TypeError('offline'))
+    expect(await inviteAlive(g)).toBe(true)
   })
 })
