@@ -41,6 +41,8 @@
 - [x] Step 1: sign in, pair a browser at the computer, live screen with sound, take-over with mouse and keyboard
   (live at https://deskpilot.duckdns.org/app since 2026-12-04; checked from Edge on Windows)
 - [x] Step 2: chat, approvals, file transfer, clipboard, permissions view in the browser (live 2026-12-04)
+- [x] Polish (design: superpowers/specs/2026-12-05-browser-polish-design.md): app shell, toolbar and zoom, wake/lock,
+  background notifications, installable app, voice, error/offline states (live 2026-12-07)
 - [ ] Step 3: pair a browser by scanning it with the phone (capped at the phone's rules)
 - [ ] Step 4: invites for other people (Let in / Deny, watching bar, time limits)
 - [ ] Step 5: Windows prompts and bars, docs
