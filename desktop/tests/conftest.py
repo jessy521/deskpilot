@@ -24,3 +24,12 @@ def isolated_policies(tmp_path, monkeypatch):
     monkeypatch.setattr(policy, "PAUSE_AFTER", 0)  # tests that pause set it themselves
     policy.use_phone(None)
     return secrets
+
+
+@pytest.fixture(autouse=True)
+def isolated_invites(tmp_path, monkeypatch):
+    """Invites in a temp file (never the user's real ~/.deskpilot/invites.json)."""
+    from deskpilot_agent import invites
+
+    monkeypatch.setattr(invites, "PATH", tmp_path / "invites.json")
+    monkeypatch.setattr(invites, "STOP_FILE", tmp_path / "guests.stop")

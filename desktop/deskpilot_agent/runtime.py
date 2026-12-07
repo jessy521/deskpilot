@@ -87,11 +87,17 @@ class Runtime:
         self.mcp = MCPManager(settings, tools)  # tools from the user's MCP servers join the registry once connected
         # The live screen runs in its own process, so a crash in capture/LiveKit/input can't stop chat.
         self.screen = ScreenProcess(
-            # each streaming session gets a new video key; every paired phone receives it encrypted
-            on_media_key=lambda key: self._bg_task(self.link.send("stream.key", {"key": key})),
+            # each streaming session gets a new video key; every paired client receives it encrypted
+            on_media_key=lambda key: self._bg_task(self._send_media_key(key)),
             on_failed=lambda msg: self._bg_task(self.journal.send("error", {"code": "screen", "message": msg})),
             on_denied=lambda phone, app: policy.note_denial(phone, f"take-over in {app}"))
         self._policy_sent: dict[str, dict] = {}  # the policy.state each phone was last sent
+        # invites: guests knock, are let in (or not) at the computer, and leave with the invite (guests.py)
+        from .guests import Guests
+
+        self.guests = Guests(settings, self.link.send, self.channel.send, lambda: self.link.phones,
+                             reload_keys=self._reload_keys, on_screen_change=self.screen.restart,
+                             notify=notify_computer)
         self._loop: asyncio.AbstractEventLoop | None = None
         policy.on_pause(self._paused_from_anywhere)
         log.info("paired phones: %s", ", ".join(p.name for p in self.link.phones.values()) or "none yet")
@@ -103,10 +109,22 @@ class Runtime:
         if env.get("type") == "wake":  # from the backend: a phone asked to wake this computer (no content)
             await self.sleep.wake()
             return
+        if env.get("type") == "guest.join":  # someone opened an invite link: ask the person here (guests.py)
+            self._bg_task(self.guests.on_join(env.get("payload") or {}))
+            return
+        if env.get("type") == "guest.left":  # from the backend: a guest's connection closed
+            self._bg_task(self.guests.on_left(env.get("payload") or {}))
+            return
         env = await self.link.receive(env)  # decrypts; drops anything not from a paired phone
         if env is None:
             return
         t, p, sid, phone = env["type"], env["payload"], env.get("session_id"), env.get("phone")
+        from .guests import GUEST_ALLOWED
+
+        guests = getattr(self, "guests", None)  # (tests build a bare Runtime)
+        if guests is not None and guests.is_guest(phone) and t not in GUEST_ALLOWED and t != "ping":
+            log.info("invites: a guest's %s was refused (guests may only watch)", t)
+            return
         send = self.link.send
         if t in PAUSED_REFUSES and phone and (await asyncio.to_thread(policy.for_phone, phone)).paused:
             await send("error", {"code": "paused", "message": PAUSED_MESSAGE}, sid, to=[phone])
@@ -160,6 +178,19 @@ class Runtime:
         if self._policy_sent.get(phone) != view:
             self._policy_sent[phone] = view
             await self.link.send("policy.state", view, None, to=[phone])
+
+    async def _send_media_key(self, key: str) -> None:
+        """A new video key: to every phone and browser, and to each guest separately (guests never get
+        everyone's messages)."""
+        await self.link.send("stream.key", {"key": key})
+        guests = [pid for pid, ph in self.link.phones.items() if ph.kind == "guest"]
+        if guests:
+            await self.link.send("stream.key", {"key": key}, None, to=guests)
+
+    def _reload_keys(self) -> None:
+        """The paired clients changed (a guest came or went): here and in the screen process."""
+        self.link.reload()
+        self.screen.reload_keys()
 
     async def _watch_policies(self) -> None:
         """Rules changed in the panel or by `lapwing policy` reach the phones within a few seconds."""
@@ -269,6 +300,7 @@ class Runtime:
         self.mcp.start()
         self._loop = asyncio.get_running_loop()
         self._bg_task(self._watch_policies())
+        self._bg_task(self.guests.watch())
         self.sleep.install(asyncio.get_running_loop())
         try:
             await self.channel.run_forever()

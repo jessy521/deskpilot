@@ -170,7 +170,9 @@ class Phone:
     pub: str      # base64
     key: str      # base64 pair key
     added: int
-    kind: str = "phone"  # "phone" (the Lapwing app) or "browser" (the web app at <server>/app)
+    kind: str = "phone"  # "phone" (the Lapwing app), "browser" (the web app at <server>/app) or "guest" (invites)
+    invite: str = ""     # guests: the invite they came in on (messages to them carry it, see SecureLink.send)
+    expires: int = 0     # guests: unix seconds when the invite ends
 
 
 def load_phones() -> dict[str, Phone]:

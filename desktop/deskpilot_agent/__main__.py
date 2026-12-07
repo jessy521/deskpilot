@@ -34,6 +34,40 @@ def _one_phone(phones: dict, want: str | None):
     return match[0]
 
 
+def cmd_invite(args: argparse.Namespace) -> None:
+    """Make an invite link for someone to watch (and maybe use some apps of) this computer, list them, or stop."""
+    import time
+
+    from . import invites
+
+    s = Settings.load()
+    if args.stop:
+        targets = [i for i in invites.load() if args.stop in ("all", i.id)]
+        if not targets:
+            raise SystemExit(f"no invite {args.stop}")
+        for inv in targets:
+            invites.stop(s, inv.id)
+            print(f"Stopped {inv.id}" + (f" ({inv.guest_name} is out)" if inv.guest_name else ""))
+        return
+    if args.list:
+        live = [i for i in invites.load() if not i.expired]
+        for inv in live:
+            left = max(0, inv.expires - int(time.time())) // 60
+            who = f"{inv.guest_name} is in" if inv.guest_name else "not used yet"
+            print(f"{inv.id}  {left} min left  {who}  apps: {', '.join(inv.apps.values()) or 'watch only'}")
+        if not live:
+            print("No invites.")
+        return
+    apps = dict(_app_key(a) for a in args.control or [])
+    inv, link = invites.make(s, args.minutes, apps)
+    until = time.strftime("%H:%M", time.localtime(inv.expires))
+    print(f"Send this link to the person (it works for one person, until {until}):")
+    print(link)
+    print("When they open it, you'll be asked here to let them in. They can watch"
+          + (f" and use {', '.join(apps.values())}." if apps else ", not control anything."))
+    print(f"Stop it any time: lapwing invite --stop {inv.id}")
+
+
 def cmd_phones(args: argparse.Namespace) -> None:
     from . import e2ee, policy
 
@@ -375,6 +409,12 @@ def main() -> None:
     p.add_argument("--server", help="backend URL (saved for next time)")
     p.add_argument("--json", action="store_true", help="machine-readable output (used by the menu bar app)")
     p.set_defaults(fn=cmd_pair)
+    p = sub.add_parser("invite", help="a link for someone to watch this computer (you let them in here)")
+    p.add_argument("--minutes", type=int, default=60, choices=[30, 60, 240], help="how long the link works")
+    p.add_argument("--control", action="append", metavar="APP", help="an app they may use (repeat for more)")
+    p.add_argument("--list", action="store_true", help="the invites now open")
+    p.add_argument("--stop", metavar="ID|all", help="end an invite (and its guest's session)")
+    p.set_defaults(fn=cmd_invite)
     p = sub.add_parser("phones", help="list paired phones, or remove one")
     p.add_argument("--remove", metavar="ID_OR_NAME")
     p.set_defaults(fn=cmd_phones)

@@ -358,6 +358,15 @@ class _Grabber:
                 pass
 
 
+def degradation_for(windows: bool) -> int:
+    """What the encoder gives up when it can't keep up. A Mac encodes in hardware (VideoToolbox) and rarely runs
+    short: keep the resolution, so text stays sharp. Many Windows laptops have no hardware encoder WebRTC can use,
+    so it encodes in software (OpenH264): at full resolution a busy screen (a video playing, scrolling) took
+    30-45 ms per frame there and fell to 3-8 fps. Balanced lets it lower the resolution a little instead, and go
+    back up when the CPU has room, so motion stays smooth."""
+    return rtc.DegradationPreference.BALANCED if windows else rtc.DegradationPreference.MAINTAIN_RESOLUTION
+
+
 async def _log_stats(track: rtc.LocalVideoTrack) -> None:
     """Every STATS_EVERY_S, log what the encoder is really doing: which encoder (hardware or software),
     resolution, fps, bitrate, encode time per frame and round-trip time. Ends with the track."""
@@ -386,6 +395,12 @@ async def _log_stats(track: rtc.LocalVideoTrack) -> None:
                  o.frame_width, o.frame_height, o.frames_per_second, kbps, enc_ms,
                  f", rtt {rtt * 1000:.0f} ms" if rtt else "",
                  f", limited by {limit}" if limit != "none" else "")
+
+
+def _is_windows() -> bool:
+    from ..osinfo import IS_WINDOWS
+
+    return IS_WINDOWS
 
 
 class ScreenPublisher:
@@ -519,9 +534,10 @@ class ScreenPublisher:
 
         @room.on("data_received")
         def _on_data(packet: rtc.DataPacket) -> None:
-            # Only phones (tokens minted for the signed-in user) may drive the Mac.
+            # Only phones and browsers (tokens minted for the signed-in user) and guests let in at the computer
+            # (tokens for an invite) may drive it; and only with a key this computer knows (below).
             who = packet.participant.identity if packet.participant else ""
-            if packet.topic != INPUT_TOPIC or not who.startswith("phone-"):
+            if packet.topic != INPUT_TOPIC or not who.startswith(("phone-", "guest-")):
                 return
             try:  # input must be sealed by a paired phone; anything else is ignored
                 outer = json.loads(packet.data)
@@ -618,7 +634,7 @@ class ScreenPublisher:
                 video_codec=rtc.VideoCodec.H264,
                 simulcast=False,  # one phone at a time: no point encoding extra low-res copies of the screen
                 video_encoder=rtc.VideoEncoderBackend.ENCODER_BACKEND_AUTO,
-                degradation_preference=rtc.DegradationPreference.MAINTAIN_RESOLUTION,
+                degradation_preference=degradation_for(_is_windows()),
                 video_encoding=rtc.VideoEncoding(max_framerate=max(self.fps, CONTROL_FPS), max_bitrate=MAX_BITRATE),
             )
             pub = await room.local_participant.publish_track(track, opts)

@@ -66,6 +66,10 @@ class ScreenProcess:
     def restart(self) -> None:
         self._send({"cmd": "restart"})
 
+    def reload_keys(self) -> None:
+        """Paired clients changed (a guest came or went): the screen process re-reads their keys."""
+        self._send({"cmd": "reload_keys"})
+
     async def close(self) -> None:
         self._closing = True
         if self._pump_task:

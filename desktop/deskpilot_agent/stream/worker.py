@@ -57,6 +57,10 @@ async def serve(pub: Any, read_line: Callable[[], Awaitable[str]], emit: Callabl
                 pub.stop()
             elif cmd == "restart":
                 pub.restart()
+            elif cmd == "reload_keys":
+                reload_keys = getattr(pub, "reload_keys", None)
+                if reload_keys:
+                    reload_keys()
             report()
     finally:
         watcher.cancel()
@@ -101,6 +105,7 @@ async def _main(out: TextIO) -> None:
                           settings.remote_control, audio=settings.stream_audio, phone_keys=link.keys_for,
                           on_media_key=lambda key: emit({"ev": "media_key", "key": key}),
                           on_denied=lambda phone, app: emit({"ev": "denied", "phone": phone, "app": app}))
+    pub.reload_keys = link.reload  # a guest came or went (see guests.py)
     stdin = sys.stdin
     await serve(pub, lambda: asyncio.to_thread(stdin.readline), emit)
 
