@@ -358,18 +358,39 @@ class _Grabber:
                 pass
 
 
-def degradation_for(windows: bool) -> int:
-    """What the encoder gives up when it can't keep up. A Mac encodes in hardware (VideoToolbox) and rarely runs
-    short: keep the resolution, so text stays sharp. Many Windows laptops have no hardware encoder WebRTC can use,
-    so it encodes in software (OpenH264): at full resolution a busy screen (a video playing, scrolling) took
-    30-45 ms per frame there and fell to 3-8 fps. Balanced lets it lower the resolution a little instead, and go
-    back up when the CPU has room, so motion stays smooth."""
-    return rtc.DegradationPreference.BALANCED if windows else rtc.DegradationPreference.MAINTAIN_RESOLUTION
+# A software H.264 encoder (OpenH264: Windows PCs whose GPU encoder WebRTC can't use, e.g. AMD) can't keep up with
+# a busy screen at 1920 px: on a Ryzen 5 3500U it took 30-55 ms a frame and fell to 3-8 fps ("limited by cpu").
+# WebRTC keeps a screen share's resolution whatever the degradation preference, so the stream itself steps down
+# to this width (2.25x fewer pixels) after two CPU-limited samples in a row, and remembers it for next time.
+SOFTWARE_MAX_WIDTH = 1280
+CPU_STRIKES = 2
+STREAM_STATE = os.path.join(os.path.expanduser("~"), ".deskpilot", "stream.json")
 
 
-async def _log_stats(track: rtc.LocalVideoTrack) -> None:
+def learned_width() -> int | None:
+    """The width an earlier stream settled on (its encoder couldn't keep up at full size), if any."""
+    try:
+        with open(STREAM_STATE) as f:
+            w = json.load(f).get("max_width")
+        return int(w) if w else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def remember_width(width: int) -> None:
+    try:
+        os.makedirs(os.path.dirname(STREAM_STATE), exist_ok=True)
+        with open(STREAM_STATE, "w") as f:
+            json.dump({"max_width": width}, f)
+    except OSError as e:
+        log.debug("screen stream: couldn't remember the width (%s)", e)
+
+
+async def _log_stats(track: rtc.LocalVideoTrack,
+                     on_sample: Callable[[bool, str], None] = lambda _hw, _limit: None) -> None:
     """Every STATS_EVERY_S, log what the encoder is really doing: which encoder (hardware or software),
-    resolution, fps, bitrate, encode time per frame and round-trip time. Ends with the track."""
+    resolution, fps, bitrate, encode time per frame and round-trip time; and tell on_sample(hardware, limit).
+    Ends with the track."""
     prev_bytes, prev_t = 0, None
     while True:
         await asyncio.sleep(STATS_EVERY_S)
@@ -395,12 +416,7 @@ async def _log_stats(track: rtc.LocalVideoTrack) -> None:
                  o.frame_width, o.frame_height, o.frames_per_second, kbps, enc_ms,
                  f", rtt {rtt * 1000:.0f} ms" if rtt else "",
                  f", limited by {limit}" if limit != "none" else "")
-
-
-def _is_windows() -> bool:
-    from ..osinfo import IS_WINDOWS
-
-    return IS_WINDOWS
+        on_sample(bool(o.power_efficient_encoder), limit)
 
 
 class ScreenPublisher:
@@ -413,7 +429,10 @@ class ScreenPublisher:
         self.on_denied = on_denied  # take-over input the phone's rules refused (the agent counts these)
         self.device_token = device_token
         self.fps = fps
-        self.max_width = max_width
+        # a software encoder that couldn't keep up before: start at the width it settled on
+        learned = learned_width()
+        self.max_width = min(max_width, learned) if learned else max_width
+        self._cpu_strikes = 0
         self.remote_control = remote_control
         self.audio = audio  # stream the computer's sound too
         # End-to-end encryption: video frames use a fresh random key per streaming session (sent to the
@@ -425,6 +444,17 @@ class ScreenPublisher:
         self._viewers = 0
         self._last_start = 0.0
         self._bg: set[asyncio.Task] = set()
+
+    def _on_sample(self, hardware: bool, limit: str) -> None:
+        """A software encoder limited by the CPU twice in a row: step down to SOFTWARE_MAX_WIDTH (once)."""
+        self._cpu_strikes = self._cpu_strikes + 1 if (not hardware and limit == "cpu") else 0
+        if self._cpu_strikes >= CPU_STRIKES and self.max_width > SOFTWARE_MAX_WIDTH:
+            self._cpu_strikes = 0
+            self.max_width = SOFTWARE_MAX_WIDTH
+            remember_width(SOFTWARE_MAX_WIDTH)
+            log.info("screen stream: the software encoder can't keep up at full size; continuing at %d px wide",
+                     SOFTWARE_MAX_WIDTH)
+            self.restart()
 
     @property
     def running(self) -> bool:
@@ -634,11 +664,11 @@ class ScreenPublisher:
                 video_codec=rtc.VideoCodec.H264,
                 simulcast=False,  # one phone at a time: no point encoding extra low-res copies of the screen
                 video_encoder=rtc.VideoEncoderBackend.ENCODER_BACKEND_AUTO,
-                degradation_preference=degradation_for(_is_windows()),
+                degradation_preference=rtc.DegradationPreference.MAINTAIN_RESOLUTION,
                 video_encoding=rtc.VideoEncoding(max_framerate=max(self.fps, CONTROL_FPS), max_bitrate=MAX_BITRATE),
             )
             pub = await room.local_participant.publish_track(track, opts)
-            self._spawn(_log_stats(track))
+            self._spawn(_log_stats(track, self._on_sample))
             if grabber.has_audio:
                 audio_pub = await self._publish_audio(room, audio_q, audio_tasks)
             # phones ask for the screen size / control state with "hello" once they've joined
