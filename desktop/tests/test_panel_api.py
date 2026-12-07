@@ -140,3 +140,25 @@ def test_serve_answers_each_request_by_id(home, monkeypatch):
     got = {m["id"]: m for m in map(json.loads, out.getvalue().splitlines())}
     assert got[1]["ok"] and "max_agent_steps" in got[1]["result"]
     assert not got[2]["ok"] and not got[3]["ok"] and len(got) == 3
+
+
+def test_the_pairing_qr_scales_to_its_box(monkeypatch):
+    """A browser's pairing link is long, so its code is bigger than a phone's: with a fixed width/height the panel
+    cropped it (only one corner square showed, nothing could scan it). It must carry a viewBox only."""
+    import re
+
+    from deskpilot_agent import e2ee, pair
+
+    events = []
+    link = "https://deskpilot.duckdns.org/app/pair#v=1&u=https%3A%2F%2Fdeskpilot.duckdns.org&o=" + "o" * 36 + \
+           "&t=" + "t" * 24 + "&x=" + "x" * 22 + "&k=" + "k" * 43 + "&n=vivobook"
+
+    async def fake_pair(settings, show, **_):
+        show(link, 0)
+        return e2ee.Phone(id="b1", name="Edge on Windows", pub="", key="", added=0, kind="browser")
+
+    monkeypatch.setattr(pair, "pair", fake_pair)
+    panel_api.pair({"kind": "browser", "preset": "guest"}, events.append)
+    svg = events[0]["svg"]
+    assert re.search(r'viewBox="0 0 \d+ \d+"', svg)
+    assert not re.search(r'<svg[^>]* (width|height)=', svg)

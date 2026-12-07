@@ -326,7 +326,10 @@ def pair(args: dict, emit: Callable[[dict], None]) -> dict:
         rules = policy.presets()[name]
 
     def show(url: str, expires: float) -> None:
-        svg = segno.make(url, error="m").svg_inline(scale=6, border=2, dark="#111", light="#fff")
+        # viewBox only (no width/height), so the panel scales the code to its box instead of cropping it (a browser
+        # link is long: its code is bigger than a phone's). Low error correction: shown on a clean screen, so fewer,
+        # bigger squares for a webcam to read; the standard 4-square quiet zone.
+        svg = segno.make(url, error="l").svg_inline(scale=6, border=4, dark="#111", light="#fff", omitsize=True)
         emit({"event": "qr", "url": url, "svg": svg, "expires_at": expires})
 
     phone = asyncio.run(do_pair(s, show, kind=kind, rules=rules))
