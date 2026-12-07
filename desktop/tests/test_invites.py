@@ -62,7 +62,9 @@ def test_making_an_invite_keeps_the_secret_off_the_server(world):
     assert world["inv"].secret not in world["posted"][0].content.decode()
     link = world["link"]
     assert link.startswith(f"https://lapwing.test/app/join/{world['inv'].id}#")
-    assert "s=" in link.split("#")[1] and "s=" not in link.split("#")[0]
+    frag = link.split("#")[1]
+    assert "s=" in frag and "s=" not in link.split("#")[0]
+    assert "d=dev-1" in frag and "k=" in frag
     with pytest.raises(invites.InviteError):
         invites.make(world["settings"], 45)
 

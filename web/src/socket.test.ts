@@ -35,7 +35,7 @@ async function setup() {
   const s = new ControlSocket(() => 'wss://x/ws/phone', mine, {
     onMessage: (m) => got.push(m),
     onConnection: (c) => conn.push(c),
-    onRejected: () => rejected++,
+    onRejected: () => void rejected++,
   }, () => {
     const w = new FakeWs()
     sockets.push(w)

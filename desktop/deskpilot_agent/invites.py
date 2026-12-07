@@ -111,9 +111,14 @@ def update(inv: Invite) -> None:
 
 
 def link(settings: Settings, inv: Invite, computer_name: str) -> str:
+    """The guest's link. Everything after # stays in the guest's browser: the secret (s), this computer's key (k),
+    its device id (d, in the encryption's associated data), name (n) and OS (o, for shortcuts)."""
+    import platform
+
     laptop_pub = e2ee.raw_pub(e2ee.load_identity())
-    frag = urlencode({"s": inv.secret, "k": e2ee.b64ue(laptop_pub), "n": computer_name,
-                      "c": "1" if inv.apps else "0"}, quote_via=quote)
+    frag = urlencode({"s": inv.secret, "k": e2ee.b64ue(laptop_pub), "d": settings.device_id or "",
+                      "n": computer_name, "o": platform.system().lower(), "c": "1" if inv.apps else "0"},
+                     quote_via=quote)
     return f"{settings.server_url.rstrip('/')}/app/join/{inv.id}#{frag}"
 
 

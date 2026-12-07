@@ -22,8 +22,9 @@ export type Message = { type: string; payload: Record<string, unknown> }
 export interface SocketEvents {
   onMessage(m: Message): void
   onConnection(connected: boolean): void
-  /** The computer doesn't know this browser's key (removed there): pair again. */
-  onRejected(): void
+  /** The computer doesn't know this browser's key (removed there): pair again. Guests: let in was refused, or the
+   * invite ended (the computer's reason). */
+  onRejected(reason: string): void
 }
 
 const MAX_OUTBOX = 50
@@ -104,9 +105,10 @@ export class ControlSocket {
     return this.outgoing
   }
 
-  /** A message for the server itself, not the computer: `wake` (no content, so nothing to encrypt). */
-  sendPlain(type: 'wake') {
-    this.sendRaw(envelope(type, {}))
+  /** A message the server relays unencrypted: `wake` (no content), or a guest's `guest.join` (its public key, name
+   * and the proof only the invite link can make; nothing secret). */
+  sendPlain(type: 'wake' | 'guest.join', payload: Record<string, unknown> = {}) {
+    this.sendRaw(envelope(type, payload))
   }
 
   private sendRaw(env: Envelope) {
@@ -152,7 +154,7 @@ export class ControlSocket {
       return
     }
     if (env.type === 'e2ee.reject') {
-      if (p.to === undefined || p.to === this.keys.clientId) this.ev.onRejected()
+      if (p.to === undefined || p.to === this.keys.clientId) this.ev.onRejected(String(p.reason ?? ''))
       return
     }
     if (env.type === 'pong') return

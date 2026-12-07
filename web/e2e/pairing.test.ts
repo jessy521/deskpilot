@@ -36,7 +36,7 @@ const { register, devices } = await import('../src/api')
 const { parsePairing, pairWith } = await import('../src/pair')
 const { ControlSocket } = await import('../src/socket')
 const { computerKeys, identity } = await import('../src/store')
-const { b64d, b64ue, channelKeys, claimMac, hex, PairKeys, pairKey, rawPub, sha256, x25519Shared } = await import(
+const { b64d, b64ue, channelKeys, claimMac, hex, hmacSha256, PairKeys, pairKey, rawPub, sha256, transcript, x25519Shared } = await import(
   '../src/e2ee'
 )
 const { socketUrl } = await import('../src/api')
@@ -172,6 +172,71 @@ describe('browser client end to end', () => {
     expect(got.find((m) => m.type === 'stream.key')?.payload).toEqual({ key: 'media-key-1' })
     // what the server relayed: only ciphertext
     expect(wire.join('\n')).not.toContain('stream.start')
+  }, 30_000)
+
+  it('an invite: a guest joins with the link, the computer checks its proof, lets it in, and only it is told', async () => {
+    const { guestToken, guestSocketUrl, parseInvite, startGuest } = await import('../src/guest')
+    // a paired computer (pairing as above), which makes an invite
+    await register(`e2e-inv-${Date.now()}@example.com`, 'correct horse battery')
+    const c = await computerOffers()
+    const { deviceId } = await pairWith(parsePairing(c.link)!)
+    const secret = crypto.getRandomValues(new Uint8Array(16))
+    const inviteId = b64ue(crypto.getRandomValues(new Uint8Array(12)))
+    const made = await realFetch(`${base}/api/invites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.deviceToken}` },
+      body: JSON.stringify({ id: inviteId, token_hash: await sha(await guestToken(secret)), expires_at: Math.floor(Date.now() / 1000) + 600 }),
+    })
+    expect(made.status).toBe(200)
+    const frag = `#s=${b64ue(secret)}&k=${b64ue(c.pub)}&d=${deviceId}&n=Test%20Mac&o=darwin&c=0`
+    const link = parseInvite(inviteId, frag)!
+
+    // the computer listens
+    const computerWs = new WebSocket(`${base.replace('http', 'ws')}/ws/device?token=${c.deviceToken}`)
+    await new Promise((r) => computerWs.addEventListener('open', r))
+    const computerGot = new Promise<Record<string, unknown>>((resolve) =>
+      computerWs.addEventListener('message', (e) => {
+        const env = JSON.parse(String(e.data))
+        if (env.type === 'guest.join') resolve(env.payload)
+      }),
+    )
+
+    // the guest: a name, its proof, on the guest socket (no account)
+    const guest = await startGuest(link, 'Ankit')
+    const guestGot: { type: string; payload: Record<string, unknown> }[] = []
+    const admitted = new Promise<void>((resolve) => {
+      const s = new ControlSocket(() => guestSocketUrl(guest), guest.keys, {
+        onConnection: (up) => up && s.sendPlain('guest.join', guest.join),
+        onRejected: () => {},
+        onMessage: (m) => {
+          guestGot.push(m)
+          if (m.type === 'guest.admitted') {
+            s.close()
+            resolve()
+          }
+        },
+      })
+      s.connect()
+    })
+
+    // the computer checks the proof (only the link's secret makes it) and derives the same key
+    const join = await computerGot
+    expect(join.invite).toBe(inviteId)
+    expect(join.name).toBe('Ankit')
+    const guestPub = b64d(String(join.pub))
+    const mac = await hmacSha256(secret, new Uint8Array([...new TextEncoder().encode('guest|'), ...transcript(inviteId, c.pub, guestPub)]))
+    expect(hex(b64d(String(join.mac)))).toBe(hex(mac))
+    const keys = new PairKeys(
+      await channelKeys(await pairKey(await x25519Shared(c.priv, guestPub), secret, inviteId, c.pub, guestPub)),
+      deviceId,
+      guest.clientId,
+    )
+    // let in: a sealed message for this invite only
+    const box = await keys.sealJson({ type: 'guest.admitted', payload: { expires: 1, control: false } }, 'd2p')
+    computerWs.send(JSON.stringify({ v: 1, type: 'e2ee.msg', id: crypto.randomUUID(), ts: Date.now(), payload: { to: guest.clientId, c: box, invite: inviteId } }))
+    await admitted
+    computerWs.close()
+    expect(guestGot.find((m) => m.type === 'guest.admitted')?.payload).toEqual({ expires: 1, control: false })
   }, 30_000)
 
   it('refuses a pairing link made for another server', async () => {

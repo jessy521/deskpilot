@@ -4,6 +4,7 @@ import { devices, liveKitToken, socketUrl } from './api'
 import { go } from './App'
 import { ApprovalDialog, ChatPanel, PermissionsDialog, Toast } from './Chat'
 import { FileTransfers } from './files'
+import { type GuestSession, guestLiveKitToken, guestSocketUrl } from './guest'
 import { PairKeys } from './e2ee'
 import { clipboardShortcut, isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
 import { Icon, IconButton } from './icons'
@@ -43,9 +44,14 @@ const viewerIsMac = isMacPlatform(
   (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || navigator.userAgent,
 )
 
-type Phase = 'loading' | 'unpaired' | 'offline' | 'connecting' | 'live' | 'error'
+type Phase = 'loading' | 'unpaired' | 'offline' | 'waiting' | 'connecting' | 'live' | 'error' | 'ended'
 
-export default function Session({ deviceId }: { deviceId: string }) {
+/**
+ * One computer's screen (and, for this browser's own computers, its chat and menus). With `guest` it's someone
+ * invited for one session (guest.ts): no account, no chat, files or menus; it introduces itself on the same
+ * connection, waits to be let in, then watches (and controls the apps it was allowed).
+ */
+export default function Session({ deviceId, guest }: { deviceId: string; guest?: GuestSession & { onLeave: () => void } }) {
   const [name, setName] = useState('')
   const [targetIsMac, setTargetIsMac] = useState(true)
   const [phase, setPhase] = useState<Phase>('loading')
@@ -57,6 +63,19 @@ export default function Session({ deviceId }: { deviceId: string }) {
   const [exact, setExact] = useState(() => pref(EXACT, false))
   const [menu, setMenu] = useState(false)
   const [sample, setSample] = useState<Sample | null>(null)
+  const [guestUntil, setGuestUntil] = useState(0) // guests: when the invite ends (unix seconds)
+  const [, setTick] = useState(0) // redraws the guest's countdown
+  useEffect(() => {
+    if (!guest || !guestUntil) return
+    const t = setInterval(() => {
+      setTick((n) => n + 1)
+      if (Date.now() / 1000 >= guestUntil) {
+        setPhase('ended')
+        setNote('The invite\u2019s time is up.')
+      }
+    }, 15_000)
+    return () => clearInterval(t)
+  }, [guest, guestUntil])
   // asleep: the computer said it was going to sleep; wakeAt: when this browser asked it to wake (see the phone's
   // sleep_state.dart: a wake request is collected during the computer's short dark wakes)
   const [sleep, setSleep] = useState<{ asleep: boolean; wakeAt: number | null; error: string }>({ asleep: false, wakeAt: null, error: '' })
@@ -99,6 +118,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
   // ---- the screen (LiveKit) ----
   // the last picture of this computer, kept in this browser for the computer list (never sent anywhere)
   const keepPicture = useCallback(() => {
+    if (guest) return // a guest keeps nothing of the computer
     const v = videoEl.current
     if (!v || !v.videoWidth || !videoTrack.current) return
     const w = 320
@@ -115,7 +135,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
       'image/jpeg',
       0.7,
     )
-  }, [deviceId])
+  }, [deviceId, guest])
 
   const stopScreen = useCallback(async () => {
     keepPicture()
@@ -166,7 +186,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
       })
       screen.current = link
       try {
-        const t = await liveKitToken(deviceId)
+        const t = guest ? await guestLiveKitToken(guest) : await liveKitToken(deviceId)
         if (screen.current !== link) return
         await link.connect(t.url, t.token, key)
       } catch (e) {
@@ -176,7 +196,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
         }
       }
     },
-    [deviceId, stopScreen, keepPicture],
+    [deviceId, guest, stopScreen, keepPicture],
   )
 
   // ---- the control channel ----
@@ -185,7 +205,60 @@ export default function Session({ deviceId }: { deviceId: string }) {
     let hiddenSince = 0
     let hiddenTimer: ReturnType<typeof setTimeout> | undefined
 
+    async function openGuest(g: GuestSession) {
+      let admitted = false
+      setName(g.link.computerName)
+      setTargetIsMac(g.link.computerIsMac)
+      setPhase('waiting')
+      keys.current = g.keys
+      const s = new ControlSocket(() => guestSocketUrl(g), g.keys, {
+        onConnection: (up) => {
+          if (!up) return
+          // first (and after a dropped connection, if not let in yet): introduce ourselves; the computer asks
+          if (admitted) void s.send('stream.start', {})
+          else s.sendPlain('guest.join', g.join)
+        },
+        onRejected: (reason) => {
+          setPhase('ended')
+          setNote(reason || 'The computer didn\u2019t let you in.')
+          s.close()
+          void stopScreen()
+        },
+        onMessage: (m: Message) => {
+          switch (m.type) {
+            case 'guest.admitted':
+              admitted = true
+              setGuestUntil(Number(m.payload.expires) || 0)
+              setPhase('connecting')
+              void s.send('stream.start', {})
+              break
+            case 'stream.key': {
+              const k = String(m.payload.key ?? '')
+              if (k && k !== mediaKey.current) {
+                mediaKey.current = k
+                void startScreen(k)
+              }
+              break
+            }
+            case 'device.status':
+              if (m.payload.online === false) {
+                setPhase('offline')
+                void stopScreen()
+                mediaKey.current = null
+              } else if (m.payload.online === true && admitted && !screen.current) {
+                setPhase('connecting')
+                void s.send('stream.start', {})
+              }
+              break
+          }
+        },
+      })
+      socket.current = s
+      s.connect()
+    }
+
     async function open() {
+      if (guest) return openGuest(guest)
       const [stored, me, list] = await Promise.all([computerKeys(deviceId), identity(), devices().catch(() => [])])
       if (cancelled) return
       const dev = list.find((d) => d.id === deviceId)
@@ -290,7 +363,7 @@ export default function Session({ deviceId }: { deviceId: string }) {
       void s?.send('stream.stop', {}).finally(() => s.close())
       void stopScreen()
     }
-  }, [deviceId, startScreen, stopScreen, state])
+  }, [deviceId, guest, startScreen, stopScreen, state])
 
   // background notifications (while the tab is open): the agent wants an OK, or finished a task
   const wasBusy = useRef(false)
@@ -540,6 +613,10 @@ export default function Session({ deviceId }: { deviceId: string }) {
         ? ''
         : phase === 'error'
           ? note
+          : phase === 'waiting'
+            ? `Waiting for ${name} to let you in…\nSomeone at that computer is being asked now.`
+            : phase === 'ended'
+              ? `${note}\nYou can close this page.`
           : phase === 'loading' || phase === 'connecting'
             ? 'Connecting to the screen…'
             : ''
@@ -564,14 +641,15 @@ export default function Session({ deviceId }: { deviceId: string }) {
     setChatOpen(!chatOpen)
     setPref(CHAT, !chatOpen)
   }
-  const canControl = control.allowed && allows(snap.policy, 'take_over') && !snap.policy.paused && !control.locked
+  const canControl = control.allowed && allows(snap.policy, 'take_over') && !snap.policy.paused && !control.locked &&
+    (!guest || guest.link.control) // a watch-only guest has nothing to control
   const WAKE_EXPIRY_MS = 30 * 60_000 // after this the computer is probably in deep sleep: open its lid
   const waking = sleep.wakeAt !== null && Date.now() - sleep.wakeAt < WAKE_EXPIRY_MS
   const wake = () => {
     socket.current?.sendPlain('wake')
     setSleep({ asleep: sleep.asleep, wakeAt: Date.now(), error: '' })
   }
-  const paired = phase !== 'unpaired' && phase !== 'loading'
+  const paired = !guest && phase !== 'unpaired' && phase !== 'loading'
 
   shortcuts.current = { KeyF: () => void fullScreen(), KeyM: toggleSound, KeyZ: () => toggleZoom(), KeyK: () => toggleChat() }
   const quality = phase === 'live' ? connection(sample) : 'unknown'
@@ -595,8 +673,19 @@ export default function Session({ deviceId }: { deviceId: string }) {
   return (
     <div className="session" ref={root}>
       <header className="toolbar">
-        <IconButton name="back" label="Back to your computers" onClick={() => go('/')} className="back-btn" />
+        {guest ? (
+          <button onClick={guest.onLeave} title="Stop watching">
+            Leave
+          </button>
+        ) : (
+          <IconButton name="back" label="Back to your computers" onClick={() => go('/')} className="back-btn" />
+        )}
         <strong className="name">{name}</strong>
+        {guest && guestUntil > 0 && phase !== 'ended' && (
+          <span className="muted small guest-left">
+            {Math.max(0, Math.ceil((guestUntil - Date.now() / 1000) / 60))} min left
+          </span>
+        )}
         {phase === 'live' && (
           <span className="quality" title={`${QUALITY_TEXT[quality]}${sample ? ` (${describeQuality(sample)})` : ''}`}>
             <span className={`dot ${quality}`} />
