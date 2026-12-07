@@ -33,7 +33,7 @@ def _warm_discovery() -> None:
 
 # What a paused phone may not do (it may still connect, catch up and see its rules)
 PAUSED_REFUSES = {"chat.user", "stream.start", "clipboard.set", "clipboard.get", "voice.transcribe",
-                  "system.lock", "system.wake", "approval.response"}
+                  "system.lock", "system.wake", "approval.response", "curtain.set"}
 PAUSED_MESSAGE = ("This phone is paused by the permission rules on the computer after repeated blocked actions. "
                   "Someone at the computer can resume it in Lapwing → Permissions.")
 
@@ -92,6 +92,10 @@ class Runtime:
             on_failed=lambda msg: self._bg_task(self.journal.send("error", {"code": "screen", "message": msg})),
             on_denied=lambda phone, app: policy.note_denial(phone, f"take-over in {app}"))
         self._policy_sent: dict[str, dict] = {}  # the policy.state each phone was last sent
+        # privacy curtain: the computer's monitor black and its keyboard/mouse blocked while used from here
+        from .curtain import Curtain, default_host
+
+        self.curtain = Curtain(self.link.send, lambda: self.screen.running, default_host())
         # invites: guests knock, are let in (or not) at the computer, and leave with the invite (guests.py)
         from .guests import Guests
 
@@ -144,6 +148,7 @@ class Runtime:
                         log.info("caught a phone up on %d message(s) it missed", n)
                     self._policy_sent.pop(phone, None)
                     await self._send_policy(phone)  # its rules, so it shows only what it may do
+                    await send("curtain.state", self.curtain.state(), None, to=[phone])
             case "chat.user":
                 text = str(p.get("text", ""))[:4000]
                 if self.agent.busy():
@@ -162,6 +167,10 @@ class Runtime:
                     await send("stream.key", {"key": self.screen.media_key}, sid, to=[phone])
             case "stream.stop":
                 self.screen.stop()
+            case "curtain.set":
+                pol = await asyncio.to_thread(policy.for_phone, phone)
+                await self.curtain.request(bool(p.get("on")), phone, sid,
+                                           allowed=bool(phone) and pol.full_access and not pol.paused)
             case "voice.transcribe":
                 self._bg_task(self._transcribe(p, sid, phone))  # takes a few seconds; keep handling messages
             case "system.lock" | "system.wake" | "system.status":
@@ -301,6 +310,7 @@ class Runtime:
         self._loop = asyncio.get_running_loop()
         self._bg_task(self._watch_policies())
         self._bg_task(self.guests.watch())
+        self._bg_task(self.curtain.watch())
         self.sleep.install(asyncio.get_running_loop())
         try:
             await self.channel.run_forever()
@@ -315,5 +325,10 @@ class Runtime:
             from . import policy
 
             policy.mark_phone_online(False)
+            if self.curtain.on:  # never leave a curtained computer unlocked behind us
+                try:
+                    await self.curtain.lift("agent")
+                except Exception:
+                    log.exception("privacy curtain: couldn't lift it on the way out")
             await self.mcp.stop()
             await self.screen.close()

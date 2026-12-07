@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // invites (deskpilot_agent/guests.py): who is watching now; a bar shows it with Stop
     private var guests: [String] = [] { didSet { refresh(); guestBar.show(guests) } }
     private let guestBar = GuestBar()
+    // privacy curtain (deskpilot_agent/curtain.py): black screen here, the phone sees the real one
+    private let curtain = PrivacyCurtain()
     private let guestItem = NSMenuItem(title: "", action: #selector(stopGuests), keyEquivalent: "")
     private var shownPairingOnce = false
     private var pairing: PairWindow?
@@ -111,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 
     func applicationWillTerminate(_ notification: Notification) {
+        if curtain.isOn { _ = curtain.lockAndLift() }
         if let p = process, p.isRunning { kill(p.processIdentifier, SIGKILL) }
         caffeinate?.terminate()
         charging.stop()  // never leave sleep disabled behind us
@@ -232,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Apps launched from Finder/login get a minimal PATH; give the agent's shell tool the usual one.
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["PYTHONUNBUFFERED"] = "1"
+        env["LAPWING_CURTAIN"] = "1"  // this app draws the privacy curtain for the agent
         p.environment = env
 
         let pipe = Pipe()
@@ -255,6 +259,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// A line of the app's own in the agent's log.
+    private func note(_ text: String) {
+        guard !text.isEmpty else { return }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss,SSS"
+        logHandle?.write(Data("\(f.string(from: Date())) INFO menubar: \(text)\n".utf8))
+    }
+
     private func consume(_ data: Data) {
         logHandle?.write(data)
         buffer += String(decoding: data, as: UTF8.self)
@@ -267,7 +279,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Status comes from the agent's own log lines (see ws_client.py and stream/screen.py).
     private func parse(_ line: String) {
-        if line.contains("sleep signals ready") {
+        if line.hasSuffix("privacy curtain: on") {
+            curtain.show()
+            note(curtain.blocking ? "privacy curtain shown"
+                 : "privacy curtain shown, but the keyboard and mouse here are NOT blocked (no Accessibility permission)")
+        } else if line.hasSuffix("privacy curtain: off") {
+            note(curtain.hide())
+        } else if line.contains("sleep signals ready") {
             agentHandlesSleep = true
         } else if let r = line.range(of: "paired phones: ") {
             let name = String(line[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -318,6 +336,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func agentExited(_ code: Int32) {
+        if curtain.isOn {  // never leave a curtained Mac unlocked: lock, then lift
+            note("privacy curtain: the agent stopped; locking the Mac")
+            note(curtain.lockAndLift())
+        }
         process = nil
         agentHandlesSleep = false
         connected = false
@@ -822,5 +844,193 @@ final class ChargingAwake {
         NSAppleScript(source: src)?.executeAndReturnError(&error)
         if let error { NSLog("Lapwing: admin step failed: %@", error) }
         return error == nil
+    }
+}
+
+/// The privacy curtain: a black panel over every screen that screen capture leaves out (`sharingType = .none`, so
+/// the phone still sees the real screen), and an event tap that drops the Mac's own keyboard and mouse while letting
+/// software input (Lapwing's take-over and the agent) through. Esc held 3 s at the Mac locks it and lifts the
+/// curtain, so nobody is ever stuck in front of a black screen. If this app hangs, macOS switches the tap off by
+/// itself and the keyboard comes back.
+final class PrivacyCurtain: NSObject {
+    static let holdSeconds: TimeInterval = 3
+    static let text = "This computer is being used remotely with Lapwing."
+
+    private(set) var isOn = false
+    private(set) var blocking = false
+    private var panels: [NSPanel] = []
+    private var tap: CFMachPort?
+    private var tapSource: CFRunLoopSource?
+    private var timer: Timer?
+    private var escDownAt: Date?
+    private var blocked = 0, passed = 0
+
+    func show() {
+        guard !isOn else { return }
+        isOn = true
+        blocked = 0
+        passed = 0
+        cover()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        startTap()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    /// Takes it down; returns a line for the log.
+    @discardableResult
+    func hide() -> String {
+        guard isOn else { return "" }
+        isOn = false
+        timer?.invalidate()
+        timer = nil
+        stopTap()
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification,
+                                                  object: nil)
+        panels.forEach { $0.orderOut(nil) }
+        panels = []
+        escDownAt = nil
+        return "privacy curtain lifted (blocked \(blocked) keyboard/mouse events at the Mac, let \(passed) from Lapwing through)"
+    }
+
+    /// Lock the Mac, then lift the curtain.
+    func lockAndLift() -> String {
+        let locked = Self.lockMac()
+        return hide() + (locked ? "; the Mac is locked" : "; the Mac did not confirm the lock")
+    }
+
+    // MARK: panels
+
+    @objc private func screensChanged() {
+        guard isOn else { return }
+        panels.forEach { $0.orderOut(nil) }
+        panels = []
+        cover()
+    }
+
+    private func cover() {
+        for screen in NSScreen.screens {
+            let p = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+            p.sharingType = .none  // left out of screen capture: the phone sees what is underneath
+            p.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
+            p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+            p.ignoresMouseEvents = true  // Lapwing's clicks reach the apps underneath
+            p.hidesOnDeactivate = false
+            p.isOpaque = true
+            p.backgroundColor = .black
+            p.hasShadow = false
+            p.setFrame(screen.frame, display: false)
+            let label = NSTextField(labelWithString: Self.text)
+            label.textColor = NSColor(white: 0.55, alpha: 1)
+            label.font = .systemFont(ofSize: 15, weight: .medium)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            let view = NSView()
+            view.addSubview(label)
+            NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                                         label.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
+            p.contentView = view
+            p.orderFrontRegardless()
+            panels.append(p)
+        }
+    }
+
+    private func tick() {
+        panels.forEach { $0.orderFrontRegardless() }  // stay above anything that tries to come forward
+        if let t = tap, !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
+        if let down = escDownAt, Date().timeIntervalSince(down) >= Self.holdSeconds { escape() }
+    }
+
+    private func escape() {
+        escDownAt = nil
+        _ = Self.lockMac()
+        hide()
+        // the agent tells the phone (curtain.py checks this file every second)
+        FileManager.default.createFile(atPath: deskpilotDir.appendingPathComponent("curtain.escape").path,
+                                       contents: Data())
+    }
+
+    // MARK: input
+
+    private func startTap() {
+        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown,
+                                    .rightMouseUp, .otherMouseDown, .otherMouseUp, .mouseMoved, .leftMouseDragged,
+                                    .rightMouseDragged, .otherMouseDragged, .scrollWheel]
+        var mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        mask |= CGEventMask(1) << 14  // NX_SYSDEFINED: media and brightness keys
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        guard let t = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                        eventsOfInterest: mask, callback: { _, type, event, ctx in
+            guard let ctx else { return Unmanaged.passUnretained(event) }
+            return Unmanaged<PrivacyCurtain>.fromOpaque(ctx).takeUnretainedValue().filter(type, event)
+        }, userInfo: me) else {
+            blocking = false
+            return
+        }
+        tap = t
+        tapSource = CFMachPortCreateRunLoopSource(nil, t, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), tapSource, .commonModes)
+        CGEvent.tapEnable(tap: t, enable: true)
+        blocking = true
+    }
+
+    private func stopTap() {
+        if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
+        if let s = tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
+        tap = nil
+        tapSource = nil
+        blocking = false
+    }
+
+    fileprivate func filter(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if isOn, let t = tap { CGEvent.tapEnable(tap: t, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        guard isOn else { return Unmanaged.passUnretained(event) }
+        // Events posted by software carry the poster's process id; the Mac's own keyboard and mouse carry 0.
+        if event.getIntegerValueField(.eventSourceUnixProcessID) != 0 {
+            passed += 1
+            return Unmanaged.passUnretained(event)
+        }
+        if (type == .keyDown || type == .keyUp) && event.getIntegerValueField(.keyboardEventKeycode) == 53 {  // Esc
+            if type == .keyUp {
+                escDownAt = nil
+            } else if escDownAt == nil {
+                escDownAt = Date()
+            }
+        }
+        blocked += 1
+        return nil
+    }
+
+    // MARK: locking
+
+    /// ⌃⌘Q (posted by this app, so the tap lets it through), then display sleep as a fallback.
+    static func lockMac() -> Bool {
+        let src = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: src, virtualKey: 12, keyDown: down)  // Q
+            e?.flags = [.maskControl, .maskCommand]
+            e?.post(tap: .cghidEventTap)
+        }
+        if waitLocked(2) { return true }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        p.arguments = ["displaysleepnow"]
+        try? p.run()
+        p.waitUntilExit()
+        return waitLocked(2)
+    }
+
+    private static func waitLocked(_ seconds: Double) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            if let d = CGSessionCopyCurrentDictionary() as? [String: Any], d["CGSSessionScreenIsLocked"] as? Bool == true {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while Date() < end
+        return false
     }
 }

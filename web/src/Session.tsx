@@ -717,6 +717,16 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
               <Icon name="cursor" />
               {control.on ? 'Stop control' : 'Take control'}
             </button>}
+            {snap.policy.fullAccess && !snap.policy.paused && (snap.curtain.available || snap.curtain.on) && (
+              <IconButton
+                name="curtain"
+                label={snap.curtain.on
+                  ? 'Curtain on: the computer\u2019s own screen is black and its keyboard and mouse are blocked. Click to show it again'
+                  : 'Privacy curtain: black out the computer\u2019s own screen and block its keyboard and mouse'}
+                onClick={() => void socket.current?.send('curtain.set', { on: !snap.curtain.on })}
+                on={snap.curtain.on}
+              />
+            )}
             <IconButton name={sound ? 'sound' : 'soundOff'} label={sound ? 'Mute the computer\u2019s sound' : 'Play the computer\u2019s sound'} onClick={toggleSound} on={sound} />
             <IconButton name={actualSize ? 'zoomFit' : 'zoomActual'} label={actualSize ? 'Fit to the window' : 'Actual size (sharper, scrolls)'} onClick={toggleZoom} />
             <IconButton name={isFull ? 'exitFullscreen' : 'fullscreen'} label={isFull ? 'Leave full screen (Esc)' : 'Full screen'} onClick={fullScreen} on={isFull} />

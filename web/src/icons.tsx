@@ -37,6 +37,12 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   chat: <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />,
+  curtain: (
+    <>
+      <path d="M2 3h12v8H2zM6 14h4M8 11v3" />
+      <path d="M4.5 5.5v3M7 5.5v3M9.5 5.5v3M12 5.5v3" />
+    </>
+  ),
   fullscreen: <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />,
   exitFullscreen: <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" />,
   zoomFit: (

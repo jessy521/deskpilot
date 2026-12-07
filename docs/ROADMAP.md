@@ -35,6 +35,8 @@
 - [x] Windows support (Linux not yet)
 - [x] Wake a sleeping computer from the phone
 - [x] Permission rules per paired device (folders, apps, pausing; loosening only at the computer)
+- [x] Privacy curtain: the computer's own screen black and its keyboard/mouse blocked while used remotely
+  (design: superpowers/specs/2026-12-08-privacy-curtain-design.md; Windows not yet tried on a real PC)
 - [ ] Multi-user accounts → SaaS
 
 ## Phase 5: Browser client (design: superpowers/specs/2026-12-04-browser-client-design.md)

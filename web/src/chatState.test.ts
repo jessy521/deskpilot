@@ -86,6 +86,19 @@ describe('SessionState', () => {
     expect(policyFrom({ folders: { '~': 'read' } }).folders['~'].level).toBe('read')
   })
 
+  it('the privacy curtain: state, and why it ended', () => {
+    const { s } = setup()
+    expect(s.snapshot().curtain).toEqual({ on: false, available: true })
+    s.apply('curtain.state', { on: true, available: true })
+    expect(s.snapshot().curtain.on).toBe(true)
+    expect(s.snapshot().notice?.text).toMatch(/Curtain on/)
+    s.apply('curtain.state', { on: false, available: true, message: 'The live screen ended, so the curtain is off and the computer is locked.' })
+    expect(s.snapshot().curtain.on).toBe(false)
+    expect(s.snapshot().notice?.text).toMatch(/locked/)
+    s.apply('curtain.state', { on: false, available: false })
+    expect(s.snapshot().curtain.available).toBe(false)
+  })
+
   it('errors from the computer show in the chat', () => {
     const { s } = setup()
     s.apply('error', { code: 'paused', message: 'This phone is paused.' })

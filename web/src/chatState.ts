@@ -113,6 +113,8 @@ export interface Snapshot {
   approval: Approval | null
   policy: Policy
   notice: { text: string; n: number } | null
+  /** Privacy curtain (desktop curtain.py): the computer's own monitor black and its keyboard/mouse blocked. */
+  curtain: { on: boolean; available: boolean }
   version: number
 }
 
@@ -137,7 +139,8 @@ export class SessionState {
 
   constructor(send: Send) {
     this.send = send
-    this.snap = { timeline: [], agentState: 'idle', agentDetail: '', approval: null, policy: UNKNOWN_POLICY, notice: null, version: 0 }
+    this.snap = { timeline: [], agentState: 'idle', agentDetail: '', approval: null, policy: UNKNOWN_POLICY, notice: null,
+      curtain: { on: false, available: true }, version: 0 }
   }
 
   subscribe = (l: () => void) => {
@@ -326,6 +329,16 @@ export class SessionState {
       case 'policy.state':
         this.changed({ policy: policyFrom(p) })
         return
+      case 'curtain.state': {
+        const was = this.snap.curtain.on
+        const curtain = { on: p.on === true, available: p.available !== false }
+        this.changed({ curtain })
+        if (typeof p.message === 'string' && p.message) this.notice(p.message)
+        else if (curtain.on !== was)
+          this.notice(curtain.on ? 'Curtain on: the computer\u2019s screen is black and its keyboard is blocked'
+            : 'Curtain off: the computer\u2019s screen shows again')
+        return
+      }
       case 'error':
         this.add({ kind: 'message', id: this.nextId++, sender: 'system', text: String(p.message ?? 'Error'), options: [] })
         break

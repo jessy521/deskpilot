@@ -451,6 +451,17 @@ class _ControlScreenState extends State<ControlScreen> {
                 active: ScreenController.soundOn),
           ],
           if (widget.session != null) ...[_gap, _roundButton(Icons.content_paste, 'Clipboard', _clipboardMenu)],
+          if (widget.session case final s? when s.curtainAllowed && (s.curtainAvailable || s.curtainOn)) ...[
+            _gap,
+            _roundButton(
+              s.curtainOn ? Icons.visibility_off : Icons.privacy_tip_outlined,
+              s.curtainOn
+                  ? 'Curtain on: the laptop\'s screen is black and its keyboard is blocked. Tap to show it again'
+                  : 'Privacy curtain: black out the laptop\'s own screen and block its keyboard and mouse',
+              () => s.setCurtain(!s.curtainOn),
+              active: s.curtainOn,
+            ),
+          ],
           _gap,
           _roundButton(Icons.speed, c.showStats ? 'Hide stream speed' : 'Show stream speed', c.toggleStats,
               active: c.showStats),

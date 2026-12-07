@@ -203,6 +203,17 @@ class SessionController extends ChangeNotifier {
   /// This phone's permission rules on the laptop: set and enforced there; the app only shows them.
   PolicyState policy = PolicyState.unknown;
 
+  /// Privacy curtain (desktop curtain.py): the laptop's own monitor black and its keyboard/mouse blocked.
+  bool curtainOn = false;
+
+  /// Whether the laptop can draw one at all (false when the agent runs without the menu bar app).
+  bool curtainAvailable = true;
+
+  /// Only a phone with full access may use it; the laptop checks that too.
+  bool get curtainAllowed => policy.fullAccess && !policy.paused;
+
+  void setCurtain(bool on) => _send('curtain.set', {'on': on});
+
   void _notice(String msg) {
     notice = msg;
     noticeSeq++;
@@ -447,6 +458,20 @@ class SessionController extends ChangeNotifier {
         return;
       case 'policy.state':
         policy = PolicyState.fromJson(p);
+      case 'curtain.state':
+        final was = curtainOn;
+        curtainOn = p['on'] == true;
+        curtainAvailable = p['available'] != false;
+        final msg = p['message'] as String?;
+        if (msg != null) {
+          _notice(msg);
+          return;
+        }
+        if (curtainOn != was) {
+          _notice(curtainOn ? '🕶 Curtain on: the laptop\'s screen is black and its keyboard is blocked'
+              : 'Curtain off: the laptop\'s screen shows again');
+          return;
+        }
       case 'error':
         timeline.add(ChatMessage(Sender.system, p['message'] as String? ?? 'Error'));
     }
