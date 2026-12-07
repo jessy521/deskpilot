@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { b64ue } from './e2ee'
-import { browserName, parsePairing, sameServer } from './pair'
+import { browserName, parsePairing, sameServer, scannedPairing } from './pair'
 
 const x = b64ue(new Uint8Array(16).fill(1))
 const k = b64ue(new Uint8Array(32).fill(2))
@@ -43,5 +43,21 @@ describe('browserName', () => {
     expect(browserName('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0')).toBe('Edge on Windows')
     expect(browserName('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15')).toBe('Safari on Mac')
     expect(browserName('Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0')).toBe('Firefox on Linux')
+  })
+})
+
+describe('the server\u2019s old and new addresses', () => {
+  const old = `v=1&u=https%3A%2F%2Fdeskpilot.duckdns.org&o=off-1&t=claim-1&x=${x}&k=${k}&n=Mac`
+  it('a computer that still has the old address pairs with a browser on lapwing.club', () => {
+    expect(sameServer(parsePairing(old)!, 'https://lapwing.club')).toBe(true)
+    expect(sameServer(parsePairing(old)!, 'https://deskpilot.duckdns.org')).toBe(true)
+    expect(sameServer(parsePairing(old)!, 'https://other.example')).toBe(false)
+  })
+  it('a scanned code from either address gives the fields; anything else is refused', () => {
+    expect(scannedPairing(`https://deskpilot.duckdns.org/app/pair#${old}`, 'https://lapwing.club')).toBe(`#${old}`)
+    expect(scannedPairing(`https://lapwing.club/app/pair#${old}`, 'https://lapwing.club')).toBe(`#${old}`)
+    expect(scannedPairing(`https://evil.example/app/pair#${old}`, 'https://lapwing.club')).toBeNull()
+    expect(scannedPairing(`lapwing://pair?${old}`, 'https://lapwing.club')).toBeNull() // a phone code
+    expect(scannedPairing('hello', 'https://lapwing.club')).toBeNull()
   })
 })

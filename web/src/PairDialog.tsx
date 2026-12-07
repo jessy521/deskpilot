@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
-import { parsePairing } from './pair'
+import { parsePairing, scannedPairing } from './pair'
 
 type Detector = new (o: object) => { detect(v: HTMLVideoElement): Promise<{ rawValue: string }[]> }
 
@@ -9,7 +9,7 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
   const [pasted, setPasted] = useState('')
   const [error, setError] = useState('')
   const [camera, setCamera] = useState(false)
-  const canScan = !!(globalThis as { BarcodeDetector?: Detector }).BarcodeDetector
+  const canScan = !!navigator.mediaDevices?.getUserMedia
 
   function submit() {
     const raw = pasted.trim()
@@ -69,42 +69,77 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** Reads the pairing QR with this computer's camera (Chrome and Edge have BarcodeDetector). */
+type Decode = (video: HTMLVideoElement) => Promise<string[]>
+
+/** The browser's own QR reader where it really reads QR codes (Chrome and Edge on Mac, Android), else the bundled
+ * one (Windows, Firefox, Safari), loaded only now. */
+async function qrDecoder(): Promise<Decode> {
+  const D = (globalThis as { BarcodeDetector?: Detector & { getSupportedFormats?: () => Promise<string[]> } }).BarcodeDetector
+  const formats = D?.getSupportedFormats ? await D.getSupportedFormats().catch(() => [] as string[]) : []
+  if (D && formats.includes('qr_code')) {
+    const detector = new D({ formats: ['qr_code'] })
+    return async (v) => (await detector.detect(v).catch(() => [])).map((c) => c.rawValue)
+  }
+  const { default: jsQR } = await import('jsqr')
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  return async (v) => {
+    if (!ctx || !v.videoWidth) return []
+    // at most 960 px wide: plenty for a code on a screen, and quick to scan
+    const scale = Math.min(1, 960 / v.videoWidth)
+    canvas.width = Math.round(v.videoWidth * scale)
+    canvas.height = Math.round(v.videoHeight * scale)
+    ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const found = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' })
+    return found ? [found.data] : []
+  }
+}
+
+/** Reads the pairing QR from the computer's screen with this computer's camera. */
 function Scanner() {
   const video = useRef<HTMLVideoElement>(null)
-  const [msg, setMsg] = useState('Hold the code from Lapwing up to the camera.')
+  const [msg, setMsg] = useState('Starting the camera…')
 
   useEffect(() => {
-    const D = (globalThis as { BarcodeDetector?: Detector }).BarcodeDetector
-    if (!D) return
     let stream: MediaStream | undefined
     let timer: ReturnType<typeof setInterval> | undefined
     let stopped = false
-    const detector = new D({ formats: ['qr_code'] })
-    navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: 'environment' } })
-      .then((s) => {
+    let busy = false
+    Promise.all([
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } }),
+      qrDecoder(),
+    ])
+      .then(([s, decode]) => {
         stream = s
         if (stopped || !video.current) return
         video.current.srcObject = s
         void video.current.play()
+        setMsg('Hold the code from Lapwing on the other computer up to this camera. Closer is better.')
         timer = setInterval(async () => {
-          if (!video.current) return
-          for (const code of await detector.detect(video.current).catch(() => [])) {
-            let sameSite = false
-            try {
-              sameSite = new URL(code.rawValue).origin === location.origin
-            } catch {
-              /* not a URL */
+          if (busy || !video.current) return
+          busy = true
+          try {
+            for (const raw of await decode(video.current)) {
+              const fields = scannedPairing(raw, location.origin)
+              if (fields) {
+                clearInterval(timer)
+                setMsg('Found it. Pairing…')
+                // the pair page reads the fragment once and clears it from the address bar
+                history.pushState(null, '', `/app/pair${fields}`)
+                location.reload()
+                return
+              }
+              setMsg(
+                raw.startsWith('lapwing://')
+                  ? 'That\u2019s the code for pairing a phone. On the computer choose Devices \u2192 Pair a browser\u2026 instead.'
+                  : 'That code isn\u2019t a Lapwing browser pairing code.',
+              )
             }
-            if (parsePairing(code.rawValue) && sameSite && code.rawValue.includes('/app/pair#')) {
-              clearInterval(timer)
-              location.assign(code.rawValue) // the pair page takes it from here
-              return
-            }
-            setMsg('That code isn’t a Lapwing browser pairing code.')
+          } finally {
+            busy = false
           }
-        }, 300)
+        }, 250)
       })
       .catch(() => setMsg('No camera, or access was refused. Paste the link instead.'))
     return () => {

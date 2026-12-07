@@ -38,8 +38,31 @@ export function parsePairing(raw: string): PairingLink | null {
 
 const norm = (u: string) => u.replace(/\/+$/, '').toLowerCase()
 
+/** Addresses of the one public Lapwing server: computers paired before the move to lapwing.club still have the
+ * old ones saved, so their pairing links name those. All of them reach the same server and accounts. */
+export const SERVER_ALIASES = [['https://lapwing.club', 'https://deskpilot.duckdns.org', 'https://34-67-100-8.sslip.io']]
+
+function canonical(u: string): string {
+  const n = norm(u)
+  return SERVER_ALIASES.find((group) => group.includes(n))?.[0] ?? n
+}
+
 /** The link is for the server this page came from (a computer on another server can't be paired here). */
-export const sameServer = (link: PairingLink, origin: string) => !link.server || norm(link.server) === norm(origin)
+export const sameServer = (link: PairingLink, origin: string) => !link.server || canonical(link.server) === canonical(origin)
+
+/** A scanned code is a browser pairing link for this server: then the pairing fields, else null. */
+export function scannedPairing(raw: string, origin: string): string | null {
+  let url: URL
+  try {
+    url = new URL(raw.trim())
+  } catch {
+    return null
+  }
+  const link = parsePairing(raw)
+  if (!link || !url.pathname.endsWith('/app/pair') || canonical(url.origin) !== canonical(origin)) return null
+  if (!sameServer(link, origin)) return null
+  return url.hash
+}
 
 /** "Chrome on Windows", shown on the computer's Devices page. */
 export function browserName(ua: string = navigator.userAgent): string {
