@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f1e8" />
+    <title>Install Lapwing on iPhone</title>
+    <meta name="description" content="Put Lapwing on your iPhone's Home Screen in three taps. It opens full-screen like any other app, with nothing to download from the App Store." />
+    <link rel="canonical" href="https://lapwing.club/iphone/" />
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Install Lapwing on iPhone" />
+    <meta property="og:description" content="Put Lapwing on your iPhone's Home Screen in three taps." />
+    <meta property="og:image" content="https://lapwing.club/og.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --paper: #f5f1e8;
+        --paper-2: #ece6d8;
+        --ink: #1e2230;
+        --ink-soft: #4b4f5e;
+        --amber: #f2b544;
+        --amber-deep: #b97c17;
+        --amber-text: #8a5a0c;
+        --line: rgba(30, 34, 48, 0.14);
+        --font: 'Geist', system-ui, sans-serif;
+        --serif: 'Instrument Serif', Georgia, serif;
+      }
+      * { box-sizing: border-box; margin: 0; }
+      body {
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 17px/1.5 var(--font);
+        -webkit-font-smoothing: antialiased;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      }
+      main { max-width: 640px; margin: 0 auto; padding: 28px 22px 64px; }
+      .back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink-soft); text-decoration: none; font-size: 15px; }
+      .back:hover { color: var(--ink); }
+      h1 { font: 400 clamp(52px, 13vw, 84px)/0.95 var(--serif); letter-spacing: -0.02em; margin: 28px 0 20px; }
+      h1 em { color: var(--amber-deep); }
+      .lead { color: var(--ink-soft); font-size: 18px; max-width: 34em; }
+      h2 { font: 400 32px/1.1 var(--serif); margin: 48px 0 16px; }
+      ol.steps { list-style: none; padding: 0; counter-reset: step; display: grid; gap: 12px; }
+      ol.steps li {
+        counter-increment: step;
+        display: grid; grid-template-columns: 40px 1fr; gap: 14px; align-items: start;
+        padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: #fbf8f1;
+      }
+      ol.steps li::before {
+        content: counter(step);
+        display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+        background: var(--ink); color: var(--paper); font-weight: 500;
+      }
+      ol.steps b { font-weight: 500; }
+      ol.steps p { color: var(--ink-soft); font-size: 15px; margin-top: 4px; }
+      .icon { display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
+      .cta {
+        display: inline-flex; align-items: center; gap: 10px; min-height: 48px; margin-top: 28px; padding: 0 24px;
+        border-radius: 100px; background: var(--ink); color: var(--paper); text-decoration: none; font-weight: 500;
+      }
+      .cta:focus-visible, .back:focus-visible, a:focus-visible { outline: 2px solid var(--amber-text); outline-offset: 3px; }
+      .note {
+        margin-top: 20px; padding: 14px 16px; border-left: 3px solid var(--amber); background: var(--paper-2);
+        border-radius: 0 12px 12px 0; font-size: 15px; color: var(--ink-soft);
+      }
+      .note[hidden] { display: none; }
+      ul.plain { padding-left: 1.2em; display: grid; gap: 8px; color: var(--ink-soft); }
+      ul.plain b { color: var(--ink); font-weight: 500; }
+      a { color: var(--amber-text); }
+      footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-soft); display: flex; gap: 18px; flex-wrap: wrap; }
+      footer a { color: var(--ink-soft); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="back" href="../">← Lapwing</a>
+
+      <h1>Lapwing on <em>iPhone.</em></h1>
+      <p class="lead">
+        Lapwing isn't in the App Store yet. You can still put it on your Home Screen in three taps: it opens
+        full-screen with its own icon, like any other app, and nothing is downloaded from the App Store.
+      </p>
+
+      <p class="note" id="not-safari" hidden>
+        You're not in Safari. On iPhone, copy this page's address and open it in <b>Safari</b> first: other browsers
+        may not offer “Add to Home Screen”.
+      </p>
+      <p class="note" id="installed" hidden>
+        You're already using Lapwing from your Home Screen. You're all set.
+      </p>
+
+      <h2>Install it</h2>
+      <ol class="steps">
+        <li>
+          <div>
+            <b>Open <a href="https://lapwing.club/app/">lapwing.club/app</a> in Safari.</b>
+            <p>Use the button below if you're reading this on your iPhone.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>
+              Tap Share
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="(the square with an arrow pointing up)"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>.
+            </b>
+            <p>It's at the bottom of the screen, or at the top right on iPad. If you don't see it, tap the address bar or the “…” button first.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>Tap “Add to Home Screen”, then “Add”.</b>
+            <p>Scroll down the list if you don't see it. Leave “Open as Web App” switched on if your iPhone asks.</p>
+          </div>
+        </li>
+      </ol>
+      <a class="cta" href="https://lapwing.club/app/">Open Lapwing in Safari <span aria-hidden="true">→</span></a>
+
+      <h2>Then</h2>
+      <ul class="plain">
+        <li>Open <b>Lapwing</b> from your Home Screen and sign in with the same account you use on your computer.</li>
+        <li>You need iOS 17 or later.</li>
+        <li>To remove it, press and hold its icon and choose <b>Remove App</b>.</li>
+      </ul>
+
+      <h2>Good to know</h2>
+      <ul class="plain">
+        <li><b>Updates are automatic.</b> You always get the latest version when you open it; there's nothing to update.</li>
+        <li><b>The same account everywhere.</b> Your computers and settings are the same as in the Android app and in any browser.</li>
+        <li><b>When the App Store version arrives,</b> sign in to it with the same account and your computers will be there.</li>
+      </ul>
+
+      <footer>
+        <a href="../">Home</a>
+        <a href="https://lapwing.club/privacy">Privacy</a>
+        <a href="https://lapwing.club/delete-account">Delete your account</a>
+      </footer>
+    </main>
+    <script>
+      // Point out the two cases where the steps above don't apply: another browser on iPhone, or already installed.
+      var ua = navigator.userAgent;
+      var standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+      if (standalone) {
+        document.getElementById('installed').hidden = false;
+      } else if (/iP(hone|ad|od)/.test(ua) && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua)) {
+        document.getElementById('not-safari').hidden = false;
+      }
+    </script>
+  </body>
+</html>

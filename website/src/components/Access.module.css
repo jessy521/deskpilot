@@ -1,0 +1,508 @@
+.access {
+  position: relative;
+  z-index: 1;
+  padding: var(--section-y) var(--edge);
+  background: var(--paper-2);
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+}
+
+/* Header */
+/* Headline on the right, the explanation on the left (sides alternate down the page). */
+.head {
+  display: grid;
+  grid-template-columns: calc(440 * var(--u)) 1fr;
+  column-gap: calc(40 * var(--u));
+  row-gap: calc(48 * var(--u));
+  align-items: end;
+}
+
+.title {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: right;
+  --lh: var(--display-leading);
+  font-family: var(--serif);
+  font-size: var(--display-size);
+  letter-spacing: -0.015em;
+}
+
+.title > span {
+  display: block;
+}
+
+.accent {
+  font-style: italic;
+  color: var(--amber-deep);
+}
+
+.lead {
+  grid-column: 1;
+  grid-row: 1;
+  --lh: var(--body-leading);
+  font-size: var(--body-size);
+  letter-spacing: -0.01em;
+  color: var(--ink-soft);
+  padding-bottom: calc(6 * var(--u));
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: calc(20 * var(--u));
+  margin-top: calc(72 * var(--u));
+  align-items: stretch;
+}
+
+/* The permission slip */
+.slip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: calc(26 * var(--u)) calc(30 * var(--u)) calc(22 * var(--u));
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-card);
+  background: var(--paper);
+}
+
+/* Perforation along the top, like a tear-off slip */
+.slip::before {
+  content: '';
+  position: absolute;
+  left: calc(30 * var(--u));
+  right: calc(30 * var(--u));
+  top: calc(84 * var(--u));
+  border-top: 1.5px dashed var(--line-strong);
+}
+
+.slipTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: calc(20 * var(--u));
+  min-height: calc(58 * var(--u));
+}
+
+.kicker {
+  display: block;
+  font-size: var(--small-size);
+  color: var(--ink-soft);
+}
+
+.device {
+  display: block;
+  margin-top: calc(6 * var(--u));
+  font-family: var(--serif);
+  font-size: calc(32 * var(--u));
+  line-height: 1;
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: calc(6 * var(--u));
+}
+
+.presets button {
+  min-height: 44px;
+  padding: 0 calc(15 * var(--u));
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-pill);
+  font-size: var(--small-size);
+  color: var(--ink);
+  transition:
+    background-color var(--fast) var(--ease-out),
+    color var(--fast) var(--ease-out);
+}
+
+.presets button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.presets button:focus-visible {
+  outline: 2px solid var(--amber-text);
+  outline-offset: 2px;
+}
+
+.presetHint {
+  margin-top: calc(26 * var(--u));
+  font-size: calc(16 * var(--fit) * var(--u));
+  color: var(--ink-soft);
+  min-height: 1.4em;
+}
+
+.table {
+  margin-top: calc(12 * var(--u));
+}
+
+.row {
+  display: grid;
+  grid-template-columns: calc(190 * var(--u)) 1fr;
+  align-items: center;
+  min-height: calc(32 * var(--u));
+}
+
+.scale {
+  min-height: calc(40 * var(--u));
+}
+
+.ticks {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.ticks > span {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+}
+
+.ticks > span:not(:first-child) {
+  align-items: center;
+}
+
+.ticks > span:last-child {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.ticks b {
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 400;
+  font-size: calc(19 * var(--u));
+}
+
+.ticks em {
+  font-style: normal;
+  font-size: max(12px, calc(12 * var(--u)));
+  color: var(--ink-soft);
+}
+
+.group {
+  padding-top: calc(6 * var(--u));
+  border-top: 1px solid var(--line);
+}
+
+.group + .group {
+  margin-top: calc(4 * var(--u));
+}
+
+.groupName {
+  display: block;
+  font-size: max(12px, calc(12 * var(--u)));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.name {
+  font-size: calc(16 * var(--fit) * var(--u));
+}
+
+/* The level track: four stops along a line, filled up to the device's level */
+.track {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: calc(20 * var(--u));
+}
+
+.track::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1.5px dotted var(--line-strong);
+}
+
+.fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: calc(4 * var(--u));
+  margin-top: calc(-2 * var(--u));
+  border-radius: 4px;
+  background: var(--ink);
+  transition: width 0.5s var(--ease-out);
+}
+
+.stop {
+  position: relative;
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  transition: background-color 0.3s var(--ease-out);
+}
+
+.stop[data-on] {
+  background: var(--ink);
+}
+
+/* The stops are the <i> elements after the fill, so pick them by type. */
+.track[data-level='none'] .stop:first-of-type {
+  background: var(--paper);
+  border-style: dashed;
+}
+
+.track[data-level='write'] .stop:last-of-type {
+  background: var(--amber);
+}
+
+.slipFoot {
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  margin-top: auto;
+  padding-top: calc(16 * var(--u));
+  font-size: var(--small-size);
+  color: var(--ink-soft);
+}
+
+.stamp {
+  flex: none;
+  padding: calc(6 * var(--u)) calc(12 * var(--u));
+  border: 1.5px solid var(--amber-text);
+  border-radius: calc(6 * var(--u));
+  color: var(--amber-text);
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: calc(18 * var(--u));
+  transform: rotate(-3deg);
+}
+
+/* When it oversteps */
+.guard {
+  display: flex;
+  flex-direction: column;
+  padding: calc(24 * var(--u)) calc(28 * var(--u));
+  border-radius: var(--radius-card);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.guardTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: calc(14 * var(--u));
+  border-bottom: 1px solid var(--paper-line);
+}
+
+.guardTitle {
+  display: block;
+  font-family: var(--serif);
+  font-size: calc(28 * var(--u));
+}
+
+.guardDevice {
+  font-size: var(--small-size);
+  color: var(--paper-soft);
+}
+
+.attempts {
+  display: grid;
+  gap: calc(9 * var(--u));
+  margin-top: calc(16 * var(--u));
+  list-style: none;
+}
+
+.attempt {
+  display: grid;
+  grid-template-columns: calc(52 * var(--u)) 1fr;
+  row-gap: calc(2 * var(--u));
+}
+
+.time {
+  grid-row: span 2;
+  font-family: var(--mono);
+  font-size: max(12px, calc(13 * var(--u)));
+  color: var(--paper-soft);
+  padding-top: calc(2 * var(--u));
+}
+
+.what {
+  font-size: calc(16 * var(--fit) * var(--u));
+}
+
+.blocked {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  font-size: max(12px, calc(13 * var(--u)));
+  color: var(--amber);
+}
+
+.blocked svg {
+  width: calc(15 * var(--u));
+  height: calc(15 * var(--u));
+  flex: none;
+}
+
+.meter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  margin-top: auto;
+  padding-top: calc(16 * var(--u));
+  font-size: var(--small-size);
+  color: var(--paper-soft);
+}
+
+.meterLabel b {
+  color: var(--paper);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.meterTicks {
+  display: flex;
+  gap: calc(5 * var(--u));
+}
+
+.meterTicks i {
+  width: calc(22 * var(--u));
+  height: calc(8 * var(--u));
+  border: 1px solid var(--paper-soft);
+  border-radius: 4px;
+  transition: background-color 0.3s var(--ease-out);
+}
+
+.meterTicks i[data-on] {
+  background: var(--amber);
+  border-color: var(--amber);
+}
+
+.paused {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+  margin-top: calc(12 * var(--u));
+  padding: calc(11 * var(--u)) calc(14 * var(--u));
+  border-radius: calc(12 * var(--u));
+  background: var(--amber);
+  color: var(--ink);
+}
+
+.paused b {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: calc(21 * var(--u));
+}
+
+.paused span {
+  font-size: max(12px, calc(13 * var(--u)));
+}
+
+/* Three pillars */
+.pillars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: calc(20 * var(--u));
+  margin-top: calc(64 * var(--u));
+  list-style: none;
+}
+
+.pillar {
+  display: flex;
+  flex-direction: column;
+  gap: calc(18 * var(--u));
+  padding-top: calc(24 * var(--u));
+  border-top: 1px solid var(--line-strong);
+}
+
+.pillarTitle {
+  display: block;
+  --lh: 1em;
+  font-family: var(--serif);
+  font-size: calc(32 * var(--u));
+}
+
+.pillarText {
+  display: block;
+  max-width: calc(400 * var(--u));
+  --lh: var(--body-leading);
+  font-size: calc(17 * var(--fit) * var(--u));
+  color: var(--ink-soft);
+}
+
+@media (max-width: 1023px) {
+  .access {
+    padding: var(--section-y) var(--edge);
+  }
+  .head {
+    grid-template-columns: 1fr;
+    row-gap: calc(32 * var(--u));
+  }
+  .title,
+  .lead {
+    grid-column: 1;
+    grid-row: auto;
+    text-align: left;
+  }
+  .stage {
+    grid-template-columns: 1fr;
+    margin-top: calc(44 * var(--u));
+  }
+  .slip {
+    padding: calc(22 * var(--u));
+  }
+  .slip::before {
+    display: none;
+  }
+  .slipTop {
+    flex-direction: column;
+  }
+  .presets {
+    justify-content: flex-start;
+  }
+  .presetHint {
+    margin-top: calc(16 * var(--u));
+  }
+  .row {
+    grid-template-columns: calc(118 * var(--u)) 1fr;
+  }
+  .ticks em {
+    display: none;
+  }
+  .ticks b {
+    font-size: calc(17 * var(--u));
+  }
+  .name {
+    font-size: calc(15 * var(--fit) * var(--u));
+  }
+  .slipFoot {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .guard {
+    padding: calc(22 * var(--u));
+  }
+  .pillars {
+    grid-template-columns: 1fr;
+    gap: calc(28 * var(--u));
+    margin-top: calc(48 * var(--u));
+  }
+  .pillarTitle {
+    font-size: calc(28 * var(--u));
+  }
+  .pillarText {
+    max-width: none;
+    font-size: calc(16 * var(--fit) * var(--u));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill,
+  .stop {
+    transition: none;
+  }
+}

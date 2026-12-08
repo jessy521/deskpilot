@@ -1,0 +1,114 @@
+.reach {
+  position: relative;
+  z-index: 1;
+  padding: var(--section-y) var(--edge);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* Headline on the left, the explanation on the right (sides alternate down the page). */
+.head {
+  display: grid;
+  grid-template-columns: 1fr calc(420 * var(--u));
+  column-gap: calc(40 * var(--u));
+  row-gap: calc(48 * var(--u));
+  align-items: end;
+}
+
+.title {
+  grid-column: 1;
+  grid-row: 1;
+  text-align: left;
+  --lh: var(--display-leading);
+  font-family: var(--serif);
+  font-size: var(--display-size);
+  letter-spacing: -0.015em;
+}
+
+.title > span {
+  display: block;
+}
+
+.accent {
+  font-style: italic;
+  color: var(--amber-deep);
+}
+
+.lead {
+  grid-column: 2;
+  grid-row: 1;
+  padding-bottom: calc(6 * var(--u));
+  --lh: var(--body-leading);
+  font-size: var(--body-size);
+  letter-spacing: -0.01em;
+  color: var(--ink-soft);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: calc(20 * var(--u));
+  margin-top: calc(72 * var(--u));
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+}
+
+.visual {
+  position: relative;
+  height: calc(320 * var(--u));
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-card);
+  background: var(--paper-2);
+  overflow: hidden;
+  container-type: size;
+}
+
+.cardTitle {
+  margin-top: calc(28 * var(--u));
+  --lh: 1em;
+  font-family: var(--serif);
+  font-size: calc(32 * var(--u));
+}
+
+.cardText {
+  margin-top: calc(18 * var(--u));
+  max-width: calc(400 * var(--u));
+  --lh: var(--body-leading);
+  font-size: calc(17 * var(--fit) * var(--u));
+  color: var(--ink-soft);
+}
+
+@media (max-width: 1023px) {
+  .reach {
+    padding: var(--section-y) var(--edge);
+  }
+  .head {
+    grid-template-columns: 1fr;
+    row-gap: calc(32 * var(--u));
+  }
+  .title,
+  .lead {
+    grid-column: 1;
+    grid-row: auto;
+    text-align: left;
+  }
+  .cards {
+    grid-template-columns: 1fr;
+    gap: calc(48 * var(--u));
+    margin-top: calc(44 * var(--u));
+  }
+  .visual {
+    height: calc(300 * var(--u));
+  }
+  .cardTitle {
+    font-size: calc(28 * var(--u));
+  }
+  .cardText {
+    max-width: none;
+    font-size: calc(16 * var(--fit) * var(--u));
+  }
+}

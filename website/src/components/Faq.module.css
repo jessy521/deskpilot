@@ -1,0 +1,117 @@
+.faq {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: calc(420 * var(--u)) 1fr;
+  gap: calc(40 * var(--u));
+  padding: var(--section-y) var(--edge);
+  background: var(--paper-2);
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: calc(40 * var(--u));
+}
+
+.title {
+  --lh: var(--display-leading);
+  font-family: var(--serif);
+  font-size: var(--display-size);
+  letter-spacing: -0.015em;
+}
+
+.title em {
+  color: var(--amber-text);
+}
+
+.list {
+  border-top: 1px solid var(--line-strong);
+}
+
+.item {
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.q {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(20 * var(--u));
+  min-height: 56px;
+  padding: calc(18 * var(--u)) 0;
+  font-family: var(--serif);
+  font-size: calc(28 * var(--u));
+  line-height: 1.15;
+  list-style: none;
+}
+
+.q::-webkit-details-marker {
+  display: none;
+}
+
+.q:focus-visible {
+  outline: 2px solid var(--amber-text);
+  outline-offset: 4px;
+}
+
+/* A plus that turns into a minus when open */
+.q i {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+}
+
+.q i::before,
+.q i::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 11px;
+  height: 1.5px;
+  background: var(--ink);
+  transform: translate(-50%, -50%);
+  transition: transform var(--fast) var(--ease-out);
+}
+
+.q i::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.item[open] .q i::after {
+  transform: translate(-50%, -50%) rotate(0deg);
+}
+
+.item[open] .q i {
+  background: var(--amber);
+}
+
+.a {
+  max-width: calc(720 * var(--u));
+  padding: 0 calc(48 * var(--u)) calc(24 * var(--u)) 0;
+  font-size: max(16px, calc(17 * var(--fit) * var(--u)));
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 1023px) {
+  .faq {
+    grid-template-columns: 1fr;
+    padding: var(--section-y) var(--edge);
+  }
+  .head {
+    gap: calc(24 * var(--u));
+  }
+  .q {
+    font-size: calc(22 * var(--u));
+  }
+  .a {
+    padding-right: 0;
+  }
+}

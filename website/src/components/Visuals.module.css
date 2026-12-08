@@ -1,0 +1,224 @@
+/* Every visual fills a container-sized box (see .visual in Features.module.css). */
+
+/* Private */
+.private {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7cqw;
+  width: 100%;
+  height: 100%;
+  padding: 0 8cqw;
+}
+
+.qr {
+  display: grid;
+  grid-template-columns: repeat(21, 1fr);
+  width: 38cqw;
+  aspect-ratio: 1;
+  padding: 2.4cqw;
+  border-radius: 3cqw;
+  background: var(--paper);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.qr i[data-on] {
+  background: var(--ink);
+  border-radius: 1px;
+}
+
+.safety {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2cqh;
+}
+
+.code {
+  font-size: clamp(16px, 4.6cqw, 30px);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.match {
+  color: #3f7a4f;
+  font-size: clamp(12px, 2.3cqw, 14px);
+}
+
+/* Anywhere */
+.anywhere {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  color: var(--ink-soft);
+}
+
+.arc {
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  top: 22%;
+  width: 72%;
+  height: auto;
+}
+
+.node {
+  position: absolute;
+  top: 56%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5em;
+  width: 30%;
+  transform: translate(-50%, -50%);
+  font-size: clamp(12px, 2.4cqw, 15px);
+  color: var(--ink);
+}
+
+.nodePhone {
+  left: 18%;
+}
+
+.nodeLaptop {
+  left: 82%;
+}
+
+.node b {
+  font-weight: 500;
+}
+
+.node em {
+  font-style: normal;
+  color: var(--ink-soft);
+}
+
+.nodeIcon,
+.nodeMark {
+  display: grid;
+  place-items: center;
+  width: 3.4em;
+  height: 3.4em;
+  padding: 0.7em;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 0 0 1.5px var(--ink);
+  font-size: 1.2em;
+}
+
+.packet {
+  fill: var(--ink-soft);
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 12%;
+  transform: translateX(-50%);
+  padding: 0.7em 1.2em;
+  border-radius: 100px;
+  background: var(--ink);
+  color: var(--paper);
+  white-space: nowrap;
+  font-size: clamp(12px, 2.3cqw, 14px);
+}
+
+
+
+/* Computers */
+.computers {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5cqh;
+  width: 100%;
+  height: 100%;
+  padding: 0 9cqw;
+  font-size: clamp(12px, 3.4cqw, 17px);
+}
+
+.from {
+  display: flex;
+  gap: 1.6cqw;
+}
+
+.from span {
+  padding: 0.45em 0.9em;
+  border: 1px solid var(--ink);
+  border-radius: 100px;
+  font-size: 0.85em;
+}
+
+.from .fromOn {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.list {
+  display: grid;
+  gap: 2.4cqh;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  padding: 0.75em 0.9em;
+  border: 1.5px solid var(--ink);
+  border-radius: 0.8em;
+  background: var(--paper);
+}
+
+.item[data-state='asleep'] {
+  border-style: dashed;
+  color: var(--ink-soft);
+}
+
+.itemMark {
+  width: 1.6em;
+  height: auto;
+  flex: none;
+}
+
+.itemName {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--serif);
+  font-size: 1.15em;
+  line-height: 1.1;
+}
+
+.itemName em {
+  font-family: var(--font);
+  font-style: normal;
+  font-size: 0.65em;
+  color: var(--ink-soft);
+}
+
+.online {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  margin-left: auto;
+  font-size: 0.8em;
+}
+
+.online i {
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.wake {
+  margin-left: auto;
+  padding: 0.35em 0.9em;
+  border-radius: 100px;
+  background: var(--amber);
+  color: var(--ink);
+  font-size: 0.8em;
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
