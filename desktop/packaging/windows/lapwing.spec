@@ -15,7 +15,7 @@ for pkg in ("livekit", "certifi", "segno", "pystray", "comtypes", "dxcam", "soun
 datas += collect_data_files("litellm") + collect_data_files("deskpilot_agent")
 # litellm and keyring load providers/backends by name at runtime; the proxy server isn't used
 hidden += collect_submodules("litellm", filter=lambda n: ".proxy" not in n and "enterprise" not in n)
-hidden += collect_submodules("keyring") + collect_submodules("deskpilot_agent") + ["tiktoken_ext.openai_public"]
+hidden += collect_submodules("keyring") + collect_submodules("send2trash") + collect_submodules("deskpilot_agent") + ["tiktoken_ext.openai_public"]
 
 a = Analysis(
     [str(HERE / "entry.py")],

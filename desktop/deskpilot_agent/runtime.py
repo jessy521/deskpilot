@@ -8,6 +8,7 @@ from . import policy
 from .agent.llm import build_router
 from .agent.loop import Agent
 from .approvals import ApprovalBroker
+from .browse import FileBrowser
 from .clipboard import ClipboardSync
 from .config import Settings, device_token
 from .connection.journal import Journal
@@ -33,6 +34,7 @@ def _warm_discovery() -> None:
 
 # What a paused phone may not do (it may still connect, catch up and see its rules)
 PAUSED_REFUSES = {"chat.user", "stream.start", "clipboard.set", "clipboard.get", "voice.transcribe",
+                  "fs.places", "fs.list", "fs.get", "fs.mkdir", "fs.rename", "fs.trash",
                   "system.lock", "system.wake", "approval.response", "curtain.set"}
 PAUSED_MESSAGE = ("This phone is paused by the permission rules on the computer after repeated blocked actions. "
                   "Someone at the computer can resume it in Lapwing → Permissions.")
@@ -77,7 +79,9 @@ class Runtime:
         self.journal = Journal(self.link.send, lambda: self.approvals.pending_requests())
         send = self.journal.send
         self.clipboard = ClipboardSync(self.link.send, settings.clipboard_sync)
-        self.transfers = FileTransfers(self.link.send)  # files both ways; the agent can send files to the phone
+        # files both ways; the agent can send files to the phone; uploads into a folder the file browser shows
+        self.transfers = FileTransfers(self.link.send, settings=settings)
+        self.browser = FileBrowser(settings, self.link.send, self.transfers)  # fs.*: folders, straight from disk
         self._bg: set[asyncio.Task] = set()
         self._phones_online = -1
         self.approvals = ApprovalBroker(send, settings.approval_timeout_s)
@@ -137,6 +141,9 @@ class Runtime:
             case t if t.startswith("file."):
                 if phone:
                     await self.transfers.handle(t, p, sid, phone)
+            case t if t.startswith("fs."):
+                if phone:
+                    self._bg_task(self.browser.handle(t, p, sid, phone))  # a download takes a while
             case "clipboard.set" | "clipboard.get":
                 if phone:
                     await self.clipboard.handle(t, p, sid, phone)

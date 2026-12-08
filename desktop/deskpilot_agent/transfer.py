@@ -108,9 +108,10 @@ class _Download:  # computer → phone
 
 
 class FileTransfers:
-    def __init__(self, send: Send, folder: Path | None = None):
+    def __init__(self, send: Send, folder: Path | None = None, settings: Any = None):
         self._send = send
         self.folder = folder
+        self.settings = settings  # for uploads into a chosen folder (browse.check); None: only the inbox
         self._up: dict[str, _Upload] = {}
         self._down: dict[str, _Download] = {}
         self._reaper: asyncio.Task | None = None
@@ -167,12 +168,25 @@ class FileTransfers:
         folder = self.folder or inbox()
         from . import policy
 
-        try:
-            policy.require(folder.resolve(), "write", phone, explicit=True)
-        except PermissionError:
-            await self._reply("file.reject", {"id": fid, "error": "This phone isn't allowed to save files on the "
-                                              "computer (permission rules on the computer)."}, sid, phone)
-            return
+        if p.get("dir") and self.settings is not None:  # the file browser: into the folder it shows
+            from .browse import BrowseError, check
+
+            try:
+                folder = await asyncio.to_thread(check, self.settings, str(p["dir"]), "write", phone)
+            except BrowseError as e:
+                await self._reply("file.reject", {"id": fid, "error": str(e)}, sid, phone)
+                return
+            if not folder.is_dir():
+                await self._reply("file.reject", {"id": fid, "error": "That folder isn't there any more."}, sid,
+                                  phone)
+                return
+        else:
+            try:
+                policy.require(folder.resolve(), "write", phone, explicit=True)
+            except PermissionError:
+                await self._reply("file.reject", {"id": fid, "error": "This phone isn't allowed to save files on "
+                                                  "the computer (permission rules on the computer)."}, sid, phone)
+                return
         try:
             folder.mkdir(parents=True, exist_ok=True)
             tmp = folder / f".{name}.{fid[:8]}.part"
@@ -231,6 +245,9 @@ class FileTransfers:
         u.tmp.rename(final)
         shown = str(final).replace(str(Path.home()), "~", 1)
         log.info("file: saved %s (%s)", shown, human(u.size))
+        from .approvals import audit
+
+        audit({"file": "received", "phone": phone, "path": str(final), "size": u.size})
         await self._reply("file.saved", {"id": fid, "name": final.name, "path": shown, "size": u.size}, sid, phone)
 
     def _abort_upload(self, fid: str, why: str) -> None:

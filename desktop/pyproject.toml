@@ -37,6 +37,7 @@ dependencies = [
   "cryptography>=43",     # end-to-end encryption between phone and laptop (X25519, HKDF, AES-GCM)
   "segno>=1.6",           # QR code for pairing (terminal)
   "mcp>=2.3",             # MCP client: tools from the user's MCP servers (see docs/MCP.md)
+  "send2trash>=1.8",      # the file browser's Move to Trash (Mac Trash, Windows Recycle Bin)
 ]
 
 [project.optional-dependencies]
