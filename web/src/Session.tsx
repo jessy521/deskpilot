@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { devices, liveKitToken, socketUrl } from './api'
 import { go } from './App'
 import { ApprovalDialog, ChatPanel, PermissionsDialog, Toast } from './Chat'
+import { BrowseClient } from './browse'
 import { FileTransfers } from './files'
+import { FilesPanel } from './FilesPanel'
 import { type GuestSession, guestLiveKitToken, guestSocketUrl, inviteAlive } from './guest'
 import { PairKeys } from './e2ee'
 import { clipboardShortcut, isDrag, isMacPlatform, keyEvent, LOCKED_KEYS, ScrollSum, systemShortcuts, toFrame, wheelPixels } from './input'
@@ -20,6 +22,7 @@ import { computerKeys, forgetComputer, identity, saveThumb } from './store'
 
 const SOUND = 'lapwing.sound'
 const CHAT = 'lapwing.chatOpen'
+const FILES = 'lapwing.filesOpen'
 const ZOOM = 'lapwing.zoomActual'
 const EXACT = 'lapwing.exactKeys'
 const HIDDEN_STOP_MS = 60_000
@@ -82,7 +85,8 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
   const [actualSize, setActualSize] = useState(() => pref(ZOOM, false))
   const menuBox = useRef<HTMLDivElement>(null)
   const [isFull, setIsFull] = useState(false)
-  const [chatOpen, setChatOpen] = useState(() => pref(CHAT, true))
+  const [chatOpen, setChatOpen] = useState(() => pref(CHAT, true) && !pref(FILES, false))
+  const [filesOpen, setFilesOpen] = useState(() => pref(FILES, false)) // shares the chat's place: one at a time
   const [showRules, setShowRules] = useState(false)
 
   const videoEl = useRef<HTMLVideoElement>(null)
@@ -103,6 +107,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
   const [files] = useState(
     () => new FileTransfers((t, p) => void socket.current?.send(t, p), (f) => state.addFile(f), () => state.fileChanged()),
   )
+  const [browse] = useState(() => new BrowseClient((t, p) => void socket.current?.send(t, p)))
   const snap = useSyncExternalStore(state.subscribe, state.snapshot)
   useEffect(() => {
     state.onFile = (t, p) => files.handle(t, p)
@@ -297,6 +302,10 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
           setNote('This computer no longer knows this browser (it was removed there). Pair it again from Lapwing on the computer.')
         },
         onMessage: (m: Message) => {
+          if (m.type.startsWith('fs.')) {
+            browse.handle(m.type, m.payload) // the file browser's replies
+            return
+          }
           if (m.type !== 'stream.key' && m.type !== 'device.status') state.apply(m.type, m.payload)
           switch (m.type) {
             case 'stream.key': {
@@ -651,6 +660,16 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
   const toggleChat = () => {
     setChatOpen(!chatOpen)
     setPref(CHAT, !chatOpen)
+    if (!chatOpen && filesOpen) {
+      setFilesOpen(false)
+      setPref(FILES, false)
+    }
+  }
+  const toggleFiles = () => {
+    setFilesOpen(!filesOpen)
+    setPref(FILES, !filesOpen)
+    if (!filesOpen && chatOpen) setChatOpen(false) // (the chat's own pref stays: it comes back when Files closes)
+    if (filesOpen) setChatOpen(pref(CHAT, true))
   }
   // a guest whose invite names no apps only watches: no take-over button, no banner about it
   const watchOnly = !!guest && !guest.link.control
@@ -664,7 +683,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
   }
   const paired = !guest && phase !== 'unpaired' && phase !== 'loading'
 
-  shortcuts.current = { KeyF: () => void fullScreen(), KeyM: toggleSound, KeyZ: () => toggleZoom(), KeyK: () => toggleChat() }
+  shortcuts.current = { KeyF: () => void fullScreen(), KeyM: toggleSound, KeyZ: () => toggleZoom(), KeyK: () => toggleChat(), KeyE: () => toggleFiles() }
   const quality = phase === 'live' ? connection(sample) : 'unknown'
   const toggleZoom = () => {
     setActualSize(!actualSize)
@@ -738,6 +757,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
               <IconButton name="chat" label="Chat with the agent" onClick={toggleChat} on={chatOpen} />
               {snap.approval && <span className="badge" aria-label="Waiting for your OK" />}
             </span>
+            <IconButton name="folder" label="Files on the computer" onClick={toggleFiles} on={filesOpen} />
             <div className="menu-wrap" ref={menuBox}>
               <IconButton name="more" label="More" onClick={() => setMenu(!menu)} on={menu} />
               {menu && (
@@ -823,6 +843,9 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
             <div className="banner">This browser can't control this computer (its permission rules).</div>
           )}
         </div>
+        {paired && filesOpen && (
+          <FilesPanel deviceId={deviceId} browse={browse} files={files} state={state} onClose={toggleFiles} />
+        )}
         {paired && chatOpen && (
           <ChatPanel
             state={state}
@@ -847,6 +870,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
                 ['Ctrl+Alt+Shift+M', 'Sound on or off'],
                 ['Ctrl+Alt+Shift+Z', 'Fit to the window, or actual size'],
                 ['Ctrl+Alt+Shift+K', 'Show or hide the chat'],
+                ['Ctrl+Alt+Shift+E', 'Show or hide the files'],
                 [viewerIsMac ? '⌘C / ⌘V' : 'Ctrl+C / Ctrl+V', 'While controlling: copy there and paste here, and the other way'],
                 ['?', 'This list (when not controlling)'],
               ] as const

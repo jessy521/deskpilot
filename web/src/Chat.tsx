@@ -245,7 +245,7 @@ function Item({
   )
 }
 
-function FileCard({ f }: { f: FileItem }) {
+export function FileCard({ f }: { f: FileItem }) {
   const verb = f.toComputer ? 'To the computer' : 'From the computer'
   return (
     <div className={`file ${f.state}`}>

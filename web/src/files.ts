@@ -108,7 +108,8 @@ export class FileTransfers {
   }
 
   // ---- browser → computer ----
-  async sendFile(file: Blob & { name: string }): Promise<void> {
+  /** Into `dir` (the file browser's folder), else the computer's Downloads/Lapwing. */
+  async sendFile(file: Blob & { name: string }, dir?: string): Promise<void> {
     const id = crypto.randomUUID().replace(/-/g, '')
     const item: FileItem = { id, name: file.name, size: file.size, toComputer: true, progress: 0, state: 'waiting' }
     this.onNew(item)
@@ -132,7 +133,7 @@ export class FileTransfers {
     }
     this.up.set(id, up)
     try {
-      this.send('file.offer', { id, name: file.name, size: file.size })
+      this.send('file.offer', dir ? { id, name: file.name, size: file.size, dir } : { id, name: file.name, size: file.size })
       const answer = await timeout(up.acceptedP, FileTransfers.timeoutMs, 'the computer didn’t answer')
       if (answer !== true) return this.fail(item, `Not sent: ${answer}`)
       item.state = 'moving'

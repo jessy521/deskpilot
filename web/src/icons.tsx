@@ -37,6 +37,7 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   chat: <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />,
+  folder: <path d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3a1 1 0 0 0-1 1z" />,
   curtain: (
     <>
       <path d="M2 3h12v8H2zM6 14h4M8 11v3" />

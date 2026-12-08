@@ -127,6 +127,14 @@ by that browser's permission rules on the computer, and it can't touch phones or
 app doesn't have this weakness (its code is installed, not fetched). Give a browser only the access you
 need, and remove browsers you no longer use (Devices → Remove).
 
+### File browser
+
+The browser's Files panel lists, downloads, uploads, renames, makes folders and moves to the Trash directly,
+without the agent, and is held to exactly the same folder rules as the agent's file tools: names only at `view`,
+downloads at `read`, changes at `write`, Trash only with `delete` (never a permanent delete). Paths are resolved
+before the check (links and `..` can't step outside), the blocked folders stay off-limits, nothing is ever
+overwritten, and hidden folders don't appear. Refusals count toward pausing that browser.
+
 ### Invites (guests, no account)
 
 An invite lets one person watch this computer for 30 min, 1 h or 4 h, and use only the apps picked for it

@@ -49,6 +49,25 @@ Rules:
 - When several phones are connected to one device, every phone receives desktop → phone messages.
 - An `approval.request` with no response within 120 s counts as **denied**.
 
+## File browser
+
+A paired client looks through the computer's folders without the agent (`desktop/deskpilot_agent/browse.py`,
+`web/src/browse.ts`). Each request has a `req` id, the reply carries it back, and only the asking client gets it.
+Every path is checked against that client's folder rules, `allowed_roots` and `blocked_paths` (links and `..`
+resolved first); refusals count toward the automatic pause, and changes go to the audit log. Guests can't use it.
+
+| type | direction | payload |
+|---|---|---|
+| `fs.places` | client → desktop / back | `{req}` → `{req, places: [{name, path}]}` (starting folders) |
+| `fs.list` | client → desktop / back | `{req, path}` → `{req, path, parent, can: {read, write, delete}, entries: [{name, dir, size, mtime}], more}` (folders first, at most 1,000) |
+| `fs.get` | client → desktop | `{req, path}` → `fs.result`, then the file as `file.offer … file.done` (needs read) |
+| `fs.mkdir` / `fs.rename` | client → desktop | `{req, path, name}` → `fs.result {req, ok, error?, path?}` (needs write; never replaces) |
+| `fs.trash` | client → desktop | `{req, path}` → `fs.result` (needs write + delete; to the Trash / Recycle Bin) |
+| `fs.result` | desktop → client | `{req, ok, error?, path?}` |
+
+Uploads into a folder: `file.offer` gains `dir` (needs write there; a clashing name becomes `name (2)`); without
+`dir` files go to `~/Downloads/Lapwing` as before.
+
 ## Invites (guests)
 
 Someone without an account can watch the computer (and use only the apps the invite names) from a link made at
