@@ -38,8 +38,9 @@ All inside `e2ee.msg`, client → desktop, each with a `req` id; replies desktop
 | `fs.trash {req, path}` | move to the Trash / Recycle Bin | write + delete | `fs.result {req, ok, error?}` |
 
 Details:
-- **Places.** Full access: Home, Desktop, Documents, Downloads that exist, plus other drives on Windows
-  (`C:\`, `D:\`…). With rules: each folder a rule names at `view` or above, by its short name (`~/Work` → Work).
+- **Places.** Full access: Home, Desktop, Documents, Downloads that exist, plus any other folder in
+  `Settings.allowed_roots` (by default only Home, so no other drives). With rules: each folder a rule names at
+  `view` or above, by its short name (`~/Work` → Work), except folders inside another such folder.
 - **List.** Folders first, then files, by name (case-insensitive). At most 1,000 entries, `more: true` past
   that. Entries the rules hide aren't listed (as `ListDir` does: a hidden folder with an allowed folder inside
   it still is). Dotfiles are listed like any other name. `parent` is null at a place's top. `can` says what the
