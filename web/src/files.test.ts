@@ -70,6 +70,60 @@ describe('files', () => {
     expect(got.parts).toHaveLength(3)
   })
 
+  it('Cancel stops an upload and tells the computer', async () => {
+    const sent: string[] = []
+    const items: FileItem[] = []
+    let t!: FileTransfers
+    t = new FileTransfers((type, p) => {
+      sent.push(type)
+      if (type === 'file.offer') queueMicrotask(() => t.handle('file.accept', { id: p.id }))
+      if (type === 'file.chunk' && p.seq === 0) queueMicrotask(() => t.cancel(String(p.id)))
+    }, (f) => items.push(f), () => {})
+    await t.sendFile(Object.assign(new Blob([randomBytes(CHUNK * 40)]), { name: 'big.bin' }))
+    expect(items[0].state).toBe('failed')
+    expect(items[0].error).toBe('Cancelled.')
+    expect(sent).toContain('file.cancel')
+    expect(sent).not.toContain('file.done')
+    expect(sent.filter((x) => x === 'file.chunk').length).toBeLessThan(40)
+  })
+
+  it('waits while the socket still has a lot queued', async () => {
+    let queued = 10 * CHUNK
+    const chunks: number[] = []
+    let t!: FileTransfers
+    t = new FileTransfers(
+      (type, p) => {
+        if (type === 'file.offer') queueMicrotask(() => t.handle('file.accept', { id: p.id }))
+        if (type === 'file.chunk') {
+          chunks.push(Number(p.seq))
+          queueMicrotask(() => t.handle('file.ack', { id: p.id, seq: p.seq }))
+        }
+        if (type === 'file.done') queueMicrotask(() => t.handle('file.saved', { id: p.id }))
+      },
+      () => {},
+      () => {},
+      () => queued,
+    )
+    const done = t.sendFile(Object.assign(new Blob([randomBytes(CHUNK * 2)]), { name: 'a.bin' }))
+    await new Promise((r) => setTimeout(r, 80))
+    expect(chunks).toHaveLength(0)
+    queued = 0
+    await done
+    expect(chunks).toEqual([0, 1])
+  })
+
+  it('cancels a download from the computer', () => {
+    const sent: string[] = []
+    const items: FileItem[] = []
+    const t = new FileTransfers((type) => { sent.push(type) }, (f) => items.push(f), () => {})
+    t.handle('file.offer', { id: 'd1', name: 'x.bin', size: 1000 })
+    t.cancel('d1')
+    expect(items[0].error).toBe('Cancelled.')
+    expect(sent).toEqual(['file.accept', 'file.cancel'])
+    t.handle('file.chunk', { id: 'd1', seq: 0, data: btoa('x') }) // ignored now
+    expect(sent).toHaveLength(2)
+  })
+
   it('refused by the computer (its rules)', async () => {
     const items: FileItem[] = []
     let t!: FileTransfers
@@ -84,7 +138,7 @@ describe('files', () => {
   it('receives a file from the computer, checks it and offers it to save', async () => {
     const sent: [string, Record<string, unknown>][] = []
     const items: FileItem[] = []
-    const t = new FileTransfers((type, p) => sent.push([type, p]), (f) => items.push(f), () => {})
+    const t = new FileTransfers((type, p) => { sent.push([type, p]) }, (f) => items.push(f), () => {})
     const data = randomBytes(CHUNK + 10)
     const b64 = (u: Uint8Array) => { let x = ''; for (const c of u) x += String.fromCharCode(c); return btoa(x) }
     t.handle('file.offer', { id: 'f1', name: '../../evil/notes.txt', size: data.length })
@@ -102,7 +156,7 @@ describe('files', () => {
   it('a damaged file is refused', async () => {
     const sent: [string, Record<string, unknown>][] = []
     const items: FileItem[] = []
-    const t = new FileTransfers((type, p) => sent.push([type, p]), (f) => items.push(f), () => {})
+    const t = new FileTransfers((type, p) => { sent.push([type, p]) }, (f) => items.push(f), () => {})
     t.handle('file.offer', { id: 'f2', name: 'a.bin', size: 3 })
     t.handle('file.chunk', { id: 'f2', seq: 0, data: btoa('abc') })
     t.handle('file.done', { id: 'f2', sha256: '00' })

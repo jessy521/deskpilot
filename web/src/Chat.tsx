@@ -132,7 +132,7 @@ export function ChatPanel({
           </p>
         )}
         {snap.timeline.map((item) => (
-          <Item key={item.id} item={item} state={state} canTakeOver={allows(snap.policy, 'take_over')} onTakeControl={onTakeControl} />
+          <Item key={item.id} item={item} state={state} files={files} canTakeOver={allows(snap.policy, 'take_over')} onTakeControl={onTakeControl} />
         ))}
       </div>
       {snap.policy.paused ? (
@@ -201,11 +201,13 @@ function statusText(state: string, detail: string): string {
 function Item({
   item,
   state,
+  files,
   canTakeOver,
   onTakeControl,
 }: {
   item: TimelineItem
   state: SessionState
+  files: FileTransfers
   canTakeOver: boolean
   onTakeControl: () => void
 }) {
@@ -218,7 +220,7 @@ function Item({
       </div>
     )
   }
-  if (item.kind === 'file') return <FileCard f={item.file} />
+  if (item.kind === 'file') return <FileCard f={item.file} onCancel={() => files.cancel(item.file.id)} />
   return (
     <div className={`msg ${item.sender}`}>
       {/* the agent writes Markdown (bold, lists, code): render it, like the phone app, instead of showing raw ** */}
@@ -245,7 +247,8 @@ function Item({
   )
 }
 
-export function FileCard({ f }: { f: FileItem }) {
+/** One transfer; `onCancel` adds a Cancel button while it's still moving. */
+export function FileCard({ f, onCancel }: { f: FileItem; onCancel?: () => void }) {
   const verb = f.toComputer ? 'To the computer' : 'From the computer'
   return (
     <div className={`file ${f.state}`}>
@@ -253,7 +256,14 @@ export function FileCard({ f }: { f: FileItem }) {
         {f.toComputer ? '↑' : '↓'} {f.name} <span className="muted small">{humanSize(f.size)}</span>
       </div>
       {f.state === 'moving' || f.state === 'waiting' ? (
-        <progress max={1} value={f.progress} />
+        <div className="file-progress">
+          <progress max={1} value={f.progress} />
+          {onCancel && (
+            <button className="link small" onClick={onCancel} title="Stop this transfer">
+              Cancel
+            </button>
+          )}
+        </div>
       ) : f.state === 'failed' ? (
         <div className="error small">{f.error}</div>
       ) : f.toComputer ? (

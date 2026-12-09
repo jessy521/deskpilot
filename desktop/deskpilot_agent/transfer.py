@@ -38,7 +38,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 CHUNK = 128 * 1024
-WINDOW = 4
+WINDOW = 16  # ~2 MB in flight: the relay is ~0.3 s away each way, so a small window caps the speed
 MAX_BYTES = 200 * 1024 * 1024
 IDLE_TIMEOUT_S = 120  # an upload with no chunk for this long is abandoned
 RESEND_S = 10  # no new ack for this long: send the unacked chunks again

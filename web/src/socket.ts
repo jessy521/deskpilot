@@ -44,6 +44,7 @@ export const envelope = (type: string, payload: Record<string, unknown>, session
 export const backoffMs = (attempt: number) => Math.min(MAX_BACKOFF_MS, 1000 * 2 ** attempt)
 
 type WsLike = Pick<WebSocket, 'send' | 'close'> & {
+  bufferedAmount?: number
   onopen: ((e: Event) => void) | null
   onmessage: ((e: MessageEvent) => void) | null
   onclose: ((e: CloseEvent) => void) | null
@@ -71,6 +72,11 @@ export class ControlSocket {
     this.keys = keys
     this.ev = ev
     this.open = open
+  }
+
+  /** Bytes handed to the socket but not sent yet (big uploads wait for this to drain). */
+  get buffered(): number {
+    return this.ws?.bufferedAmount ?? 0
   }
 
   connect() {

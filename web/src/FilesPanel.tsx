@@ -11,6 +11,7 @@ import { Dialog } from './Dialog'
 import { type FileTransfers, humanSize } from './files'
 
 const LAST = 'lapwing.files.last' // the folder open last time, per computer
+const REFRESH_MS = 5000
 
 export function FilesPanel({
   deviceId,
@@ -39,23 +40,39 @@ export function FilesPanel({
   const paused = snap.policy.paused
 
   const open = useCallback(
-    async (path: string) => {
-      setBusy(true)
-      setError('')
-      setMenuFor(null)
+    async (path: string, quiet = false) => {
+      if (!quiet) {
+        setBusy(true)
+        setError('')
+        setMenuFor(null)
+      }
       try {
         const l = await browse.list(path)
         setListing(l)
         localStorage.setItem(`${LAST}.${deviceId}`, l.path)
       } catch (e) {
-        setError((e as Error).message)
+        if (!quiet) setError((e as Error).message)
       } finally {
-        setBusy(false)
+        if (!quiet) setBusy(false)
       }
     },
     [browse, deviceId],
   )
   const reload = () => listing && void open(listing.path)
+
+  // changes made at the computer show up by themselves: look again every few seconds while this tab is in view
+  const here = listing?.path
+  const idle = !ask && !menuFor && !busy
+  useEffect(() => {
+    if (!here || !idle) return
+    const look = () => document.visibilityState === 'visible' && void open(here, true)
+    const t = setInterval(look, REFRESH_MS)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [here, idle, open])
 
   useEffect(() => {
     let gone = false
@@ -152,6 +169,9 @@ export function FilesPanel({
             </button>
           </>
         )}
+        <button onClick={reload} disabled={!listing || busy} title="Refresh" aria-label="Refresh">
+          ↻
+        </button>
         <button onClick={onClose} title="Hide the files">
           ✕
         </button>
@@ -231,7 +251,7 @@ export function FilesPanel({
       {transfers.length > 0 && (
         <div className="file-transfers">
           {transfers.slice(-3).map((f) => (
-            <FileCard key={f.id} f={f} />
+            <FileCard key={f.id} f={f} onCancel={() => files.cancel(f.id)} />
           ))}
         </div>
       )}

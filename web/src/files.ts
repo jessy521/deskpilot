@@ -1,7 +1,8 @@
 /**
  * Files to and from the computer over the encrypted control channel, the same protocol as the phone
  * (mobile/lib/features/chat/file_transfer.dart, desktop transfer.py): 128 KB chunks, each acknowledged, at
- * most WINDOW unacknowledged; chunks lost on the way are sent again when acks stop; `done` carries the
+ * most WINDOW unacknowledged (and never more than HIGH_WATER waiting in the browser's socket, so chat, the screen
+ * and pings still get through during a big upload); chunks lost on the way are sent again when acks stop; `done` carries the
  * SHA-256 and the receiver checks it.
  *
  * Browser → computer: saved in ~/Downloads/Lapwing there (if the rules allow). Computer → browser (asked of
@@ -23,7 +24,8 @@ export interface FileItem {
 }
 
 export const CHUNK = 128 * 1024
-export const WINDOW = 4
+export const WINDOW = 16 // ~2 MB in flight: the relay is ~0.3 s away each way, so a small window caps the speed
+export const HIGH_WATER = 512 * 1024
 export const MAX_BYTES = 200 * 1024 * 1024
 
 export function humanSize(n: number): string {
@@ -80,7 +82,9 @@ interface Down {
   chain: Promise<void>
 }
 
-type Send = (type: string, payload: Record<string, unknown>) => void
+type Send = (type: string, payload: Record<string, unknown>) => void | Promise<void>
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const timeout = <T>(p: Promise<T>, ms: number, fallback: T) =>
   Promise.race([p, new Promise<T>((r) => setTimeout(() => r(fallback), ms))])
@@ -94,11 +98,32 @@ export class FileTransfers {
   private send: Send
   private onNew: (f: FileItem) => void
   private changed: () => void
+  private queued: () => number
 
-  constructor(send: Send, onNew: (f: FileItem) => void, changed: () => void) {
+  /** `queued`: bytes still waiting in the socket (WebSocket.bufferedAmount), to pace big uploads. */
+  constructor(send: Send, onNew: (f: FileItem) => void, changed: () => void, queued: () => number = () => 0) {
     this.send = send
     this.onNew = onNew
     this.changed = changed
+    this.queued = queued
+  }
+
+  /** Stop a transfer that's still moving, either way; the computer is told and drops what it has. */
+  cancel(id: string) {
+    const up = this.up.get(id)
+    if (up && !up.resultDone) {
+      void this.send('file.cancel', { id })
+      up.result({ ok: false, error: 'Cancelled.' })
+      up.accepted('cancelled')
+      up.wake()
+      return
+    }
+    const d = this.down.get(id)
+    if (d) {
+      this.down.delete(id)
+      void this.send('file.cancel', { id })
+      this.fail(d.item, 'Cancelled.')
+    }
   }
 
   private fail(item: FileItem, why: string) {
@@ -146,8 +171,10 @@ export class FileTransfers {
         const before = up.acked
         if (next <= up.acked) next = up.acked + 1
         while (next < total && next - up.acked <= WINDOW) {
+          while (this.queued() > HIGH_WATER && !up.resultDone) await sleep(25)
+          if (up.resultDone) break
           const part = new Uint8Array(await file.slice(next * CHUNK, (next + 1) * CHUNK).arrayBuffer())
-          this.send('file.chunk', { id, seq: next, data: b64(part) })
+          await this.send('file.chunk', { id, seq: next, data: b64(part) })
           next++
         }
         await timeout(acked, FileTransfers.resendAfterMs, undefined)

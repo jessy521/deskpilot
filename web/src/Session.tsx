@@ -105,7 +105,13 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
   // chat, approvals, files, clipboard and rules (everything but the screen) — see session.ts, files.ts
   const [state] = useState(() => new SessionState((t, p) => void socket.current?.send(t, p)))
   const [files] = useState(
-    () => new FileTransfers((t, p) => void socket.current?.send(t, p), (f) => state.addFile(f), () => state.fileChanged()),
+    () =>
+      new FileTransfers(
+        (t, p) => socket.current?.send(t, p),
+        (f) => state.addFile(f),
+        () => state.fileChanged(),
+        () => socket.current?.buffered ?? 0,
+      ),
   )
   const [browse] = useState(() => new BrowseClient((t, p) => void socket.current?.send(t, p)))
   const snap = useSyncExternalStore(state.subscribe, state.snapshot)

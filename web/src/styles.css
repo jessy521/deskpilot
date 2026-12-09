@@ -265,6 +265,8 @@ h1.brand { font-size: 22px; margin: 0 0 6px; }
 .tool.bad .mark { color: var(--bad); }
 .file { background: var(--bubble); border-radius: 12px; padding: 8px 11px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
 .file progress { width: 100%; accent-color: var(--accent); }
+.file-progress { display: flex; align-items: center; gap: 8px; }
+.file-progress button { flex: none; padding: 0; }
 .file .button { align-self: flex-start; text-decoration: none; border-radius: 6px; padding: 3px 12px; font-size: 13px;
   background: var(--accent); color: #fff; }
 .composer { display: flex; gap: 6px; align-items: flex-end; padding: 8px; border-top: .5px solid var(--sep); }
