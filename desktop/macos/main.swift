@@ -199,8 +199,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: agent process
 
+    /// A developer build names the checkout's agent (DPAgentPath, see build.sh); the downloadable app
+    /// carries its own in Contents/Resources/agent (see packaging/macos/build.sh).
     private func agentPath() -> String? {
-        Bundle.main.object(forInfoDictionaryKey: "DPAgentPath") as? String
+        if let dev = Bundle.main.object(forInfoDictionaryKey: "DPAgentPath") as? String { return dev }
+        let bundled = Bundle.main.resourceURL?.appendingPathComponent("agent/lapwing").path
+        return bundled.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
     }
 
     private func openLogFile() {
@@ -510,7 +514,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The control panel (desktop/panel, Electron) from the same checkout as the agent:
     /// <desktop>/.venv/bin/lapwing → <desktop>/panel. A panel already open just shows the page.
+    /// The downloadable app carries the panel as Contents/Resources/Lapwing Panel.app.
     private func launchPanel(page: String?) {
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("Lapwing Panel.app"),
+           FileManager.default.fileExists(atPath: bundled.path) {
+            let p = Process()
+            p.executableURL = bundled.appendingPathComponent("Contents/MacOS/Electron")
+            p.arguments = page.map { ["--page=\($0)"] } ?? []
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try? p.run()
+            return
+        }
         guard let agent = agentPath() else { return }
         let desktop = URL(fileURLWithPath: agent).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()

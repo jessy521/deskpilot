@@ -10,8 +10,12 @@ const os = require('node:os');
 const DESKTOP = path.resolve(__dirname, '..');
 // Installed on Windows, the panel lives in <Lapwing>\panel and the bridge is <Lapwing>\lapwing-cli.exe panel-api.
 // From the repo it's the agent's venv Python.
-const INSTALLED_CLI = path.join(path.dirname(process.execPath), '..', 'lapwing-cli.exe');
-const BRIDGE = app.isPackaged && fs.existsSync(INSTALLED_CLI)
+// On the Mac it is Lapwing.app/Contents/Resources/Lapwing Panel.app, next to Resources/agent/lapwing.
+const INSTALLED_CLI = process.platform === 'darwin'
+  ? path.join(path.dirname(process.execPath), '..', '..', '..', 'agent', 'lapwing')
+  : path.join(path.dirname(process.execPath), '..', 'lapwing-cli.exe');
+// (the Mac panel keeps Electron's executable name, so app.isPackaged is false there: the path alone decides)
+const BRIDGE = (app.isPackaged || process.platform === 'darwin') && fs.existsSync(INSTALLED_CLI)
   ? { exe: INSTALLED_CLI, args: ['panel-api'], cwd: path.dirname(INSTALLED_CLI) }
   : {
     exe: process.env.LAPWING_PYTHON ||
