@@ -133,6 +133,11 @@ export const transcript = (offerId: string, laptopPub: Uint8Array, clientPub: Ui
 export const claimMac = (secret: Uint8Array, offerId: string, laptopPub: Uint8Array, clientPub: Uint8Array) =>
   hmacSha256(secret, concat(te.encode('claim|'), transcript(offerId, laptopPub, clientPub)))
 
+/** The computer's proof, for a browser the phone added: made with the secret from this browser's own QR, which
+ * reached the computer only through the phone's encrypted channel (the server never sees it). */
+export const introMac = (secret: Uint8Array, requestId: string, laptopPub: Uint8Array, browserPub: Uint8Array) =>
+  hmacSha256(secret, concat(te.encode('intro|'), transcript(requestId, laptopPub, browserPub)))
+
 export async function pairKey(
   shared: Uint8Array,
   secret: Uint8Array,

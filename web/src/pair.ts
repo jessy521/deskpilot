@@ -4,8 +4,8 @@
  * Everything after # stays in the browser: the secret and the computer's key never reach the server.
  * Same protocol as the phone (mobile/lib/core/pairing.dart).
  */
-import { claimPairing } from './api'
-import { b64e, b64ud, channelKeys, claimMac, pairKey, x25519Shared } from './e2ee'
+import { claimPairing, type IntroAnswer } from './api'
+import { b64e, b64ud, b64ue, channelKeys, claimMac, introMac, pairKey, x25519Shared } from './e2ee'
 import { identity, saveComputer } from './store'
 
 export interface PairingLink {
@@ -104,4 +104,37 @@ export async function pairWith(link: PairingLink): Promise<{ deviceId: string; n
   await saveComputer(res.device_id, { keys: await channelKeys(key), name: res.name || link.laptopName })
   key.fill(0)
   return { deviceId: res.device_id, name: res.name || link.laptopName }
+}
+
+// ---- pairing with the phone (docs/superpowers/specs/2026-12-09-pair-browser-with-phone-design.md) ----
+
+/** What this browser's QR says: the mailbox, this browser's public key, a fresh secret and its name. */
+export function introLink(server: string, requestId: string, pub: Uint8Array, secret: Uint8Array, name: string): string {
+  const q = new URLSearchParams({ v: '1', u: server, r: requestId, k: b64ue(pub), x: b64ue(secret), n: name })
+  return `lapwing://add-browser?${q.toString()}`
+}
+
+const equal = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
+
+/** A computer's answer: checks its proof (only something that had this QR's secret can make it), then keeps the
+ * channel keys exactly as pairing at the computer does. Throws if the proof doesn't check out. */
+export async function acceptIntro(answer: IntroAnswer, requestId: string, secret: Uint8Array): Promise<string> {
+  const me = await identity()
+  let laptopPub: Uint8Array
+  let mac: Uint8Array
+  try {
+    laptopPub = b64ud(answer.laptop_pub)
+    mac = b64ud(answer.mac)
+  } catch {
+    throw new Error('bad answer')
+  }
+  if (laptopPub.length !== 32 || !equal(mac, await introMac(secret, requestId, laptopPub, me.pub))) {
+    throw new Error(`${answer.name || 'A computer'}’s answer didn’t check out, so it was ignored.`)
+  }
+  const shared = await x25519Shared(me.priv, laptopPub)
+  const key = await pairKey(shared, secret, requestId, laptopPub, me.pub)
+  const name = answer.name || 'Computer'
+  await saveComputer(answer.device_id, { keys: await channelKeys(key), name })
+  key.fill(0)
+  return name
 }

@@ -1,11 +1,127 @@
 import { useEffect, useRef, useState } from 'react'
+import { renderSVG } from 'uqr'
+import { ApiError, createIntro, waitIntro } from './api'
 import { Dialog } from './Dialog'
-import { parsePairing, scannedPairing } from './pair'
+import { identity } from './store'
+import { acceptIntro, browserName, introLink, parsePairing, scannedPairing } from './pair'
 
 type Detector = new (o: object) => { detect(v: HTMLVideoElement): Promise<{ rawValue: string }[]> }
 
-/** Pair this browser with a computer: paste the link from its Lapwing panel, or scan the code with a camera. */
+/** Pair this browser with a computer: at the computer (its link or code), or by having the phone add it. */
 export function PairDialog({ onClose }: { onClose: () => void }) {
+  const [way, setWay] = useState<'computer' | 'phone'>('computer')
+  return (
+    <Dialog title="Pair with a computer" onClose={onClose}>
+      <div className="segmented pair-way" role="tablist">
+        <button role="tab" aria-selected={way === 'computer'} className={way === 'computer' ? 'on' : ''} onClick={() => setWay('computer')}>
+          At the computer
+        </button>
+        <button role="tab" aria-selected={way === 'phone'} className={way === 'phone' ? 'on' : ''} onClick={() => setWay('phone')}>
+          Use my phone
+        </button>
+      </div>
+      {way === 'computer' ? <AtTheComputer onClose={onClose} /> : <WithPhone onClose={onClose} />}
+    </Dialog>
+  )
+}
+
+/** The phone vouches for this browser: it scans this QR and asks each of its computers to add it
+ * (docs/superpowers/specs/2026-12-09-pair-browser-with-phone-design.md). The secret stays in this page. */
+function WithPhone({ onClose }: { onClose: () => void }) {
+  const [svg, setSvg] = useState('')
+  const [added, setAdded] = useState<string[]>([])
+  const [note, setNote] = useState('')
+  const [phase, setPhase] = useState<'starting' | 'waiting' | 'expired' | 'failed'>('starting')
+  const [round, setRound] = useState(0) // "Make a new code" starts again
+
+  useEffect(() => {
+    let gone = false
+    const secret = crypto.getRandomValues(new Uint8Array(16))
+    setPhase('starting')
+    setNote('')
+    ;(async () => {
+      try {
+        const me = await identity()
+        const { id } = await createIntro()
+        if (gone) return
+        const server = (import.meta.env.DEV && import.meta.env.VITE_LAPWING_SERVER) || location.origin
+        setSvg(renderSVG(introLink(server, id, me.pub, secret, browserName()), { border: 2 }))
+        setPhase('waiting')
+        let after = 0
+        while (!gone) {
+          let answers
+          try {
+            ;({ answers } = await waitIntro(id, after))
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 404) return setPhase('expired')
+            if (gone) return
+            await new Promise((r) => setTimeout(r, 3000)) // offline for a moment: keep waiting
+            continue
+          }
+          after += answers.length
+          for (const a of answers) {
+            try {
+              const name = await acceptIntro(a, id, secret)
+              if (!gone) setAdded((list) => (list.includes(name) ? list : [...list, name]))
+            } catch (e) {
+              if (!gone) setNote((e as Error).message)
+            }
+          }
+        }
+      } catch (e) {
+        if (!gone) {
+          setPhase('failed')
+          setNote((e as Error).message)
+        }
+      } finally {
+        secret.fill(0)
+      }
+    })()
+    return () => {
+      gone = true
+    }
+  }, [round])
+
+  return (
+    <>
+      <ol className="steps">
+        <li>
+          On your phone, open <strong>Lapwing</strong> → <strong>⋮</strong> → <strong>Add a browser</strong>.
+        </li>
+        <li>Scan this code, and choose the computers this browser may reach. It gets the same access as your phone.</li>
+      </ol>
+      {phase === 'waiting' && <div className="intro-qr" aria-label="Code for your phone" dangerouslySetInnerHTML={{ __html: svg }} />}
+      {phase === 'starting' && <p className="muted small">Making a code…</p>}
+      {phase === 'expired' && (
+        <p className="muted small">
+          The code expired.{' '}
+          <button className="link" onClick={() => setRound((n) => n + 1)}>
+            Make a new code
+          </button>
+        </p>
+      )}
+      {phase === 'failed' && <p className="error small">Couldn’t make a code: {note}</p>}
+      {phase !== 'failed' && note && <p className="error small">{note}</p>}
+      {added.length > 0 ? (
+        <p className="intro-added">✓ Paired with {added.join(', ')}</p>
+      ) : (
+        phase === 'waiting' && <p className="muted small">Waiting for your phone…</p>
+      )}
+      <div className="actions">
+        {added.length > 0 ? (
+          <button className="primary" onClick={() => location.assign('/app/')}>
+            Open my computers
+          </button>
+        ) : (
+          <button onClick={onClose}>Close</button>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** Paste the link from the computer's Lapwing panel, or scan its code with this computer's camera. */
+function AtTheComputer({ onClose }: { onClose: () => void }) {
   const [pasted, setPasted] = useState('')
   const [error, setError] = useState('')
   const [camera, setCamera] = useState(false)
@@ -23,7 +139,7 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog title="Pair with a computer" onClose={onClose}>
+    <>
       <ol className="steps">
         <li>
           On the computer, open <strong>Lapwing</strong> → <strong>Devices</strong> → <strong>Pair a browser…</strong> and choose
@@ -65,7 +181,7 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
       <div className="actions">
         <button onClick={onClose}>Close</button>
       </div>
-    </Dialog>
+    </>
   )
 }
 

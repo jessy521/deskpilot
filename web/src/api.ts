@@ -116,6 +116,21 @@ export const claimPairing = (offerId: string, claimToken: string, client: { pub:
     phone: client,
   })
 
+/** One computer's answer to this browser's "pair with my phone" code (relayed as-is by the server). */
+export interface IntroAnswer {
+  device_id: string
+  name: string
+  laptop_pub: string
+  mac: string
+}
+
+/** A mailbox for the computers the phone adds this browser to (10 minutes). */
+export const createIntro = () => call<{ id: string; expires_at: number }>('POST', '/api/pairing/requests')
+
+/** The answers after the first `after`; waits up to 25 s for one. A 404 means the code has expired. */
+export const waitIntro = (id: string, after: number) =>
+  call<{ answers: IntroAnswer[]; expires_at: number }>('GET', `/api/pairing/requests/${encodeURIComponent(id)}?after=${after}`)
+
 /** {url, token, room} for watching a computer's screen. */
 export const liveKitToken = (deviceId: string) =>
   call<{ url: string; token: string; room: string }>('POST', '/api/livekit/token', { device_id: deviceId })

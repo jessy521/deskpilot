@@ -191,6 +191,10 @@ h1.brand { font-size: 22px; margin: 0 0 6px; }
 .form { display: flex; flex-direction: column; gap: 10px; }
 .steps { margin: 0; padding-left: 18px; color: var(--text-2); display: flex; flex-direction: column; gap: 4px; }
 .paste { display: flex; gap: 8px; }
+.pair-way { align-self: flex-start; }
+.intro-qr { align-self: center; width: 220px; height: 220px; border-radius: 10px; overflow: hidden; background: #fff; }
+.intro-qr svg { display: block; width: 100%; height: 100%; }
+.intro-added { color: var(--ok, #30a46c); font-weight: 600; margin: 0; }
 .paste input { flex: 1; min-width: 0; }
 .scanner video { width: 100%; border-radius: 8px; background: #000; }
 .args { background: var(--content); border-radius: 8px; padding: 8px; font-family: var(--mono); font-size: 12px;
