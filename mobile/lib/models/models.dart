@@ -1,16 +1,22 @@
+import 'sleep_state.dart';
+
+export 'sleep_state.dart';
+
 class Device {
   final String id;
   final String name;
   final String os;
   final bool online;
+  final SleepState sleep;
 
-  Device({required this.id, required this.name, required this.os, required this.online});
+  Device({required this.id, required this.name, required this.os, required this.online, this.sleep = SleepState.none});
 
   factory Device.fromJson(Map<String, dynamic> j) => Device(
         id: j['id'] as String,
         name: j['name'] as String,
         os: j['os'] as String? ?? '',
         online: j['online'] as bool? ?? false,
+        sleep: SleepState.fromJson(j),
       );
 }
 

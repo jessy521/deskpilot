@@ -1,4 +1,4 @@
-"""CLI: lapwing setup | pair | phones | run | status | unpair"""
+"""CLI: lapwing setup | pair | phones | policy | run | status | unpair"""
 from __future__ import annotations
 
 import argparse
@@ -19,23 +19,180 @@ def cmd_pair(args: argparse.Namespace) -> None:
     run_cli(s, as_json=args.json)
 
 
+def _one_phone(phones: dict, want: str | None):
+    """The phone named by id prefix or name; with none given, the only paired phone."""
+    if not phones:
+        raise SystemExit("No phones paired. Run `lapwing pair`.")
+    if want is None:
+        if len(phones) == 1:
+            return next(iter(phones.values()))
+        raise SystemExit("Several phones are paired: say which with --phone (see `lapwing phones`).")
+    w = want.lower()
+    match = [p for p in phones.values() if p.id.lower().startswith(w) or p.name.lower() == w]
+    if len(match) != 1:
+        raise SystemExit(f"No single phone matches {want!r}. Run `lapwing phones` to list them.")
+    return match[0]
+
+
+def cmd_invite(args: argparse.Namespace) -> None:
+    """Make an invite link for someone to watch (and maybe use some apps of) this computer, list them, or stop."""
+    import time
+
+    from . import invites
+
+    s = Settings.load()
+    if args.stop:
+        targets = [i for i in invites.load() if args.stop in ("all", i.id)]
+        if not targets:
+            raise SystemExit(f"no invite {args.stop}")
+        for inv in targets:
+            invites.stop(s, inv.id)
+            print(f"Stopped {inv.id}" + (f" ({inv.guest_name} is out)" if inv.guest_name else ""))
+        return
+    if args.list:
+        live = [i for i in invites.load() if not i.expired]
+        for inv in live:
+            left = max(0, inv.expires - int(time.time())) // 60
+            who = f"{inv.guest_name} is in" if inv.guest_name else "not used yet"
+            print(f"{inv.id}  {left} min left  {who}  apps: {', '.join(inv.apps.values()) or 'watch only'}")
+        if not live:
+            print("No invites.")
+        return
+    apps = dict(_app_key(a) for a in args.control or [])
+    inv, link = invites.make(s, args.minutes, apps)
+    until = time.strftime("%H:%M", time.localtime(inv.expires))
+    print(f"Send this link to the person (it works for one person, until {until}):")
+    print(link)
+    print("When they open it, you'll be asked here to let them in. They can watch"
+          + (f" and use {', '.join(apps.values())}." if apps else ", not control anything."))
+    print(f"Stop it any time: lapwing invite --stop {inv.id}")
+
+
 def cmd_phones(args: argparse.Namespace) -> None:
-    from . import e2ee
+    from . import e2ee, policy
 
     phones = e2ee.load_phones()
     if args.remove:
-        want = args.remove.lower()
-        match = [p for p in phones.values() if p.id.lower().startswith(want) or p.name.lower() == want]
-        if len(match) != 1:
-            raise SystemExit(f"No single phone matches {args.remove!r}. Run `lapwing phones` to list them.")
-        del phones[match[0].id]
+        phone = _one_phone(phones, args.remove)
+        del phones[phone.id]
         e2ee.save_phones(phones)
-        print(f"Removed {match[0].name}. It can no longer reach this laptop (restart Lapwing to apply now).")
+        policy.forget(phone.id)
+        print(f"Removed {phone.name}. It can no longer reach this laptop (restart Lapwing to apply now).")
         return
     if not phones:
         print("No phones paired. Run `lapwing pair`.")
     for p in phones.values():
         print(f"{p.id}  {p.name}")
+
+
+def _shortcut_exe(lnk: str) -> str | None:
+    """Windows: the program a .lnk shortcut starts, as a rule key (spotify.exe)."""
+    from . import win
+
+    q = "'" + lnk.replace("'", "''") + "'"
+    code, out = win.powershell(f"(New-Object -ComObject WScript.Shell).CreateShortcut({q}).TargetPath")
+    exe = out.strip().rsplit("\\", 1)[-1].casefold()
+    return exe if code == 0 and exe.endswith(".exe") else None
+
+
+def _app_key(name: str) -> tuple[str, str]:
+    """What an app rule is stored under: the bundle id (macOS) or program (Windows) when the app can be
+    found, else its name; and the name people see."""
+    from . import appwin
+    from .osinfo import IS_WINDOWS
+    from .tools import discovery
+
+    ids = appwin.ids_for_name(name)
+    app = discovery.exact_app(name)
+    shown = app.name if app and app.kind == "app" else name
+    if IS_WINDOWS:
+        key = next((i for i in ids if i.endswith(".exe")), None)
+        if key is None and app is not None and app.path.lower().endswith(".lnk"):
+            key = _shortcut_exe(app.path)  # not running: the program its Start-menu shortcut opens
+    else:
+        key = next((i for i in ids if i.count(".") >= 2 and " " not in i), None)  # com.spotify.client
+    return key or name.strip().casefold(), shown
+
+
+def cmd_policy(args: argparse.Namespace) -> None:
+    """What each paired phone may see and change (see policy.py)."""
+    from . import e2ee, policy
+
+    def ask(why: str) -> bool:
+        if not sys.stdin.isatty():
+            return False
+        return input(f"{why}\nAllow? [y/N] ").strip().lower() in ("y", "yes")
+
+    def confirm(why: str) -> bool:
+        print(why)
+        return policy.confirm_local(why, ask)
+
+    phones = e2ee.load_phones()
+    try:
+        if args.action == "show":
+            if not phones:
+                print("No phones paired. Run `lapwing pair`.")
+            if policy.load_all() is None:
+                print("⚠ The rules file was changed outside Lapwing: every phone is locked out of all folders and "
+                      "apps. Set the rules again (e.g. `lapwing policy preset trusted`) or `lapwing policy reset`.\n")
+            for p in phones.values():
+                rules = policy.for_phone(p.id)
+                kind = "full access" if rules.unrestricted() else rules.preset
+                print(f"{p.name} ({p.id[:8]}): {kind}\n{policy.summary(rules)}")
+            return
+        if args.action == "reset":
+            if not phones and policy.load_all() == {}:
+                print("No rules set.")
+                return
+            if not confirm("Give every phone full access again"):
+                raise SystemExit("Not changed.")
+            policy.save_all({})
+            print("Every phone has full access again.")
+            return
+        phone = _one_phone(phones, args.phone)
+        current = policy.for_phone(phone.id)
+        # from full access, a first rule narrows one thing; the rest stays as it was (home: write + delete)
+        folders = {"~": policy.FULL} if current.full_access else dict(current.folders)
+        apps = dict(current.apps)
+        default = current.apps_default
+        levels = "|".join(policy.LEVELS)
+        if args.action == "preset":
+            if args.arg not in policy.presets():
+                raise SystemExit(f"Presets: {', '.join(policy.presets())}")
+            new = policy.presets()[args.arg]
+        else:
+            if args.action == "folder":
+                if not args.arg or args.level not in policy.LEVELS:
+                    raise SystemExit(f"Usage: lapwing policy folder PATH {{{levels}}} [--delete]")
+                folders = {k: r for k, r in folders.items() if policy._expand(k) != policy._expand(args.arg)}
+                folders[args.arg] = policy.FolderRule(level=args.level, delete=args.delete and args.level == "write")
+            elif args.action == "unset":
+                kept = {k: r for k, r in folders.items() if policy._expand(k) != policy._expand(args.arg or "")}
+                if len(kept) == len(folders):
+                    raise SystemExit(f"{args.arg} has no rule of its own.")
+                folders = kept
+            elif args.action == "app":
+                if not args.arg or args.level not in policy.LEVELS:
+                    raise SystemExit(f"Usage: lapwing policy app NAME {{{levels}}}")
+                key, name = _app_key(args.arg)
+                apps = {k: r for k, r in apps.items() if k.casefold() not in (key, args.arg.casefold())}
+                apps[key] = policy.AppRule(level=args.level, name=name)
+            elif args.action == "unset-app":
+                key, _ = _app_key(args.arg or "")
+                kept = {k: r for k, r in apps.items() if k.casefold() not in (key, (args.arg or "").casefold())}
+                if len(kept) == len(apps):
+                    raise SystemExit(f"{args.arg} has no rule of its own.")
+                apps = kept
+            else:  # apps-default
+                if args.arg not in policy.LEVELS:
+                    raise SystemExit(f"Usage: lapwing policy apps-default {{{levels}}}")
+                default = args.arg
+            new = policy.Policy(preset="custom", folders=folders, apps=apps, apps_default=default)
+        saved = policy.change(phone.id, new, confirm)
+    except policy.PolicyError as e:
+        raise SystemExit(str(e)) from None
+    print(f"{phone.name}: {'full access' if saved.unrestricted() else saved.preset}\n{policy.summary(saved)}")
+    print("Applies to the next request from the phone.")
 
 
 def cmd_run(_: argparse.Namespace) -> None:
@@ -252,9 +409,27 @@ def main() -> None:
     p.add_argument("--server", help="backend URL (saved for next time)")
     p.add_argument("--json", action="store_true", help="machine-readable output (used by the menu bar app)")
     p.set_defaults(fn=cmd_pair)
+    p = sub.add_parser("invite", help="a link for someone to watch this computer (you let them in here)")
+    p.add_argument("--minutes", type=int, default=60, choices=[30, 60, 240], help="how long the link works")
+    p.add_argument("--control", action="append", metavar="APP", help="an app they may use (repeat for more)")
+    p.add_argument("--list", action="store_true", help="the invites now open")
+    p.add_argument("--stop", metavar="ID|all", help="end an invite (and its guest's session)")
+    p.set_defaults(fn=cmd_invite)
     p = sub.add_parser("phones", help="list paired phones, or remove one")
     p.add_argument("--remove", metavar="ID_OR_NAME")
     p.set_defaults(fn=cmd_phones)
+    p = sub.add_parser("policy", help="what each paired phone may see and use (folder and app rules)",
+                       description="show | preset {owner,trusted,viewer,guest} | folder PATH LEVEL [--delete] | "
+                                   "unset PATH | app NAME LEVEL | unset-app NAME | apps-default LEVEL | reset. "
+                                   "Levels: none, view, read, write. Loosening needs Touch ID, or no phone "
+                                   "connected.")
+    p.add_argument("action", nargs="?", default="show",
+                   choices=["show", "preset", "folder", "unset", "app", "unset-app", "apps-default", "reset"])
+    p.add_argument("arg", nargs="?", help="preset name, folder path, app name, or the default app level")
+    p.add_argument("level", nargs="?", help="for folder and app: none, view, read or write")
+    p.add_argument("--delete", action="store_true", help="for folder ... write: also allow deleting")
+    p.add_argument("--phone", metavar="ID_OR_NAME", help="which phone (default: the only one)")
+    p.set_defaults(fn=cmd_policy)
     sub.add_parser("run", help="start the agent").set_defaults(fn=cmd_run)
     sub.add_parser("status").set_defaults(fn=cmd_status)
     sub.add_parser("check", help="test screen capture and the live screen step by step").set_defaults(fn=cmd_check)

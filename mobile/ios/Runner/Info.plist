@@ -33,6 +33,10 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Lapwing uses the camera only to scan the pairing QR code shown on your laptop.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Pick photos and videos to send to your laptop.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save photos and videos your laptop sent you.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Lapwing uses the microphone only while the mic button in the chat is on, to turn your voice into a message.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

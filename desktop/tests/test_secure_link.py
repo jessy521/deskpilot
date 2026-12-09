@@ -169,3 +169,62 @@ async def test_a_revoked_token_means_removed(monkeypatch):
     ch = ws_client.ControlChannel("https://backend.test", "old-token", lambda env: None)
     with pytest.raises(ws_client.Removed):
         await ch.run_forever()
+
+
+async def _pair_as(monkeypatch, kind, phones, rules=None):
+    """Runs pairing against a simulated backend; a client with a fresh key claims it. Returns (client, url)."""
+    monkeypatch.setattr(Settings, "save", lambda self: None)
+    laptop_priv = X25519PrivateKey.generate()
+    monkeypatch.setattr(e2ee, "load_identity", lambda create=True: laptop_priv)
+    monkeypatch.setattr(e2ee, "load_phones", lambda: dict(phones))
+    monkeypatch.setattr(e2ee, "save_phones", lambda p: (phones.clear(), phones.update(p)))
+    monkeypatch.setattr(pair, "set_secret", lambda k, v: None)
+    monkeypatch.setattr(pair, "device_token", lambda: "existing-device-token")
+    client_pub = e2ee.raw_pub(X25519PrivateKey.generate())
+    seen = {}
+
+    def on_qr(url, _exp):
+        seen["url"] = url
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/pairing/offer":
+            return httpx.Response(200, json={"offer_id": "off-2", "expires_at": "x"})
+        from urllib.parse import parse_qs, urlparse
+        u = urlparse(seen["url"])
+        q = {k: v[0] for k, v in parse_qs(u.fragment or u.query).items()}
+        mac = e2ee.claim_mac(e2ee.b64ud(q["x"]), "off-2", e2ee.b64ud(q["k"]), client_pub)
+        return httpx.Response(200, json={"status": "claimed", "device_id": "dev-1", "phone": {
+            "pub": e2ee.b64e(client_pub), "name": "Chrome on Windows", "mac": e2ee.b64e(mac)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        got = await pair.pair(Settings(server_url="https://backend.test", device_id="dev-1"), on_qr, http=http,
+                              kind=kind, rules=rules)
+    return got, seen["url"]
+
+
+def _phone(pid, kind="phone"):
+    return e2ee.Phone(id=pid, name=pid, pub="", key=e2ee.b64e(bytes(32)), added=0, kind=kind)
+
+
+async def test_a_browser_is_added_next_to_the_phone_with_the_rules_chosen_here(monkeypatch):
+    from deskpilot_agent import policy
+
+    phones = {"iphone": _phone("iphone")}
+    browser, url = await _pair_as(monkeypatch, "browser", phones, rules=policy.presets()["guest"])
+    assert set(phones) == {"iphone", browser.id} and phones[browser.id].kind == "browser"
+    assert policy.for_phone(browser.id).preset == "guest"
+    # a https link to the web app; the secret and the laptop's key only in the fragment (never sent)
+    assert url.startswith("https://backend.test/app/pair#")
+    before, frag = url.split("#", 1)
+    assert "x=" in frag and "k=" in frag and "x=" not in before and "?" not in before
+
+
+async def test_a_new_phone_replaces_the_old_phone_but_keeps_browsers(monkeypatch):
+    phones = {"old": _phone("old"), "chrome": _phone("chrome", "browser")}
+    new, url = await _pair_as(monkeypatch, "phone", phones)
+    assert set(phones) == {"chrome", new.id} and url.startswith("lapwing://pair?")
+
+
+def test_old_records_without_a_kind_are_phones():
+    rec = e2ee.Phone(**{"id": "a", "name": "iPhone", "pub": "", "key": "", "added": 0})
+    assert rec.kind == "phone"

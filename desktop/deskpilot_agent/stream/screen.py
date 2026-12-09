@@ -11,6 +11,7 @@ app running the agent (System Settings → Privacy & Security → Screen Recordi
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -34,6 +35,8 @@ STATE_TOPIC = "input_state"
 CONTROL_FPS = 30  # capture rate while the phone is driving, for responsive feedback
 MAX_BITRATE = 6_000_000  # bps ceiling; WebRTC's congestion control goes lower on slow links
 STATS_EVERY_S = 10  # log encoder stats (codec, hardware or not, fps, bitrate) this often
+AUDIO_RATE, AUDIO_CHANNELS = 48000, 2
+AUDIO_QUEUE = 25  # ~0.5 s of 20 ms buffers
 LEAVE_GRACE_S = 45  # keep streaming this long after the phone drops out of the room, so it can rejoin
 UNAVAILABLE_FPS = 1  # while the screen can't be captured (Windows lock screen): placeholder rate
 LOCK_SCREEN_FPS = 5  # while showing the Windows lock screen through the unlock helper
@@ -64,8 +67,11 @@ class _Grabber:
     Screen Recording permission prompt) can never freeze the agent's event loop — chat and approvals
     keep working. mss is used only from this one thread."""
 
-    def __init__(self, max_width: int, timeout_s: float = 3.0):
+    def __init__(self, max_width: int, timeout_s: float = 3.0,
+                 on_audio: Callable[[bytes, int], None] | None = None):
         self._ex = ThreadPoolExecutor(1, thread_name_prefix="screen-grab")
+        self.on_audio = on_audio  # the computer's sound, 48 kHz stereo 16-bit (None: no sound)
+        self.loopback = None  # Windows: winaudio.Loopback
         self.max_width = max_width
         self.timeout_s = timeout_s
         self.sct = None
@@ -77,6 +83,7 @@ class _Grabber:
         self.dxgi = None  # Windows: dxgi.DesktopCapture, the fast path (mss is the fallback)
         self._dxgi_ok = False  # Desktop Duplication worked once in this stream: worth retrying after a failure
         self._dxgi_retry = 0.0  # monotonic time of the next retry
+        self._hid: tuple = (None, None, None)  # last (frame, window layers, blacked-out frame)
 
     async def _call(self, fn):
         return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(self._ex, fn), self.timeout_s)
@@ -85,7 +92,7 @@ class _Grabber:
         """macOS: start ScreenCaptureKit capture (GPU-scaled, with the pointer, ~1 ms per frame)."""
         from . import sck
 
-        cap = sck.ScreenCapture(self.max_width, max_fps=CONTROL_FPS)
+        cap = sck.ScreenCapture(self.max_width, max_fps=CONTROL_FPS, on_audio=self.on_audio)
         try:
             cap.start(timeout=2.5)
         except sck.CaptureError as e:
@@ -120,6 +127,8 @@ class _Grabber:
             if dxgi.available() and await self._call(self._start_dxgi):
                 self.w, self.h = self.dxgi.w, self.dxgi.h  # sharper scaling than mss's whole steps
                 self._dxgi_ok = True
+            if self.on_audio is not None:
+                self._start_loopback()
         if _LEGACY_STALLED:
             self.use_screencapture()
 
@@ -167,7 +176,7 @@ class _Grabber:
             self.sck.stop()
             from . import sck
 
-            cap = sck.ScreenCapture(self.max_width, max_fps=CONTROL_FPS)
+            cap = sck.ScreenCapture(self.max_width, max_fps=CONTROL_FPS, on_audio=self.on_audio)
             try:
                 cap.start(timeout=2.0)
             except sck.CaptureError as e:
@@ -229,6 +238,30 @@ class _Grabber:
         return frame
 
     def _grab(self) -> bytes:
+        frame = self._grab_screen()
+        return frame if self.lock_view else self._hide(frame)
+
+    def _hide(self, frame: bytes) -> bytes:
+        """Black out windows of apps hidden from a paired phone (policy.py). Every phone watching sees the same
+        stream, so an app any phone may not see is hidden from all. Unchanged input gives the same object back,
+        so a still screen still costs nothing to send."""
+        from .. import appwin, policy
+
+        if not policy.screen_policies():
+            return frame
+        layers = appwin.hidden_layers(policy.screen_app_level)
+        if not layers:
+            return frame
+        if frame is self._hid[0] and layers == self._hid[1]:
+            return self._hid[2]
+        img = np.frombuffer(frame, np.uint8).reshape(self.h, self.w, 4).copy()
+        m = self.mon
+        appwin.black_out(img, layers, (m["left"], m["top"], m["width"], m["height"]))
+        out = img.tobytes()
+        self._hid = (frame, layers, out)
+        return out
+
+    def _grab_screen(self) -> bytes:
         if self.sck is not None:
             return self._grab_sck()
         if self.fallback:
@@ -289,7 +322,28 @@ class _Grabber:
     async def frame(self) -> bytes:
         return await self._call(self._grab)
 
+    @property
+    def has_audio(self) -> bool:
+        return self.on_audio is not None and (
+            (self.sck is not None and self.sck.on_audio is not None) or self.loopback is not None)
+
+    def _start_loopback(self) -> None:
+        """Windows: capture what the speakers play (WASAPI loopback)."""
+        from . import winaudio
+
+        if not winaudio.available():
+            log.info("screen capture: no computer sound (the soundcard package isn't installed)")
+            return
+        try:
+            self.loopback = winaudio.Loopback(self.on_audio)
+            self.loopback.start()
+        except Exception as e:  # no output device, driver trouble: stream without sound
+            log.warning("screen capture: no computer sound (%s)", e)
+            self.loopback = None
+
     def close(self) -> None:
+        if self.loopback is not None:
+            self.loopback.stop()
         if self.sck is not None:
             self.sck.stop()
         if self.dxgi is not None:
@@ -304,9 +358,39 @@ class _Grabber:
                 pass
 
 
-async def _log_stats(track: rtc.LocalVideoTrack) -> None:
+# A software H.264 encoder (OpenH264: Windows PCs whose GPU encoder WebRTC can't use, e.g. AMD) can't keep up with
+# a busy screen at 1920 px: on a Ryzen 5 3500U it took 30-55 ms a frame and fell to 3-8 fps ("limited by cpu").
+# WebRTC keeps a screen share's resolution whatever the degradation preference, so the stream itself steps down
+# to this width (2.25x fewer pixels) after two CPU-limited samples in a row, and remembers it for next time.
+SOFTWARE_MAX_WIDTH = 1280
+CPU_STRIKES = 2
+STREAM_STATE = os.path.join(os.path.expanduser("~"), ".deskpilot", "stream.json")
+
+
+def learned_width() -> int | None:
+    """The width an earlier stream settled on (its encoder couldn't keep up at full size), if any."""
+    try:
+        with open(STREAM_STATE) as f:
+            w = json.load(f).get("max_width")
+        return int(w) if w else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def remember_width(width: int) -> None:
+    try:
+        os.makedirs(os.path.dirname(STREAM_STATE), exist_ok=True)
+        with open(STREAM_STATE, "w") as f:
+            json.dump({"max_width": width}, f)
+    except OSError as e:
+        log.debug("screen stream: couldn't remember the width (%s)", e)
+
+
+async def _log_stats(track: rtc.LocalVideoTrack,
+                     on_sample: Callable[[bool, str], None] = lambda _hw, _limit: None) -> None:
     """Every STATS_EVERY_S, log what the encoder is really doing: which encoder (hardware or software),
-    resolution, fps, bitrate, encode time per frame and round-trip time. Ends with the track."""
+    resolution, fps, bitrate, encode time per frame and round-trip time; and tell on_sample(hardware, limit).
+    Ends with the track."""
     prev_bytes, prev_t = 0, None
     while True:
         await asyncio.sleep(STATS_EVERY_S)
@@ -332,18 +416,25 @@ async def _log_stats(track: rtc.LocalVideoTrack) -> None:
                  o.frame_width, o.frame_height, o.frames_per_second, kbps, enc_ms,
                  f", rtt {rtt * 1000:.0f} ms" if rtt else "",
                  f", limited by {limit}" if limit != "none" else "")
+        on_sample(bool(o.power_efficient_encoder), limit)
 
 
 class ScreenPublisher:
     def __init__(self, server_url: str, device_token: str, fps: int = 10, max_width: int = 1920,
-                 remote_control: bool = True,
+                 remote_control: bool = True, audio: bool = True,
                  phone_keys: Callable[[str], PairKeys | None] = lambda _pid: None,
-                 on_media_key: Callable[[str], None] = lambda _k: None):
+                 on_media_key: Callable[[str], None] = lambda _k: None,
+                 on_denied: Callable[[str | None, str], None] = lambda _p, _a: None):
         self.server_url = server_url.rstrip("/")
+        self.on_denied = on_denied  # take-over input the phone's rules refused (the agent counts these)
         self.device_token = device_token
         self.fps = fps
-        self.max_width = max_width
+        # a software encoder that couldn't keep up before: start at the width it settled on
+        learned = learned_width()
+        self.max_width = min(max_width, learned) if learned else max_width
+        self._cpu_strikes = 0
         self.remote_control = remote_control
+        self.audio = audio  # stream the computer's sound too
         # End-to-end encryption: video frames use a fresh random key per streaming session (sent to the
         # phones over their own encrypted channels by on_media_key); take-over input is sealed per phone.
         self.phone_keys = phone_keys
@@ -353,6 +444,17 @@ class ScreenPublisher:
         self._viewers = 0
         self._last_start = 0.0
         self._bg: set[asyncio.Task] = set()
+
+    def _on_sample(self, hardware: bool, limit: str) -> None:
+        """A software encoder limited by the CPU twice in a row: step down to SOFTWARE_MAX_WIDTH (once)."""
+        self._cpu_strikes = self._cpu_strikes + 1 if (not hardware and limit == "cpu") else 0
+        if self._cpu_strikes >= CPU_STRIKES and self.max_width > SOFTWARE_MAX_WIDTH:
+            self._cpu_strikes = 0
+            self.max_width = SOFTWARE_MAX_WIDTH
+            remember_width(SOFTWARE_MAX_WIDTH)
+            log.info("screen stream: the software encoder can't keep up at full size; continuing at %d px wide",
+                     SOFTWARE_MAX_WIDTH)
+            self.restart()
 
     @property
     def running(self) -> bool:
@@ -374,6 +476,23 @@ class ScreenPublisher:
         self._viewers = max(0, self._viewers - 1)
         if self._viewers == 0 and self._task:
             self._task.cancel()
+
+    @staticmethod
+    async def _publish_audio(room: rtc.Room, q: asyncio.Queue, tasks: list[asyncio.Task]):
+        """Send the computer's sound as a screen-share audio track (end-to-end encrypted like the video)."""
+        source = rtc.AudioSource(AUDIO_RATE, AUDIO_CHANNELS)
+        track = rtc.LocalAudioTrack.create_audio_track("screen-audio", source)
+        pub = await room.local_participant.publish_track(
+            track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO))
+
+        async def pump() -> None:
+            while True:
+                pcm, n = await q.get()
+                await source.capture_frame(rtc.AudioFrame(pcm, AUDIO_RATE, AUDIO_CHANNELS, n))
+
+        tasks.append(asyncio.create_task(pump()))
+        log.info("screen stream: sending the computer's sound too")
+        return pub
 
     async def _token(self) -> tuple[str, str]:
         async with httpx.AsyncClient(timeout=10) as c:
@@ -400,7 +519,21 @@ class ScreenPublisher:
         identities: dict[str, str] = {}  # phone id -> its LiveKit identity, learned from its input
         me = asyncio.current_task()
 
-        grabber = _Grabber(self.max_width)
+        # The computer's sound: captured on a capture thread, handed to the event loop, sent as a second track.
+        # A small queue that drops the oldest audio when it falls behind, so sound never lags far behind video.
+        loop = asyncio.get_running_loop()
+        audio_q: asyncio.Queue[tuple[bytes, int]] = asyncio.Queue(maxsize=AUDIO_QUEUE)
+
+        def _queue_audio(pcm: bytes, n: int) -> None:
+            if audio_q.full():
+                audio_q.get_nowait()
+            audio_q.put_nowait((pcm, n))
+
+        def on_audio(pcm: bytes, n: int) -> None:  # capture thread
+            with contextlib.suppress(RuntimeError):  # the loop closed while a buffer was on its way
+                loop.call_soon_threadsafe(_queue_audio, pcm, n)
+
+        grabber = _Grabber(self.max_width, on_audio=on_audio if self.audio else None)
         try:
             await grabber.open()
         except TimeoutError:
@@ -422,14 +555,19 @@ class ScreenPublisher:
                 self._spawn(room.local_participant.publish_data(data, reliable=True, topic=STATE_TOPIC,
                                                                 destination_identities=dest))
 
+        from .. import policy
+
         control = RemoteControl(Display(mon["left"], mon["top"], mon["width"], mon["height"]),
-                                enabled=self.remote_control, on_state=publish_state)
+                                enabled=self.remote_control, on_state=publish_state,
+                                guard=policy.input_blocked,  # each phone's app rules (see policy.py)
+                                on_blocked=self.on_denied)
 
         @room.on("data_received")
         def _on_data(packet: rtc.DataPacket) -> None:
-            # Only phones (tokens minted for the signed-in user) may drive the Mac.
+            # Only phones and browsers (tokens minted for the signed-in user) and guests let in at the computer
+            # (tokens for an invite) may drive it; and only with a key this computer knows (below).
             who = packet.participant.identity if packet.participant else ""
-            if packet.topic != INPUT_TOPIC or not who.startswith("phone-"):
+            if packet.topic != INPUT_TOPIC or not who.startswith(("phone-", "guest-")):
                 return
             try:  # input must be sealed by a paired phone; anything else is ignored
                 outer = json.loads(packet.data)
@@ -448,7 +586,7 @@ class ScreenPublisher:
                 return
             if event.get("t") in ("ctl", "hello"):
                 control.on_state = lambda st, p=pid: publish_state(st, only=p)
-            control.handle(json.dumps(event))
+            control.handle(json.dumps(event), pid)
 
         def forward_unlock(box: str) -> None:
             from ..unlock import INPUT_REPLIES
@@ -509,7 +647,8 @@ class ScreenPublisher:
                             reason[0] if reason else "?")
                 me.cancel()
 
-        pub = None
+        pub = audio_pub = None
+        audio_tasks: list[asyncio.Task] = []
         try:
             await room.connect(url, token, options)
             log.info("screen stream: connected to LiveKit room %s (end-to-end encrypted)", room.name)
@@ -529,7 +668,9 @@ class ScreenPublisher:
                 video_encoding=rtc.VideoEncoding(max_framerate=max(self.fps, CONTROL_FPS), max_bitrate=MAX_BITRATE),
             )
             pub = await room.local_participant.publish_track(track, opts)
-            self._spawn(_log_stats(track))
+            self._spawn(_log_stats(track, self._on_sample))
+            if grabber.has_audio:
+                audio_pub = await self._publish_audio(room, audio_q, audio_tasks)
             # phones ask for the screen size / control state with "hello" once they've joined
 
             last: bytes | None = None
@@ -584,6 +725,11 @@ class ScreenPublisher:
                 leave_timer.pop().cancel()
             control.stop()
             grabber.close()
+            for t in audio_tasks:
+                t.cancel()
+            if audio_pub is not None:
+                with contextlib.suppress(Exception):
+                    await room.local_participant.unpublish_track(audio_pub.sid)
             if pub is not None:
                 await room.local_participant.unpublish_track(pub.sid)
             await room.disconnect()

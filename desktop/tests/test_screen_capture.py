@@ -132,9 +132,71 @@ def test_locked_pc_uses_the_older_capture():
     assert g._grab() == bytes([7]) * 32
 
 
+def test_dxcam_access_loss_raises_instead_of_retrying_forever():
+    """dxcam 0.3 retries in a `while True` loop inside grab() while the lock screen is up, which froze the
+    capture thread (and the phone's view) until someone unlocked at the PC."""
+    from deskpilot_agent.stream import dxgi
+
+    class LoopingCam:  # dxcam's shape: grab() -> _acquire_new_frame() -> _recover_output() on access loss
+        def _recover_output(self):
+            raise AssertionError("dxcam's own recovery ran: it never returns while the PC is locked")
+
+        def grab(self):
+            self._recover_output()
+
+    cam = LoopingCam()
+    dxgi.no_self_recovery(cam)
+    with pytest.raises(dxgi.CaptureError, match="lost access"):
+        cam.grab()
+
+    cap = dxgi.DesktopCapture(4, 0, 0, 4, 2)
+    cap.cam = cam
+    with pytest.raises(dxgi.CaptureError):  # grab() passes it on: the grabber closes it and falls back
+        cap.grab()
+
+
 def test_dxgi_failure_falls_back_and_waits_before_retrying(monkeypatch):
     dx = FakeDXGI([RuntimeError("access lost")])
     g = _win_grabber(dx)
     assert g._grab() == bytes([7]) * 32  # this frame from mss
     assert dx.closed and g.dxgi is None and g._dxgi_retry > 0
     assert g._grab() == bytes([7]) * 32  # no retry yet (5 s back-off)
+
+
+def test_setup_from_source_runs_in_a_console_python(monkeypatch, tmp_path):
+    """Run from source with pythonw.exe (no console), the tray's "Set up…" must start python.exe, or the setup
+    window it opens can neither read input nor print."""
+    import sys
+
+    from deskpilot_agent import tray
+
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "pythonw.exe"))
+    assert tray.cli_command() == [str(tmp_path / "python.exe"), "-m", "deskpilot_agent"]
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
+    assert tray.cli_command()[0] == str(tmp_path / "python.exe")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "Lapwing.exe"))
+    assert tray.cli_command() == [str(tmp_path / "lapwing-cli.exe")]
+
+
+def test_a_software_encoder_that_cant_keep_up_steps_down_once_and_remembers(tmp_path, monkeypatch):
+    from deskpilot_agent.stream import screen
+
+    monkeypatch.setattr(screen, "STREAM_STATE", str(tmp_path / "stream.json"))
+    pub = screen.ScreenPublisher("https://x", "t", max_width=1920)
+    restarts = []
+    monkeypatch.setattr(pub, "restart", lambda: restarts.append(pub.max_width))
+    pub._on_sample(True, "cpu")      # hardware: never steps down
+    pub._on_sample(True, "cpu")
+    pub._on_sample(False, "cpu")     # software, once: not yet
+    pub._on_sample(False, "none")    # a good sample resets the count
+    pub._on_sample(False, "cpu")
+    assert restarts == [] and pub.max_width == 1920
+    pub._on_sample(False, "cpu")     # twice in a row
+    assert restarts == [1280] and pub.max_width == 1280
+    pub._on_sample(False, "cpu")
+    pub._on_sample(False, "cpu")
+    assert restarts == [1280]        # already down: no more restarts
+    assert screen.learned_width() == 1280
+    assert screen.ScreenPublisher("https://x", "t", max_width=1920).max_width == 1280  # next stream starts small

@@ -75,7 +75,8 @@ def overview(_: dict) -> dict:
         "device_id": s.device_id,
         "server_url": s.server_url,
         "computer": platform.node(),
-        "phones": [{"id": p.id, "name": p.name, "added": p.added} for p in e2ee.load_phones().values()],
+        "phones": [{"id": p.id, "name": p.name, "added": p.added, "kind": p.kind, "added_by": p.added_by_name}
+                   for p in e2ee.load_phones().values()],
         "primary_model": usable[0] if usable else None,
         "providers": providers,
         "mcp_servers": len(s.mcp_servers),
@@ -172,33 +173,169 @@ def test_model(args: dict) -> dict:
 def phones(_: dict) -> dict:
     from . import e2ee
 
-    return {"phones": [{"id": p.id, "name": p.name, "added": p.added} for p in e2ee.load_phones().values()]}
+    return {"phones": [{"id": p.id, "name": p.name, "added": p.added, "kind": p.kind, "added_by": p.added_by_name}
+                       for p in e2ee.load_phones().values()]}
 
 
 def remove_phone(args: dict) -> dict:
     from . import e2ee
 
     ps = e2ee.load_phones()
-    if ps.pop(str(args.get("id", "")), None) is None:
+    pid = str(args.get("id", ""))
+    if ps.pop(pid, None) is None:
         raise ValueError("no such phone")
     e2ee.save_phones(ps)
+    from . import policy
+
+    policy.forget(pid)
     return phones({})
 
 
-def pair(_: dict, emit: Callable[[dict], None]) -> dict:
-    """Streams {"event": "qr", "url", "svg", "expires_at"} lines, then returns the paired phone."""
+def policy_get(_: dict) -> dict:
+    """Each paired phone's permission rules, and what to choose from."""
+    from . import e2ee, policy
+
+    out = []
+    tampered = policy.load_all() is None
+    for p in e2ee.load_phones().values():
+        if p.kind == "guest":
+            continue  # its rules come with its invite (Devices → Guests)
+        rules = policy.for_phone(p.id)
+        out.append({"id": p.id, "name": p.name, "kind": p.kind, "preset": rules.preset, "version": rules.version,
+                    "full_access": rules.full_access, "paused": rules.paused, "paused_reason": rules.paused_reason,
+                    "folders": {k: r.model_dump() for k, r in rules.folders.items()},
+                    "apps": {k: r.model_dump() for k, r in rules.apps.items()}, "apps_default": rules.apps_default})
+    return {"phones": out, "tampered": tampered, "presets": list(policy.presets()),
+            "levels": list(policy.LEVELS), "phone_online": policy.phone_online(),
+            "touch_id": _touch_id_available()}
+
+
+def _touch_id_available() -> bool:
+    from .osinfo import IS_MAC
+
+    if not IS_MAC:
+        return False
+    try:
+        import LocalAuthentication as LA
+
+        ok, _ = LA.LAContext.alloc().init().canEvaluatePolicy_error_(
+            getattr(LA, "LAPolicyDeviceOwnerAuthenticationWithBiometricsOrWatch", 4), None)
+        return bool(ok)
+    except Exception:
+        return False
+
+
+def _confirm(why: str) -> bool:
+    """Loosening from the panel: Touch ID / Windows Hello; with no phone connected, the click itself counts."""
+    from . import policy
+
+    return policy.confirm_local(why, ask=lambda _: True)
+
+
+def _phone_id(args: dict) -> str:
+    from . import e2ee
+
+    pid = str(args.get("phone", ""))
+    if pid not in e2ee.load_phones():
+        raise ValueError("no such phone")
+    return pid
+
+
+def policy_set(args: dict) -> dict:
+    """{"phone", "preset"} or {"phone", "folders": {path: {level, delete}}, "apps": {id: {level, name}},
+    "apps_default": level}. Loosening asks for Touch ID / Windows Hello. Pausing is separate (policy_resume)."""
+    from . import policy
+
+    pid = _phone_id(args)
+    now = policy.for_phone(pid)
+    if preset := args.get("preset"):
+        if preset not in policy.presets():
+            raise ValueError(f"unknown preset {preset!r}")
+        fields = policy.presets()[preset].model_dump()
+    else:
+        fields = {"preset": "custom", "folders": args.get("folders") or {}, "apps": args.get("apps") or {},
+                  "apps_default": args.get("apps_default") or "write"}
+    new = policy.Policy.model_validate({**fields, "paused": now.paused, "paused_reason": now.paused_reason})
+    policy.change(pid, new, _confirm)
+    return policy_get({})
+
+
+def policy_resume(args: dict) -> dict:
+    from . import policy
+
+    policy.resume(_phone_id(args), _confirm)
+    return policy_get({})
+
+
+def policy_pause(args: dict) -> dict:
+    from . import policy
+
+    policy.pause(_phone_id(args), "paused from the Lapwing panel")
+    return policy_get({})
+
+
+def policy_app_search(args: dict) -> dict:
+    """Installed apps matching what's typed (name starts with it first, then contains it, then look-alikes),
+    each with the key a rule for it is stored under: {"apps": [{name, key}]}."""
+    import difflib
+
+    from .osinfo import IS_MAC
+    from .tools import discovery
+
+    q = str(args.get("query", "")).strip().casefold()
+    if not q:
+        return {"apps": []}
+    q = (discovery.ALIASES.get(q) or q).casefold()  # "vscode" → Visual Studio Code
+    apps = [a for a in discovery.installed_apps() if not discovery.HELPERISH.search(a.name.casefold())]
+    starts = [a for a in apps if a.name.casefold().startswith(q)]
+    contains = [a for a in apps if q in a.name.casefold() and a not in starts]
+    names = {a.name.casefold(): a for a in apps}
+    close = [] if starts or contains else [  # look-alikes only when nothing matches (a typo)
+        names[n] for n in difflib.get_close_matches(q, list(names), n=5, cutoff=0.6)]
+    out = []
+    for a in (starts + contains + close)[:8]:
+        key = discovery.bundle_id(a.path).casefold() if IS_MAC else ""
+        out.append({"name": a.name, "key": key or a.name.casefold(), "path": a.path})
+    return {"apps": out}
+
+
+def policy_app_key(args: dict) -> dict:
+    """What an app rule for this name is stored under ({key, name}), e.g. Spotify → com.spotify.client."""
+    from .__main__ import _app_key
+
+    name = str(args.get("name", "")).strip()
+    if not name:
+        raise ValueError("type an app's name")
+    key, shown = _app_key(name)
+    return {"key": key, "name": shown}
+
+
+def pair(args: dict, emit: Callable[[dict], None]) -> dict:
+    """Streams {"event": "qr", "url", "svg", "expires_at"} lines, then returns the paired phone or browser.
+    args: {kind: "phone" | "browser", preset: a preset name for a browser (default guest)}."""
     import segno
 
+    from . import policy
     from .pair import pair as do_pair
 
     s = Settings.load()
+    kind = str(args.get("kind") or "phone")
+    rules = None
+    if kind == "browser":
+        name = str(args.get("preset") or "guest")
+        if name not in policy.presets():
+            raise ValueError(f"unknown preset {name}")
+        rules = policy.presets()[name]
 
     def show(url: str, expires: float) -> None:
-        svg = segno.make(url, error="m").svg_inline(scale=6, border=2, dark="#111", light="#fff")
+        # viewBox only (no width/height), so the panel scales the code to its box instead of cropping it (a browser
+        # link is long: its code is bigger than a phone's). Low error correction: shown on a clean screen, so fewer,
+        # bigger squares for a webcam to read; the standard 4-square quiet zone.
+        svg = segno.make(url, error="l").svg_inline(scale=6, border=4, dark="#111", light="#fff", omitsize=True)
         emit({"event": "qr", "url": url, "svg": svg, "expires_at": expires})
 
-    phone = asyncio.run(do_pair(s, show))
-    return {"event": "paired", "phone": phone.name, "phone_id": phone.id}
+    phone = asyncio.run(do_pair(s, show, kind=kind, rules=rules))
+    return {"event": "paired", "phone": phone.name, "phone_id": phone.id, "kind": phone.kind}
 
 
 def read_audit(args: dict) -> dict:
@@ -426,11 +563,39 @@ def _tail(path: os.PathLike, n: int) -> list[str]:
     return lines[-n:] if size <= n * 400 else lines[1:][-n:]
 
 
+# ---- invites (see invites.py): links for someone to watch this computer, let in here ----
+def invite_create(args: dict) -> dict:
+    from . import invites
+
+    minutes = int(args.get("minutes", 60))
+    apps = {str(a["key"]): str(a.get("name") or a["key"]) for a in (args.get("apps") or []) if a.get("key")}
+    inv, link = invites.make(Settings.load(), minutes, apps)
+    return {"id": inv.id, "link": link, "expires": inv.expires}
+
+
+def invite_list(_: dict) -> dict:
+    from . import invites
+
+    return {"invites": [{"id": i.id, "expires": i.expires, "guest": i.guest_name, "apps": list(i.apps.values())}
+                        for i in invites.load() if not i.expired]}
+
+
+def invite_stop(args: dict) -> dict:
+    from . import invites
+
+    invites.stop(Settings.load(), str(args.get("id", "")))
+    return invite_list({})
+
+
 COMMANDS: dict[str, Callable[[dict], dict]] = {
     "overview": overview, "models": models, "set_providers": set_providers, "set_key": set_key,
     "test_model": test_model, "phones": phones, "remove_phone": remove_phone, "audit": read_audit,
     "log": read_log, "settings": settings, "set_settings": set_settings, "mcp_list": mcp_list,
     "mcp_save": mcp_save, "mcp_remove": mcp_remove, "mcp_check": mcp_check, "restart_agent": restart_agent,
+    "policy_get": policy_get, "policy_set": policy_set, "policy_resume": policy_resume,
+    "policy_pause": policy_pause, "policy_app_key": policy_app_key,
+    "policy_app_search": policy_app_search,
+    "invite_create": invite_create, "invite_list": invite_list, "invite_stop": invite_stop,
 }
 
 

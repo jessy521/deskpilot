@@ -5,6 +5,7 @@ import '../../core/api_client.dart';
 import '../../core/e2ee.dart';
 import '../../models/models.dart';
 import '../chat/session_screen.dart';
+import '../pairing/add_browser_sheet.dart';
 import '../pairing/pair_sheet.dart';
 
 class DevicesScreen extends StatefulWidget {
@@ -186,13 +187,19 @@ class _DevicesScreenState extends State<DevicesScreen> {
       appBar: AppBar(title: const Text('Your laptops'), actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _reload),
         PopupMenuButton<String>(
-          icon: const Icon(Icons.account_circle),
+          icon: const Icon(Icons.more_vert),
           onSelected: (v) {
+            if (v == 'browser') {
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AddBrowserScreen()));
+            }
             if (v == 'logout') api.logout();
             if (v == 'delete') _deleteAccount();
           },
           itemBuilder: (_) => [
             PopupMenuItem(enabled: false, child: Text(api.email ?? 'Signed in')),
+            const PopupMenuItem(
+                value: 'browser',
+                child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.web), title: Text('Add a browser'))),
             const PopupMenuItem(value: 'logout', child: Text('Sign out')),
             const PopupMenuItem(value: 'delete', child: Text('Delete account…')),
           ],
@@ -244,9 +251,18 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     ListTile(
                       leading: const Icon(Icons.laptop_mac),
                       title: Text(d.name),
-                      subtitle: Text(d.online ? 'Online' : 'Offline'),
+                      subtitle: Text(d.online
+                          ? 'Online'
+                          : d.sleep.waking(DateTime.now())
+                              ? 'Waking…'
+                              : d.sleep.asleep
+                                  ? d.sleep.label(DateTime.now())
+                                  : 'Offline'),
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.circle, size: 12, color: d.online ? Colors.green : Colors.grey),
+                        if (!d.online && d.sleep.asleep)
+                          const Icon(Icons.bedtime, size: 16, color: Colors.amber)
+                        else
+                          Icon(Icons.circle, size: 12, color: d.online ? Colors.green : Colors.grey),
                         IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _laptopMenu(d)),
                       ]),
                       onTap: () async {

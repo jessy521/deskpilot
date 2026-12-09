@@ -24,7 +24,7 @@ class ProviderConfig(BaseModel):
     supports_vision: bool = False
 
 
-PUBLIC_SERVER = "https://deskpilot.duckdns.org"
+PUBLIC_SERVER = "https://lapwing.club"
 
 
 def default_server() -> str:
@@ -70,6 +70,8 @@ class Settings(BaseModel):
     stream_fps: int = 15   # while watching; 30 while the phone controls it
     stream_max_width: int = 1920   # full resolution on most laptops; needed for precise taps
     remote_control: bool = True    # allow take-over mode (phone clicks/types on this Mac)
+    clipboard_sync: bool = True    # copy text between the phone and this computer's clipboard
+    stream_audio: bool = True      # send the computer's sound with the live screen
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)  # extra tools; see docs/MCP.md
 
     # ---- persistence ----

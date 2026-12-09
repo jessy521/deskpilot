@@ -48,6 +48,7 @@ def _user32():
         u.IsClipboardFormatAvailable.argtypes, u.IsClipboardFormatAvailable.restype = [w.UINT], w.BOOL
         u.GetClipboardData.argtypes, u.GetClipboardData.restype = [w.UINT], w.HANDLE
         u.SetClipboardData.argtypes, u.SetClipboardData.restype = [w.UINT, w.HANDLE], w.HANDLE
+        u.RegisterClipboardFormatW.argtypes, u.RegisterClipboardFormatW.restype = [w.LPCWSTR], w.UINT
         _dlls["user32"] = u
     return _dlls["user32"]
 
@@ -226,6 +227,7 @@ VK: dict[str, int] = {
     "=": 0xBB, "-": 0xBD, "]": 0xDD, "[": 0xDB, "'": 0xDE, ";": 0xBA, "\\": 0xDC, ",": 0xBC, "/": 0xBF,
     ".": 0xBE, "`": 0xC0,
     **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
+    **{f"f{i}": 0x6F + i for i in range(1, 13)},  # VK_F1 = 0x70 … VK_F12 = 0x7B
 }
 # The phone's "cmd" is the Mac's shortcut key; Windows shortcuts use Ctrl (Cmd+C on a Mac = Ctrl+C here)
 VK_MODS = {"cmd": 0x11, "ctrl": 0x11, "shift": 0x10, "alt": 0x12}
@@ -328,6 +330,16 @@ def clipboard_text() -> str | None:
             k.GlobalUnlock(h)
     finally:
         u.CloseClipboard()
+
+
+# formats password managers (1Password, Bitwarden, KeePass…) add to mark a copied secret: clipboard
+# history and sync tools are asked to leave it alone
+SECRET_FORMATS = ("ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore")
+
+
+def clipboard_is_secret() -> bool:
+    u = _user32()
+    return any(u.IsClipboardFormatAvailable(f) for f in map(u.RegisterClipboardFormatW, SECRET_FORMATS) if f)
 
 
 def set_clipboard_text(s: str) -> bool:

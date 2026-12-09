@@ -94,6 +94,12 @@ def claim_mac(secret: bytes, offer_id: str, laptop_pub: bytes, phone_pub: bytes)
     return hmac.new(secret, b"claim|" + transcript(offer_id, laptop_pub, phone_pub), hashlib.sha256).digest()
 
 
+def intro_mac(secret: bytes, request_id: str, laptop_pub: bytes, browser_pub: bytes) -> bytes:
+    """The computer's proof, for a browser the phone added (made with the browser's QR secret, which reached
+    this computer only through the phone's encrypted channel): this public key is really this computer's."""
+    return hmac.new(secret, b"intro|" + transcript(request_id, laptop_pub, browser_pub), hashlib.sha256).digest()
+
+
 def pair_key(shared: bytes, secret: bytes, offer_id: str, laptop_pub: bytes, phone_pub: bytes) -> bytes:
     salt = hashlib.sha256(transcript(offer_id, laptop_pub, phone_pub)).digest()
     return hkdf(shared + secret, "pair key", salt)
@@ -170,6 +176,11 @@ class Phone:
     pub: str      # base64
     key: str      # base64 pair key
     added: int
+    kind: str = "phone"  # "phone" (the Lapwing app), "browser" (the web app at <server>/app) or "guest" (invites)
+    invite: str = ""     # guests: the invite they came in on (messages to them carry it, see SecureLink.send)
+    expires: int = 0     # guests: unix seconds when the invite ends
+    added_by: str = ""       # browsers a phone added: that phone's id...
+    added_by_name: str = ""  # ...and its name then
 
 
 def load_phones() -> dict[str, Phone]:

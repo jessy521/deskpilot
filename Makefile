@@ -1,4 +1,4 @@
-.PHONY: backend-run backend-build backend-test desktop-install desktop-test desktop-run desktop-app mobile-run up
+.PHONY: web-dev web-build web-test backend-run backend-build backend-test desktop-install desktop-test desktop-run desktop-app mobile-run up
 
 -include .env
 export
@@ -30,3 +30,13 @@ mobile-run:
 
 up:
 	docker compose -f infra/docker-compose.yml up --build backend
+
+# Browser client (served by the backend at /app; set DP_WEB_DIR=web/dist)
+web-dev:
+	cd web && npm run dev
+
+web-build:
+	cd web && npm ci && npm run build
+
+web-test:
+	cd web && npm test

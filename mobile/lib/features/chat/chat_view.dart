@@ -4,14 +4,17 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../models/models.dart';
+import 'file_transfer.dart';
 import 'session_controller.dart';
 
 /// True when the recogniser's new text isn't a revision of the current phrase but a new phrase
@@ -420,6 +423,34 @@ class _ChatViewState extends State<ChatView> {
     _toast('Voice input stopped (${e.errorMsg}).');
   }
 
+  /// Pick photos/videos or files and send them to the laptop (saved in ~/Downloads/Lapwing there).
+  Future<void> _attach(SessionController s) async {
+    final media = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Photo or video'),
+              onTap: () => Navigator.pop(ctx, true)),
+          ListTile(
+              leading: const Icon(Icons.insert_drive_file),
+              title: const Text('File'),
+              subtitle: const Text('From Files, iCloud Drive, Downloads…'),
+              onTap: () => Navigator.pop(ctx, false)),
+        ]),
+      ),
+    );
+    if (media == null) return;
+    final picked =
+        await FilePicker.platform.pickFiles(type: media ? FileType.media : FileType.any, allowMultiple: true);
+    for (final f in picked?.files ?? const <PlatformFile>[]) {
+      final path = f.path;
+      if (path != null) await s.sendFile(path, f.name); // one after another
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SessionController>();
@@ -442,6 +473,7 @@ class _ChatViewState extends State<ChatView> {
               // reply buttons only on the latest message, so old choices can't be re-sent by accident
               ChatMessage m => _Bubble(m, actionable: i == s.timeline.length - 1 && !s.busy),
               ToolEvent t => _ToolChip(t),
+              FileItem f => _FileCard(f),
               _ => const SizedBox.shrink(),
             },
           ),
@@ -452,6 +484,12 @@ class _ChatViewState extends State<ChatView> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
           child: Row(children: [
+            IconButton(
+              tooltip: 'Send a file to the laptop',
+              icon: const Icon(Icons.attach_file),
+              // the laptop refuses files where this phone may not save them anyway: don't offer it
+              onPressed: s.connected && s.deviceOnline && s.policy.allows('send_files') ? () => _attach(s) : null,
+            ),
             Expanded(
               child: TextField(
                 controller: _input,
@@ -557,7 +595,7 @@ class _Bubble extends StatelessWidget {
       child: m.sender == Sender.agent ? _AgentText(m.text) : SelectableText(m.text),
     );
     final extras = <Widget>[
-      if (m.handover != null)
+      if (m.handover != null && s.policy.allows('take_over'))
         FilledButton.icon(
           onPressed: s.onTakeControl,
           icon: const Icon(Icons.touch_app),
@@ -580,6 +618,62 @@ class _Bubble extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// A file going to or coming from the laptop: progress, then where it was saved or a Save/Share button.
+class _FileCard extends StatelessWidget {
+  final FileItem f;
+  const _FileCard(this.f);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final status = switch (f.state) {
+      FileState.waiting => f.toLaptop ? 'Waiting for the laptop…' : 'Getting ready…',
+      FileState.moving => '${(f.progress * 100).round()}% of ${humanSize(f.size)}',
+      FileState.done => f.toLaptop ? 'Saved on the laptop: ${f.where ?? "Downloads/Lapwing"}' : humanSize(f.size),
+      FileState.failed => f.error ?? 'Failed',
+    };
+    final card = Container(
+      constraints: const BoxConstraints(maxWidth: 320),
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: f.toLaptop ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          Icon(f.toLaptop ? Icons.upload_file : Icons.download, size: 20),
+          const SizedBox(width: 8),
+          Flexible(
+              child: Text(f.name,
+                  maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+        ]),
+        const SizedBox(height: 4),
+        Text(status, style: TextStyle(fontSize: 12, color: f.state == FileState.failed ? scheme.error : null)),
+        if (f.active) ...[
+          const SizedBox(height: 6),
+          LinearProgressIndicator(value: f.state == FileState.moving ? f.progress : null),
+        ],
+        if (!f.toLaptop && f.state == FileState.done && f.where != null)
+          Builder(
+            builder: (ctx) => TextButton.icon(
+              icon: const Icon(Icons.ios_share, size: 18),
+              label: const Text('Save / Share'),
+              onPressed: () {
+                final box = ctx.findRenderObject() as RenderBox?;
+                SharePlus.instance.share(ShareParams(
+                  files: [XFile(f.where!)],
+                  sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+                ));
+              },
+            ),
+          ),
+      ]),
+    );
+    return Align(alignment: f.toLaptop ? Alignment.centerRight : Alignment.centerLeft, child: card);
   }
 }
 

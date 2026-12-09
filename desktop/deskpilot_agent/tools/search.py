@@ -9,6 +9,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from .. import policy
 from .base import ToolResult
 from .files import _PathTool
 
@@ -21,7 +22,9 @@ MAX_FILE_BYTES = 2_000_000
 
 class _WalkTool(_PathTool):
     def _walk(self, root: Path, include_hidden: bool) -> Iterator[Path]:
+        """Files under root that the phone's folder rules allow this tool to see (self.need)."""
         blocked = [Path(b).expanduser().resolve() for b in self.settings.blocked_paths]
+        rules = policy.current()
         deadline = time.monotonic() + TIME_LIMIT_S
         for dirpath, dirnames, filenames in os.walk(root):
             if time.monotonic() > deadline:
@@ -31,10 +34,27 @@ class _WalkTool(_PathTool):
                 d for d in dirnames
                 if d not in SKIP_DIRS and (include_hidden or not d.startswith("."))
                 and not any((here / d).is_relative_to(b) for b in blocked)
+                and (rules.allows(here / d, self.need) or rules.opens_inside(here / d, self.need))
             )
             for f in sorted(filenames):
                 if include_hidden or not f.startswith("."):
-                    yield here / f
+                    path = here / f
+                    # a link inside an allowed folder may point into a hidden one: judge where it really is
+                    real = path.resolve() if path.is_symlink() else path
+                    if rules.allows(real, self.need) and not any(real.is_relative_to(b) for b in blocked):
+                        yield path
+
+
+    def _resolve_root(self, path: str) -> Path:
+        """Where a search starts. A hidden folder can still be searched through when it holds an allowed one
+        (searching "~" finds files in ~/Work even if ~ itself is hidden): the walk skips what isn't allowed."""
+        try:
+            return self._resolve(path)
+        except PermissionError:
+            p = self._resolve(path, need="none")
+            if p.is_dir() and policy.current().opens_inside(p, self.need):
+                return p
+            raise
 
 
 class FindFiles(_WalkTool):
@@ -49,10 +69,11 @@ class FindFiles(_WalkTool):
                                  "limit": {"type": "integer"}},
                   "required": ["pattern"]}
     risk = "low"
+    need = "view"  # names only
 
     async def run(self, pattern: str, path: str = "~", include_hidden: bool = False, limit: int = 100) -> ToolResult:
         try:
-            root = self._resolve(path)
+            root = self._resolve_root(path)
         except PermissionError as e:
             return ToolResult(False, str(e), "error")
         return await asyncio.to_thread(self._find, root, pattern, include_hidden, max(1, min(limit, 500)))
@@ -96,7 +117,7 @@ class SearchFiles(_WalkTool):
     async def run(self, pattern: str, path: str = "~", file_pattern: str = "*", ignore_case: bool = True,
                   limit: int = 50) -> ToolResult:
         try:
-            root = self._resolve(path)
+            root = self._resolve_root(path)
             rx = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
         except PermissionError as e:
             return ToolResult(False, str(e), "error")

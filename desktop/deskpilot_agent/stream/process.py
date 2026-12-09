@@ -38,8 +38,9 @@ def describe_exit(code: int) -> str:
 
 class ScreenProcess:
     def __init__(self, on_media_key: Callable[[str], None], on_failed: Callable[[str], None] = lambda _m: None,
-                 argv: list[str] | None = None):
+                 argv: list[str] | None = None, on_denied: Callable[[str, str], None] = lambda _p, _a: None):
         self.on_media_key = on_media_key
+        self.on_denied = on_denied  # the phone's rules refused take-over input (see policy.note_denial)
         self.on_failed = on_failed  # gave up restarting: tell the phones
         self.argv = argv or worker_argv()
         # mirrored from the worker's state events
@@ -64,6 +65,10 @@ class ScreenProcess:
 
     def restart(self) -> None:
         self._send({"cmd": "restart"})
+
+    def reload_keys(self) -> None:
+        """Paired clients changed (a guest came or went): the screen process re-reads their keys."""
+        self._send({"cmd": "reload_keys"})
 
     async def close(self) -> None:
         self._closing = True
@@ -121,6 +126,8 @@ class ScreenProcess:
             if ev.get("ev") == "media_key" and ev.get("key"):
                 self.media_key = ev["key"]
                 self.on_media_key(ev["key"])
+            elif ev.get("ev") == "denied" and ev.get("phone"):
+                self.on_denied(str(ev["phone"]), str(ev.get("app") or ""))
             elif ev.get("ev") == "state":
                 self.running, self.viewers = bool(ev.get("running")), int(ev.get("viewers") or 0)
                 self.media_key = ev.get("media_key")

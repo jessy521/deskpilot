@@ -171,6 +171,20 @@ def draw_pointer(frame: np.ndarray, img: np.ndarray, alpha: np.ndarray, x: int, 
     dst[...] = ((dst.astype(np.uint16) * (255 - a) + 127) // 255 + src).clip(0, 255).astype(np.uint8)
 
 
+def no_self_recovery(cam) -> None:
+    """Make a dxcam camera report lost access instead of recovering by itself.
+
+    dxcam 0.3 recovers from access loss (lock screen, UAC prompt, display mode change) inside grab() with a
+    `while True` retry loop that only returns once the desktop is readable again. On the lock screen that
+    blocks the capture thread until someone unlocks at the PC, so the phone gets no frames, not even the lock
+    screen from the unlock helper (it's read on the same thread). Raising instead lets the caller fall back
+    (older capture, lock-screen view) and restart Desktop Duplication itself once the desktop is back."""
+    if hasattr(cam, "_recover_output"):
+        def access_lost() -> None:
+            raise CaptureError("Desktop Duplication lost access (lock screen or display change)")
+        cam._recover_output = access_lost
+
+
 def _scale_nearest(a: np.ndarray, s: float) -> np.ndarray:
     h, w = a.shape[:2]
     nh, nw = max(1, round(h * s)), max(1, round(w * s))
@@ -207,13 +221,20 @@ class DesktopCapture:
             self.cam = dxcam.create(output_color="BGRA", max_buffer_len=2)
         except Exception as e:
             raise CaptureError(f"Desktop Duplication unavailable ({e})") from e
+        no_self_recovery(self.cam)
         deadline = time.monotonic() + timeout
-        while self._clean is None:
-            if not self._next_desktop():
-                if time.monotonic() > deadline:
-                    self.close()
-                    raise CaptureError("Desktop Duplication gave no frame")
-                time.sleep(0.02)
+        try:
+            while self._clean is None:
+                if not self._next_desktop():
+                    if time.monotonic() > deadline:
+                        raise CaptureError("Desktop Duplication gave no frame")
+                    time.sleep(0.02)
+        except CaptureError:
+            self.close()
+            raise
+        except Exception as e:
+            self.close()
+            raise CaptureError(str(e)) from e
         try:
             self.pointer = _Pointer()
         except (AttributeError, OSError) as e:

@@ -18,6 +18,7 @@ type Config struct {
 	LiveKitSecret  string
 	AllowedOrigins string
 	ContactEmail   string // shown on /privacy and /delete-account (Play Store requires a contact)
+	WebDir         string // the browser client's build (web/dist), served at /app; empty: not served
 }
 
 func Load() Config {
@@ -33,6 +34,7 @@ func Load() Config {
 		LiveKitSecret:  os.Getenv("LIVEKIT_API_SECRET"),
 		AllowedOrigins: env("DP_ALLOWED_ORIGINS", "*"),
 		ContactEmail:   os.Getenv("DP_CONTACT_EMAIL"),
+		WebDir:         os.Getenv("DP_WEB_DIR"),
 	}
 	if len(c.JWTSecret) < 32 {
 		log.Fatal("DP_JWT_SECRET must be >= 32 chars")

@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from litellm import Router
 
+from .. import policy
 from ..approvals import ApprovalBroker, audit
 from ..config import Settings
 from ..tools import Registry, ToolResult
@@ -69,9 +70,10 @@ class Agent:
     def busy(self) -> bool:
         return self._task is not None and not self._task.done()
 
-    def start(self, text: str, session_id: str | None) -> None:
+    def start(self, text: str, session_id: str | None, phone: str | None = None) -> None:
+        """phone: the paired phone that asked; its permission rules apply to every tool call in this task."""
         self._inbox.clear()
-        self._task = asyncio.create_task(self._run(text, session_id))
+        self._task = asyncio.create_task(self._run(text, session_id, phone))
 
     def steer(self, text: str) -> None:
         """A message sent while a task runs: the agent reads it before its next step (to correct course, add
@@ -88,12 +90,14 @@ class Agent:
         return self._calls.get(call_id)
 
     # ---- the loop ----
-    async def _run(self, text: str, sid: str | None) -> None:
+    async def _run(self, text: str, sid: str | None, phone: str | None = None) -> None:
+        policy.use_phone(phone)  # this task's context only (tools read it, also in asyncio.to_thread)
         system = system_prompt()  # identical across tasks unless the code changed (keeps the prompt cache warm)
         if self.history[0].get("content") != system:
             self.history[0] = {"role": "system", "content": system}
         self._drop_images(keep=0)  # a new task starts without old screenshots (and can use text-only models)
-        self.history.append({"role": "user", "content": f"{text}\n\n{task_context()}"})
+        context = task_context(policy.current().describe(), _client_kind())
+        self.history.append({"role": "user", "content": f"{text}\n\n{context}"})
         self._extras: dict = {}  # reply buttons / hand-over requested by meta tools this turn
         self._grants: set[str] = set()  # approval scopes the user granted for this task, e.g. "ui:Spotify"
         self._failures: dict[str, int] = {}  # identical failing calls this task (to stop retry loops)
@@ -215,6 +219,14 @@ class Agent:
                     "hand_over or another way."))
             self._repeats[rkey] = self._repeats.get(rkey, 0) + 1
         self._acted = True
+        if tool.bypasses_rules and not policy.current().unrestricted():
+            audit({"tool": name, "args": args, "policy": "denied", "phone": policy.current_phone()})
+            policy.note_denial(policy.current_phone(), name)
+            await self.send("tool.result", {"call_id": call_id, "ok": False, "summary": "blocked by rules"}, sid)
+            return self._tool_reply(call_id, (
+                f"{name} is off for this phone: its permission rules (set on the computer) restrict folders, and "
+                "this tool could get around them. Use the file tools within the allowed folders instead, or tell "
+                "the user it's blocked by the rules. Don't try another way around them."))
         risk = tool.risk_for(args)
         hidden = tool.ui_hidden
         if not hidden:
@@ -405,3 +417,15 @@ class Agent:
         while tail and tail[0]["role"] == "tool":
             tail.pop(0)
         self.history = [self.history[0], *tail]
+
+
+def _client_kind() -> str:
+    """Whether the current request came from a phone or a browser (both are paired clients, see e2ee.Phone)."""
+    from .. import e2ee
+
+    pid = policy.current_phone()
+    try:
+        ph = e2ee.load_phones().get(pid or "")
+    except Exception:  # the keychain may be unavailable (tests, headless): it's only wording
+        return "phone"
+    return ph.kind if ph else "phone"

@@ -8,14 +8,14 @@ HERE = Path(SPECPATH)  # noqa: F821 (set by PyInstaller)
 DESKTOP = HERE.parent.parent
 
 datas, binaries, hidden = [], [], []
-for pkg in ("livekit", "certifi", "segno", "pystray", "comtypes", "dxcam", "win32ctypes", "tiktoken_ext", "mcp", "mcp_types"):
+for pkg in ("livekit", "certifi", "segno", "pystray", "comtypes", "dxcam", "soundcard", "win32ctypes", "tiktoken_ext", "mcp", "mcp_types"):
     # mcp.cli is the `mcp` dev command (needs typer, exits on import without it): Lapwing only uses the client
     d, b, h = collect_all(pkg, filter_submodules=lambda n: not n.startswith("mcp.cli"))
     datas, binaries, hidden = datas + d, binaries + b, hidden + h
 datas += collect_data_files("litellm") + collect_data_files("deskpilot_agent")
 # litellm and keyring load providers/backends by name at runtime; the proxy server isn't used
 hidden += collect_submodules("litellm", filter=lambda n: ".proxy" not in n and "enterprise" not in n)
-hidden += collect_submodules("keyring") + collect_submodules("deskpilot_agent") + ["tiktoken_ext.openai_public"]
+hidden += collect_submodules("keyring") + collect_submodules("send2trash") + collect_submodules("deskpilot_agent") + ["tiktoken_ext.openai_public"]
 
 a = Analysis(
     [str(HERE / "entry.py")],

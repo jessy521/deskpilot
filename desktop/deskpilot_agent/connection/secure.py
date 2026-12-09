@@ -7,6 +7,7 @@ replayed is dropped — a compromised backend can neither read nor inject comman
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 from .. import e2ee
@@ -41,20 +42,29 @@ class SecureLink:
     def keys_for(self, pid: str) -> e2ee.PairKeys | None:
         if pid not in self.keys:
             self.reload()
+        ph = self.phones.get(pid)
+        if ph is not None and ph.kind == "guest" and ph.expires <= time.time():
+            return None  # an invite past its time: its guest's key is dead (also in the screen process)
         return self.keys.get(pid)
 
     async def send(self, type_: str, payload: dict | None = None, session_id: str | None = None,
                    to: list[str] | None = None) -> None:
-        """Seal for each paired phone (or only `to`) and send."""
+        """Seal for each paired phone and browser (or only `to`) and send. Guests (invites) get only what's
+        addressed to them (`to`), never what goes to everyone (chat, the agent's work, approvals)."""
         if type_ == "pong":
             await self.raw_send("pong", {}, session_id)
             return
-        for pid in (to or list(self.keys)):
+        targets = to if to is not None else [pid for pid, ph in self.phones.items() if ph.kind != "guest"]
+        for pid in targets:
             k = self.keys.get(pid)
             if k is None:
                 continue
+            ph = self.phones.get(pid)
             box = k.seal_json({"type": type_, "payload": payload or {}, "session_id": session_id}, "d2p")
-            await self.raw_send("e2ee.msg", {"to": pid, "c": box}, session_id)
+            msg = {"to": pid, "c": box}
+            if ph is not None and ph.kind == "guest":
+                msg["invite"] = ph.invite  # the server delivers it to that invite's guest only
+            await self.raw_send("e2ee.msg", msg, session_id)
 
     async def receive(self, env: dict) -> dict | None:
         """Returns the decrypted envelope (with `phone`) to act on, or None if dropped."""
@@ -65,11 +75,21 @@ class SecureLink:
             log.warning("dropped unencrypted %s", t)
             return None
         pid = str(p.get("from", ""))
+        invite = str(p.get("invite", ""))  # set by the server on everything a guest sends
         k = self.keys_for(pid)
+        ph = self.phones.get(pid)
+        if ph is not None:
+            is_guest = ph.kind == "guest"
+            # a guest's key only through its own invite; a phone's or browser's key never through a guest link
+            if is_guest != bool(invite) or (is_guest and ph.invite != invite):
+                k = None
         if k is None:
-            log.warning("e2ee: message from a phone that isn't paired (%s)", pid[:8])
-            await self.raw_send("e2ee.reject", {"to": pid, "reason": "This phone isn't paired with this laptop. "
-                                                "Pair it again from the laptop."}, sid)
+            log.warning("e2ee: message from a client that isn't paired (%s)", pid[:8])
+            reject = {"to": pid, "reason": "This device isn't paired with this computer. Pair it again from the "
+                                           "computer."}
+            if invite:
+                reject = {"to": pid, "invite": invite, "reason": "This invite has ended."}
+            await self.raw_send("e2ee.reject", reject, sid)
             return None
         try:
             inner = k.open_json(str(p.get("c", "")), "p2d")

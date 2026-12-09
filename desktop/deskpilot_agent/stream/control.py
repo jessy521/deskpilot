@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import platform
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -36,6 +37,9 @@ KEYCODES: dict[str, int] = {
     "enter": 36, "tab": 48, "space": 49, "backspace": 51, "escape": 53, "delete": 117,
     "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
     "left": 123, "right": 124, "down": 125, "up": 126,
+    # function keys (a browser's keyboard has them; the phone's doesn't)
+    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101,
+    "f10": 109, "f11": 103, "f12": 111,
 }
 MOD_FLAGS = {"cmd": 1 << 20, "shift": 1 << 17, "alt": 1 << 19, "ctrl": 1 << 18}  # kCGEventFlagMask*
 
@@ -58,8 +62,17 @@ class RemoteControl:
     """Parses input events and drives a backend (Quartz on macOS; injectable for tests)."""
 
     def __init__(self, display: Display, enabled: bool = True, backend: InputBackend | None = None,
-                 on_state: Callable[[dict], None] | None = None):
+                 on_state: Callable[[dict], None] | None = None,
+                 guard: Callable[[str | None, tuple[float, float] | None], str | None] | None = None,
+                 on_blocked: Callable[[str | None, str], None] | None = None):
+        """guard(phone, point): the app's name if that phone may not click there (point) or type (None:
+        into the front app), else None. See policy.input_blocked."""
         self.display = display
+        self.guard = guard
+        self.on_blocked = on_blocked or (lambda _phone, _app: None)  # counted toward pausing the phone
+        self.phone: str | None = None  # who sent the event being handled
+        self._drop_drag = False  # a drag that started on a blocked app: its moves and release are dropped
+        self._blocked_log: dict[str, float] = {}
         self.enabled = enabled
         self.backend = backend or default_backend()
         self.on_state = on_state or (lambda _s: None)
@@ -82,7 +95,8 @@ class RemoteControl:
             self.active = False
             log.info("remote control: off")
 
-    def handle(self, raw: bytes | str) -> None:
+    def handle(self, raw: bytes | str, phone: str | None = None) -> None:
+        self.phone = phone
         try:
             ev = json.loads(raw)
             t = ev.get("t")
@@ -108,6 +122,27 @@ class RemoteControl:
         except (KeyError, TypeError, ValueError) as e:
             log.debug("bad input event %s: %s", ev, e)
 
+    def _blocked(self, point: tuple[float, float] | None) -> bool:
+        """Whether the permission rules keep this input from the app it would reach (logged, not too often)."""
+        if self.guard is None:
+            return False
+        try:
+            app = self.guard(self.phone, point)
+        except Exception:
+            log.exception("remote control: permission check failed; input dropped")
+            return True
+        if app is None:
+            return False
+        now = time.monotonic()
+        if now - self._blocked_log.get(app, 0.0) > 5:
+            self._blocked_log[app] = now
+            log.info("remote control: input to %s blocked by the phone's permission rules", app)
+            from ..approvals import audit
+
+            audit({"policy": "denied", "phone": self.phone, "app": app, "need": "write", "via": "take-over"})
+            self.on_blocked(self.phone, app)
+        return True
+
     def _dispatch(self, t: str, ev: dict) -> None:
         if t in ("move", "click", "down", "up"):
             p = self.display.to_point(ev["x"], ev["y"])
@@ -116,20 +151,32 @@ class RemoteControl:
             case "move":
                 self.backend.move(p, dragging=self._down)
             case "click":
+                if self._blocked(p):
+                    return
                 self.backend.click(p, "right" if ev.get("b") == "right" else "left", 2 if ev.get("n") == 2 else 1)
             case "down":
+                if self._blocked(p):
+                    self._drop_drag = True
+                    return
                 self._down = True
                 self.backend.button(p, "left", down=True)
             case "up":
+                if self._drop_drag:
+                    self._drop_drag = False
+                    return
                 self._down = False
                 self.backend.button(p, "left", down=False)
             case "scroll":
+                if self._blocked(self._last):
+                    return
                 self.backend.scroll(int(ev.get("dx", 0)), int(ev.get("dy", 0)))
             case "text":
                 s = str(ev.get("s", ""))[:500]
-                if s:
+                if s and not self._blocked(None):
                     self.backend.text(s)
             case "key":
+                if self._blocked(None):
+                    return
                 k = str(ev.get("k", "")).lower()
                 mods = [m for m in ev.get("mods", []) if m in MOD_FLAGS]
                 if k in KEYCODES:

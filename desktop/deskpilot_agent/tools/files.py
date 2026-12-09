@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 
+from .. import policy
 from .base import Tool, ToolResult
 
 
 class _PathTool(Tool):
-    def _resolve(self, path: str) -> Path:
+    need: ClassVar[policy.Level] = "read"  # what the phone's folder rules must allow (see policy.py)
+
+    def _resolve(self, path: str, need: policy.Level | None = None) -> Path:
         p = Path(path).expanduser()
         if not p.is_absolute():
             # Models often say "Desktop/x" meaning ~/Desktop/x, not relative to the agent's cwd
@@ -18,6 +22,7 @@ class _PathTool(Tool):
             raise PermissionError(f"{p} is outside allowed folders")
         if any(p.is_relative_to(b) for b in blocked):
             raise PermissionError(f"{p} is in a blocked folder")
+        policy.require(p, need or self.need)
         return p
 
 
@@ -28,12 +33,20 @@ class ListDir(_PathTool):
                   "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}},
                   "required": ["path"]}
     risk = "low"
+    need = "view"
 
     async def run(self, path: str, limit: int = 200) -> ToolResult:
         try:
             p = self._resolve(path)
+            rules = policy.current()
+            # hidden entries aren't listed; a hidden folder with an allowed folder inside it still is
+            entries = []
+            for e in p.iterdir():
+                real = e.resolve() if e.is_symlink() else e  # a link is judged by where it points
+                if rules.allows(real, "view") or (real.is_dir() and rules.opens_inside(real, "view")):
+                    entries.append(e)
             rows = []
-            for i, e in enumerate(sorted(p.iterdir(), key=lambda x: x.name.lower())):
+            for i, e in enumerate(sorted(entries, key=lambda x: x.name.lower())):
                 if i >= limit:
                     rows.append("… more entries truncated")
                     break
@@ -80,6 +93,7 @@ class WriteFile(_PathTool):
                                  "overwrite": {"type": "boolean"}},
                   "required": ["path", "content"]}
     risk = "medium"
+    need = "write"
 
     def risk_for(self, args: dict) -> str:
         return "high" if args.get("overwrite") else "medium"
@@ -106,6 +120,7 @@ class EditFile(_PathTool):
                                  "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}},
                   "required": ["path", "old_text", "new_text"]}
     risk = "medium"
+    need = "write"
 
     def approval_reason(self, args: dict) -> str | None:
         return f"Edit {Path(str(args.get('path', ''))).name}"
@@ -130,3 +145,29 @@ class EditFile(_PathTool):
             return ToolResult(False, str(e), "error")
         n = count if replace_all else 1
         return ToolResult(True, f"replaced {n} occurrence(s) in {p}", f"edited {p.name}")
+
+
+class SendFileToPhone(_PathTool):
+    """Send a file from this computer to the user's phone (it appears in the chat with a Save/Share button)."""
+    name = "send_file_to_phone"
+    description = ("Send a file from this computer to the user's phone, e.g. when they ask \"send me the PDF on my "
+                   "Desktop\". It shows up in their chat with a Save/Share button. Up to 200 MB; use list_dir or "
+                   "search_files first to find the exact path.")
+    parameters = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+    risk = "low"  # it goes only to the user's own paired phone, end-to-end encrypted
+
+    def __init__(self, settings, transfers):
+        super().__init__(settings)
+        self.transfers = transfers
+
+    async def run(self, path: str) -> ToolResult:
+        try:
+            p = self._resolve(path)
+            if not p.is_file():
+                return ToolResult(False, f"{p} is not a file", "not a file")
+        except (OSError, PermissionError) as e:
+            return ToolResult(False, str(e), "error")
+        r = await self.transfers.send_file(p)
+        if r.get("ok"):
+            return ToolResult(True, f"Sent {p.name} to the user's device.", f"sent {p.name}")
+        return ToolResult(False, f"Couldn't send {p.name}: {r.get('error')}", "not sent")

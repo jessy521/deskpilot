@@ -22,7 +22,14 @@ class Screenshot(Tool):
         out_dir = HOME / "shots"
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / f"shot-{int(time.time())}.png"
+        import numpy as np
+
+        from .appcheck import hide
+
         with mss.mss() as sct:
-            img = sct.grab(sct.monitors[1])
-            mss.tools.to_png(img.rgb, img.size, output=str(path))
+            mon = sct.monitors[1]
+            img = sct.grab(mon)
+        rgb = np.frombuffer(img.rgb, np.uint8).reshape(img.height, img.width, 3)
+        rgb = hide(rgb, (mon["left"], mon["top"], mon["width"], mon["height"]))  # apps hidden from this phone
+        mss.tools.to_png(np.ascontiguousarray(rgb).tobytes(), img.size, output=str(path))
         return ToolResult(True, f"saved screenshot to {path} ({img.size.width}x{img.size.height})", "screenshot")

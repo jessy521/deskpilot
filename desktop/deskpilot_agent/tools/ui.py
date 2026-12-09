@@ -317,6 +317,20 @@ def _filter(items: list[Item], query: str) -> list[tuple[str, Item]]:
 # ---------------- tools ----------------
 
 class _UITool(Tool):
+    @staticmethod
+    def _allowed() -> ToolResult | None:
+        """Pressing and typing need `write` on the app they reach: the snapshot's app, else the front app."""
+        from . import appcheck
+
+        try:
+            if SESSION.pid:
+                appcheck.app_pid(SESSION.pid, SESSION.app_name, "write")
+            else:
+                appcheck.front("write")
+        except PermissionError as e:
+            return ToolResult(False, str(e), "blocked by rules")
+        return None
+
     def approval_scope(self, args: dict) -> str | None:
         # same scope as run_applescript for that app, so one approval covers both ways of using it
         return f"app:{SESSION.app_name.lower()}" if SESSION.app_name else None
@@ -347,6 +361,13 @@ class UISnapshot(Tool):
             return ToolResult(False, str(e), "not available")
         except OSError as e:  # COM errors on Windows (the app is hung or closed mid-read)
             return ToolResult(False, f"couldn't read {app or 'the window'}: {e}", "read failed")
+        from . import appcheck
+
+        try:
+            appcheck.app_pid(pid, name, "read")
+        except PermissionError as e:  # read here, but never shown to the model
+            SESSION.app_name, SESSION.pid, SESSION.items = "", 0, {}
+            return ToolResult(False, str(e), "blocked by rules")
         SESSION.app_name, SESSION.pid, SESSION.taken_at = name, pid, time.time()
         SESSION.items = {f"e{i + 1}": it for i, it in enumerate(items)}
         shown = _filter(items, query)
@@ -386,6 +407,8 @@ class UIPress(_UITool):
         it = SESSION.get(id)
         if it is None:
             return ToolResult(False, f"unknown id {id!r}; take a new ui_snapshot", "stale id")
+        if blocked := await asyncio.to_thread(self._allowed):
+            return blocked
         b = backend()
         try:
             how = await b.call(b.press, it)
@@ -420,6 +443,8 @@ class UIType(_UITool):
         it = SESSION.get(id) if id else None
         if id and it is None:
             return ToolResult(False, f"unknown id {id!r}; take a new ui_snapshot", "stale id")
+        if blocked := await asyncio.to_thread(self._allowed):
+            return blocked
         b = backend()
         try:
             await b.call(b.type, it, text, submit, replace)
@@ -471,6 +496,8 @@ class UIKey(_UITool):
                               "Brightness and volume aren't keys here: use display_brightness or media set_volume.",
                               "bad key")
         mods = [m for m in (mods or []) if m in ("cmd", "shift", "alt", "ctrl")]
+        if blocked := await asyncio.to_thread(self._allowed):
+            return blocked
         try:
             await b.call(b.key, k, mods)
         except OSError as e:

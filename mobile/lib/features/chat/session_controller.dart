@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:uuid/uuid.dart';
 
@@ -9,6 +10,8 @@ import '../../core/control_socket.dart';
 import '../../core/e2ee.dart';
 import '../../models/envelope.dart';
 import '../../models/models.dart';
+import '../../models/policy_state.dart';
+import 'file_transfer.dart';
 
 /// Whether this phone can talk to the laptop: it needs the pair key from scanning the laptop's QR.
 enum Secure { loading, ready, notPaired }
@@ -22,7 +25,7 @@ class SessionController extends ChangeNotifier {
   late final ControlSocket _socket;
   final String sessionId = const Uuid().v4();
 
-  final List<Object> timeline = []; // ChatMessage | ToolEvent
+  final List<Object> timeline = []; // ChatMessage | ToolEvent | FileItem
   final Map<String, ToolEvent> _tools = {};
   ChatMessage? _streaming;
 
@@ -32,6 +35,13 @@ class SessionController extends ChangeNotifier {
 
   bool connected = false;
   bool deviceOnline = true;
+
+  /// Whether the laptop said it went to sleep, and whether a wake request is waiting (see sleep_state.dart).
+  SleepState sleep = SleepState.none;
+
+  /// Set when a wake request couldn't even be queued: the laptop is off or has no internet.
+  String? wakeError;
+  Timer? _wakeTimer;
   String agentState = 'idle';
   String? agentDetail;
   ApprovalRequest? pendingApproval;
@@ -92,6 +102,21 @@ class SessionController extends ChangeNotifier {
 
   void cancel() => _send('agent.cancel', {});
 
+  // ---- files, both ways (see file_transfer.dart) ----
+  late final FileTransfers files = FileTransfers(
+    send: _send,
+    onNew: (item) {
+      timeline.add(item);
+      notifyListeners();
+    },
+    changed: () {
+      if (!_disposed) notifyListeners();
+    },
+  );
+
+  /// Send a file from this phone; it's saved in ~/Downloads/Lapwing on the laptop.
+  Future<void> sendFile(String path, String name) => files.sendFile(path, name);
+
   /// Ask the laptop for what this phone missed: numbered messages after [_lastSeq] (none on a fresh start),
   /// then its current status and any approval still waiting. It ends with `session.synced`.
   void _catchUp() => _send('session.sync', {'after': _lastSeq});
@@ -110,6 +135,28 @@ class SessionController extends ChangeNotifier {
     return c.future.timeout(const Duration(seconds: 60), onTimeout: () {
       _voice.remove(id);
       throw TimeoutException('the laptop didn\'t answer');
+    });
+  }
+
+  /// Wake a sleeping laptop. This goes to the backend itself, not the laptop (it's asleep), and carries no
+  /// content; the backend hands it over the next time the laptop checks in.
+  void wakeFromSleep() {
+    wakeError = null;
+    sleep = sleep.requested(DateTime.now());
+    _socket.send(Envelope(type: 'wake', payload: const {}));
+    _watchWake();
+    notifyListeners();
+  }
+
+  /// Redraw when a pending wake request runs out, so the screen can say the laptop didn't wake.
+  void _watchWake() {
+    _wakeTimer?.cancel();
+    final at = sleep.wakeAt;
+    if (at == null) return;
+    final left = at.add(SleepState.wakeExpiry).difference(DateTime.now());
+    if (left.isNegative) return;
+    _wakeTimer = Timer(left + const Duration(seconds: 1), () {
+      if (!_disposed) notifyListeners();
     });
   }
 
@@ -152,6 +199,47 @@ class SessionController extends ChangeNotifier {
   /// Short-lived confirmation for the UI (shown as a snackbar, not added to the chat).
   String? notice;
   int noticeSeq = 0;
+
+  /// This phone's permission rules on the laptop: set and enforced there; the app only shows them.
+  PolicyState policy = PolicyState.unknown;
+
+  /// Privacy curtain (desktop curtain.py): the laptop's own monitor black and its keyboard/mouse blocked.
+  bool curtainOn = false;
+
+  /// Whether the laptop can draw one at all (false when the agent runs without the menu bar app).
+  bool curtainAvailable = true;
+
+  /// Only a phone with full access may use it; the laptop checks that too.
+  bool get curtainAllowed => policy.fullAccess && !policy.paused;
+
+  void setCurtain(bool on) => _send('curtain.set', {'on': on});
+
+  void _notice(String msg) {
+    notice = msg;
+    noticeSeq++;
+    notifyListeners();
+  }
+
+  // ---- clipboard (text): see desktop clipboard.py ----
+  /// Send this phone's clipboard text to the laptop's clipboard; with [paste], the laptop also presses ⌘V/Ctrl+V.
+  /// Reads the clipboard only now, when the user asked (iOS shows a notice each time an app reads it).
+  Future<void> sendClipboard({bool paste = false}) async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    if (text.isEmpty) {
+      _notice('Your phone\'s clipboard has no text to send.');
+      return;
+    }
+    _send('clipboard.set', {'text': text, 'paste': paste});
+  }
+
+  /// Ask for the laptop's clipboard text; it arrives as `clipboard.text` and goes on this phone's clipboard.
+  void fetchClipboard() => _send('clipboard.get', {});
+
+  static String _preview(String s) {
+    final one = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return one.length <= 40 ? one : '${one.substring(0, 40)}…';
+  }
+
   bool _streamWanted = false;
   void startStream() {
     _streamWanted = true;
@@ -214,8 +302,16 @@ class SessionController extends ChangeNotifier {
     await _ready;
     final p = env.payload;
     switch (env.type) {
-      case 'device.status': // from the backend itself: only online/offline
+      case 'device.status': // from the backend itself: online, asleep, wake requested (no content)
         _apply(env);
+        return;
+      case 'error': // from the backend itself
+        if (p['code'] == 'device_offline' && sleep.wakeAt != null) {
+          sleep = SleepState.none;
+          wakeError = 'Your laptop is off or has no internet, so it can\'t be woken. Lapwing can only wake '
+              'a laptop that went to sleep.';
+          notifyListeners();
+        }
         return;
       case 'e2ee.reject': // the laptop doesn't know this phone's key (e.g. removed on the laptop)
         if (p['to'] == phoneId) {
@@ -246,6 +342,11 @@ class SessionController extends ChangeNotifier {
 
   void _apply(Envelope env) {
     final p = env.payload;
+    // first: a file chunk's `seq` is its chunk number, not the laptop's message number below
+    if (env.type.startsWith('file.')) {
+      files.handle(env.type, p);
+      return;
+    }
     final seq = p['seq'];
     if (seq is int) {
       final last = _lastSeq;
@@ -260,6 +361,9 @@ class SessionController extends ChangeNotifier {
       case 'device.status':
         final wasOnline = deviceOnline;
         deviceOnline = p['online'] == true;
+        sleep = SleepState.fromJson(p);
+        if (sleep.asleep || deviceOnline) wakeError = null;
+        _watchWake();
         if (!deviceOnline) {
           responding = false;
           _probeTimer?.cancel();
@@ -335,6 +439,39 @@ class SessionController extends ChangeNotifier {
           notice = what;
           noticeSeq++;
         }
+      case 'clipboard.text':
+        final text = p['text'] as String? ?? '';
+        if (text.isEmpty) return;
+        Clipboard.setData(ClipboardData(text: text));
+        final cut = p['cut'] == true ? ' (shortened)' : '';
+        _notice('📋 Laptop clipboard is on your phone: “${_preview(text)}”$cut');
+        return;
+      case 'clipboard.status':
+        final err = p['error'] as String?;
+        if (p['ok'] != true) {
+          _notice(err ?? 'Couldn\'t use the laptop\'s clipboard.');
+        } else if (err != null) {
+          _notice(err); // copied, but the paste keypress didn't go through
+        } else {
+          _notice(p['action'] == 'paste' ? '📋 Pasted on the laptop' : '📋 Sent to the laptop\'s clipboard');
+        }
+        return;
+      case 'policy.state':
+        policy = PolicyState.fromJson(p);
+      case 'curtain.state':
+        final was = curtainOn;
+        curtainOn = p['on'] == true;
+        curtainAvailable = p['available'] != false;
+        final msg = p['message'] as String?;
+        if (msg != null) {
+          _notice(msg);
+          return;
+        }
+        if (curtainOn != was) {
+          _notice(curtainOn ? '🕶 Curtain on: the laptop\'s screen is black and its keyboard is blocked'
+              : 'Curtain off: the laptop\'s screen shows again');
+          return;
+        }
       case 'error':
         timeline.add(ChatMessage(Sender.system, p['message'] as String? ?? 'Error'));
     }
@@ -345,6 +482,7 @@ class SessionController extends ChangeNotifier {
   void dispose() {
     wakeNeeded.dispose();
     _probeTimer?.cancel();
+    _wakeTimer?.cancel();
     mediaKey.dispose();
     _send('stream.stop', {});
     _disposed = true;

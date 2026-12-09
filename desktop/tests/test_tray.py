@@ -41,6 +41,24 @@ def test_status_first_run_needs():
     assert s.needs_keys and "AI keys" in s.state
 
 
+def test_status_shows_guests_red():
+    s = tray.Status()
+    s.parse("x ws_client: connected to wss://example")
+    assert s.parse("INFO deskpilot_agent.guests: guest watching: Ankit")
+    assert s.guests == ["Ankit"] and s.color == "guest"
+    assert not s.parse("INFO deskpilot_agent.guests: guest watching: Ankit")  # once
+    assert s.parse("INFO deskpilot_agent.guests: guest left: Ankit (stopped here)")
+    assert s.guests == [] and s.color == "ok"
+
+
+def test_stop_guests_writes_the_stop_file(tmp_path, monkeypatch):
+    from deskpilot_agent import invites
+
+    monkeypatch.setattr(invites, "STOP_FILE", tmp_path / "guests.stop")
+    tray.stop_guests()
+    assert (tmp_path / "guests.stop").exists()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows process flags")
 def test_agent_process_logs_and_restarts(tmp_path, monkeypatch):
     monkeypatch.setattr(tray, "LOG", tmp_path / "agent.log")

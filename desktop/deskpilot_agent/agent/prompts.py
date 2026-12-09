@@ -124,9 +124,19 @@ WORKING = """Working like an expert:
 """
 
 
-def task_context() -> str:
-    """What changes between requests, appended to each new request's message (not the system prompt)."""
-    return f"<context>\nNow: {datetime.now():%A %Y-%m-%d %H:%M}.\n{_memory()}</context>"
+CLIENT_NOTES = {
+    "browser": ("This request comes from a web browser on another computer, not a phone: say \"browser\" instead "
+                "of \"phone\"; send_file_to_phone delivers to that browser (it shows a Save button), and approvals "
+                "appear there.\n"),
+}
+
+
+def task_context(rules: str = "", client: str = "phone") -> str:
+    """What changes between requests, appended to each new request's message (not the system prompt).
+    rules: the client's permission rules in plain words (policy.Policy.describe), empty for full access.
+    client: the kind of paired device that sent it ("phone" or "browser", see e2ee.Phone.kind)."""
+    return (f"<context>\nNow: {datetime.now():%A %Y-%m-%d %H:%M}.\n{CLIENT_NOTES.get(client, '')}{rules}"
+            f"{_memory()}</context>")
 
 
 def _memory() -> str:

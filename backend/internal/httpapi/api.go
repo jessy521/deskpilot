@@ -27,25 +27,32 @@ type API struct {
 	store   *store.Store
 	hub     *hub.Hub
 	pairing *pairing.Service
+	intros  *pairing.Requests // browsers waiting for computers their phone added them to
 	lk      livekit.Minter
 	// brute-force guards: wrong passwords per email and per IP; pairing offers/claims per IP
 	loginFails *ratelimit.Keyed
 	pairFails  *ratelimit.Keyed
 	offers     *ratelimit.Keyed
+	guestFails *ratelimit.Keyed // wrong invite tokens per IP
 }
 
 func New(cfg config.Config, a *auth.Auth, s *store.Store, h *hub.Hub, p *pairing.Service) *API {
-	return &API{cfg: cfg, auth: a, store: s, hub: h, pairing: p,
+	return &API{cfg: cfg, auth: a, store: s, hub: h, pairing: p, intros: pairing.NewRequests(),
 		lk:         livekit.Minter{URL: cfg.LiveKitURL, APIKey: cfg.LiveKitAPIKey, Secret: cfg.LiveKitSecret},
 		loginFails: &ratelimit.Keyed{Max: 10, Window: 15 * time.Minute},
 		pairFails:  &ratelimit.Keyed{Max: 10, Window: 10 * time.Minute},
 		offers:     &ratelimit.Keyed{Max: 30, Window: 10 * time.Minute},
+		guestFails: &ratelimit.Keyed{Max: 20, Window: 10 * time.Minute},
 	}
 }
 
 func (api *API) Routes() http.Handler {
 	mux := http.NewServeMux()
 	user := api.auth.RequireUser
+
+	// Browser client (web/): the page and its scripts, with a strict CSP
+	mux.Handle("GET /app/", api.webApp())
+	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 
@@ -61,6 +68,8 @@ func (api *API) Routes() http.Handler {
 
 	// Phone (user JWT)
 	mux.Handle("POST /api/pairing/claim", user(http.HandlerFunc(api.pairClaim)))
+	mux.Handle("POST /api/pairing/requests", user(http.HandlerFunc(api.createIntro)))
+	mux.Handle("GET /api/pairing/requests/{id}", user(http.HandlerFunc(api.waitIntro)))
 	mux.Handle("GET /api/devices", user(http.HandlerFunc(api.listDevices)))
 	mux.Handle("PATCH /api/devices/{id}", user(http.HandlerFunc(api.renameDevice)))
 	mux.Handle("DELETE /api/devices/{id}", user(http.HandlerFunc(api.revokeDevice)))
@@ -70,8 +79,15 @@ func (api *API) Routes() http.Handler {
 	// Laptop (no account on the laptop: it is bound to the account of the phone that scans its QR)
 	mux.HandleFunc("POST /api/pairing/offer", api.pairOffer)
 	mux.HandleFunc("GET /api/pairing/offer/{id}", api.pairPoll)
+	mux.HandleFunc("POST /api/pairing/requests/{id}/answer", api.answerIntro)
 	mux.HandleFunc("POST /api/device/livekit/token", api.deviceLiveKitToken)
 	mux.HandleFunc("GET /ws/device", api.deviceWS)
+	mux.HandleFunc("POST /api/invites", api.createInvite)
+	mux.HandleFunc("DELETE /api/invites/{id}", api.deleteInvite)
+
+	// Guests (an invite link; no account): see invites.go
+	mux.HandleFunc("GET /ws/guest", api.guestWS)
+	mux.HandleFunc("POST /api/guest/livekit/token", api.guestLiveKitToken)
 
 	return logging(cors(api.cfg.AllowedOrigins, mux))
 }
@@ -268,11 +284,11 @@ func (api *API) listDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	type out struct {
 		store.Device
-		Online bool `json:"online"`
+		hub.Status
 	}
 	res := make([]out, 0, len(devs))
 	for _, d := range devs {
-		res = append(res, out{d, api.hub.Online(d.ID)})
+		res = append(res, out{d, api.hub.Status(d.ID)})
 	}
 	writeJSON(w, 200, res)
 }
@@ -393,7 +409,9 @@ func (api *API) deviceFromRequest(w http.ResponseWriter, r *http.Request) (store
 func (api *API) wsOpts() *websocket.AcceptOptions {
 	opts := &websocket.AcceptOptions{}
 	if api.cfg.AllowedOrigins == "*" {
-		opts.InsecureSkipVerify = true // mobile apps send no Origin; tighten for web clients
+		// The apps and the computer send no Origin and are let in; a browser always sends one, and it must
+		// be this site (the web client) — another website can't open a socket with a token it got hold of.
+		// (This is the library's default check: Origin absent, or its host equals the request's Host.)
 	} else {
 		opts.OriginPatterns = strings.Split(api.cfg.AllowedOrigins, ",")
 	}

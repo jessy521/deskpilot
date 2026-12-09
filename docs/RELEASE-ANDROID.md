@@ -38,14 +38,14 @@ upload key, you can ask Google to reset it. You can't do that for the app signin
 
    Upload `mobile/build/app/outputs/bundle/release/app-release.aab`.
 
-The app talks to `https://deskpilot.duckdns.org` by default (`lib/core/config.dart`).
+The app talks to `https://lapwing.club` by default (`lib/core/config.dart`).
 
 ## 3. Put the privacy and deletion pages online
 
 The backend serves both pages, so they always match what the server actually stores:
 
-- Privacy policy: `https://deskpilot.duckdns.org/privacy`
-- Account deletion: `https://deskpilot.duckdns.org/delete-account`
+- Privacy policy: `https://lapwing.club/privacy`
+- Account deletion: `https://lapwing.club/delete-account`
 
 Before you deploy:
 
@@ -63,13 +63,13 @@ Go to **Create app**: name *Lapwing*, App, Free. Then fill in everything under *
 
 | Section | What to enter |
 |---|---|
-| Privacy policy | `https://deskpilot.duckdns.org/privacy` |
+| Privacy policy | `https://lapwing.club/privacy` |
 | App access | "All or some functionality is restricted". Give reviewers a demo account (email and password) and explain that the app controls the user's own laptop, which must run the Lapwing agent. A short screen-recording link of pairing and chatting helps a lot. |
 | Ads | No ads |
 | Content rating | Fill in the questionnaire (utility app, no user-to-user content shared with strangers) |
 | Target audience | 18+ (keeps it out of the Families policy) |
 | Data safety | See the table below |
-| Account deletion | In the app: account icon → Delete account. Web: `https://deskpilot.duckdns.org/delete-account` |
+| Account deletion | In the app: account icon → Delete account. Web: `https://lapwing.club/delete-account` |
 | Government / financial / health | No |
 
 **Permissions:** camera and microphone are ordinary runtime permissions, so they need no special Play

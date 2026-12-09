@@ -32,7 +32,8 @@ MAX_LOG_BYTES = 5 * 1024 * 1024
 CREATE_NO_WINDOW, CREATE_NEW_CONSOLE = 0x08000000, 0x00000010
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_NAME = "Lapwing"
-COLORS = {"ok": (34, 197, 94), "busy": (245, 158, 11), "off": (156, 163, 175), "live": (59, 130, 246)}
+COLORS = {"ok": (34, 197, 94), "busy": (245, 158, 11), "off": (156, 163, 175), "live": (59, 130, 246),
+          "guest": (239, 68, 68)}
 
 
 def panel_exe() -> Path | None:
@@ -47,7 +48,10 @@ def cli_command() -> list[str]:
     """How to run the command-line agent: lapwing-cli.exe next to Lapwing.exe when installed, else Python."""
     if getattr(sys, "frozen", False):
         return [str(Path(sys.executable).with_name("lapwing-cli.exe"))]
-    return [sys.executable, "-m", "deskpilot_agent"]
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":  # no console: `setup` in a new console window couldn't read or print
+        exe = exe.with_name("python.exe")
+    return [str(exe), "-m", "deskpilot_agent"]
 
 
 class Status:
@@ -63,11 +67,19 @@ class Status:
         self.needs_pairing = False
         self.needs_keys = False
         self.removed = False
+        self.guests: list[str] = []  # invites (guests.py): who is watching now
 
     def parse(self, line: str) -> bool:
         """Update from one log line; True if anything shown changed."""
-        before = vars(self).copy()
-        if "paired phones: " in line:
+        before = {**vars(self), "guests": list(self.guests)}
+        if "guest watching: " in line:
+            name = line.split("guest watching: ", 1)[1].strip()
+            if name not in self.guests:
+                self.guests.append(name)
+        elif "guest left: " in line:
+            name = line.split("guest left: ", 1)[1].rsplit(" (", 1)[0].strip()
+            self.guests = [g for g in self.guests if g != name]
+        elif "paired phones: " in line:
             name = line.split("paired phones: ", 1)[1].strip()
             self.phone = None if name == "none yet" else name
         elif "phone connected: " in line:
@@ -98,9 +110,12 @@ class Status:
 
     def stopped(self) -> None:
         self.connected = self.phone_open = self.streaming = self.controlled = False
+        self.guests = []
 
     @property
     def color(self) -> str:
+        if self.guests:
+            return "guest"
         if self.controlled or self.streaming:
             return "live"
         if self.connected:
@@ -278,6 +293,7 @@ class TrayApp:
         self.icon = None
         self.pairing: PairWindow | None = None
         self.prompted = False  # opened pairing/keys once on our own; after that only when asked
+        self.guest_bar: GuestBar | None = None
 
     # tray thread / reader threads → Tk thread
     def later(self, fn: Callable[[], None]) -> None:
@@ -315,10 +331,16 @@ class TrayApp:
             self.icon.icon = icon_image(self.status.color)
             self.icon.title = f"Lapwing: {self.status.state}"
             self.icon.update_menu()
+        self.later(self._show_guests)
         wants = (self.status.needs_pairing and not self.status.removed) or self.status.needs_keys
         if not self.prompted and wants:
             self.prompted = True  # first run: walk the user straight into what's missing
             self.later(self.setup_keys if self.status.needs_keys else self.show_pairing)
+
+    def _show_guests(self) -> None:
+        if self.guest_bar is None:
+            self.guest_bar = GuestBar(self.root, stop_guests)
+        self.guest_bar.show(list(self.status.guests))
 
     def _menu(self):
         import pystray
@@ -332,6 +354,8 @@ class TrayApp:
             item(lambda _i: s.state, None, enabled=False),
             item(lambda _i: phone, None, enabled=False, visible=lambda _i: bool(s.phone)),
             item(lambda _i: live, None, enabled=False, visible=lambda _i: s.streaming or s.controlled),
+            item(lambda _i: f"Stop {', '.join(s.guests)} watching", lambda: stop_guests(),
+                 visible=lambda _i: bool(s.guests)),
             sep,
             item(lambda _i: f"Disconnect {s.phone}…" if s.phone else "Pair a phone…",
                  lambda: self.later(self.pair_or_disconnect)),
@@ -461,6 +485,56 @@ class TrayApp:
         self.agent.start()
         self.root.after(150, self._drain)
         self.root.mainloop()
+
+
+def stop_guests() -> None:
+    """The Stop on the bar and in the menu: the agent ends every invite's session (guests.py checks this file)."""
+    from .invites import STOP_FILE
+
+    STOP_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STOP_FILE.touch()
+
+
+class GuestBar:
+    """"<name> is watching your screen · Stop": a small always-on-top window at the top centre while a guest (an
+    invite) is in, like the Mac menu bar app's bar."""
+
+    def __init__(self, root, on_stop: Callable[[], None]):
+        self.root, self.on_stop = root, on_stop
+        self.win = None
+        self.label = None
+
+    def _make(self) -> None:
+        import tkinter as tk
+
+        w = tk.Toplevel(self.root)
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.configure(bg="#1f2937")
+        frame = tk.Frame(w, bg="#1f2937", padx=12, pady=6)
+        frame.pack()
+        tk.Label(frame, text="\u25cf", fg="#ef4444", bg="#1f2937", font=("Segoe UI", 11)).pack(side="left")
+        self.label = tk.Label(frame, fg="white", bg="#1f2937", font=("Segoe UI", 10, "bold"))
+        self.label.pack(side="left", padx=(6, 12))
+        tk.Button(frame, text="Stop", command=self.on_stop, relief="flat", bg="#ef4444", fg="white",
+                  activebackground="#dc2626", activeforeground="white", padx=12).pack(side="left")
+        self.win = w
+
+    def show(self, names: list[str]) -> None:
+        if not names:
+            if self.win is not None:
+                self.win.withdraw()
+            return
+        if self.win is None:
+            self._make()
+        verb = "is" if len(names) == 1 else "are"
+        self.label.configure(text=f"{', '.join(names)} {verb} watching your screen")  # type: ignore[union-attr]
+        self.win.update_idletasks()  # type: ignore[union-attr]
+        width = self.win.winfo_reqwidth()  # type: ignore[union-attr]
+        x = (self.win.winfo_screenwidth() - width) // 2  # type: ignore[union-attr]
+        self.win.geometry(f"+{x}+8")  # type: ignore[union-attr]
+        self.win.deiconify()  # type: ignore[union-attr]
+        self.win.lift()  # type: ignore[union-attr]
 
 
 class PairWindow:

@@ -1,0 +1,392 @@
+/* The scene box is placed the same way on every screen; the browser and phone sit in it by percent,
+   and size their insides in container units of the box, so the drawing scales as one piece. */
+.scene {
+  --face: 1;
+  --img-w: max(calc(1612 * var(--u)), 100vw, calc(100svh * 1.154 * 4096 / 2640));
+  position: absolute;
+  width: var(--img-w);
+  aspect-ratio: 4096 / 2640;
+  left: calc(50% - var(--img-w) / 2);
+  top: calc(49.87% - var(--img-w) * 2640 / 4096 * 0.5657);
+  background: var(--paper);
+  container-type: inline-size;
+}
+
+.art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.bird {
+  animation: flap 2.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.bird:nth-of-type(2) {
+  animation-delay: -0.8s;
+}
+
+.bird:nth-of-type(3) {
+  animation-delay: -1.6s;
+}
+
+@keyframes flap {
+  50% {
+    transform: scaleY(0.55);
+  }
+}
+
+.label {
+  fill: var(--ink-soft);
+  font-family: var(--serif);
+  font-style: italic;
+}
+
+/* The browser window */
+.browser {
+  position: absolute;
+  left: 54.93%;
+  top: 44.9%;
+  width: 29.3%;
+  aspect-ratio: 3 / 2;
+  display: flex;
+  flex-direction: column;
+  border: 0.16cqw solid var(--ink);
+  border-radius: 0.7cqw;
+  background: var(--paper);
+  overflow: hidden;
+  font-family: var(--font);
+  font-size: 0.6cqw;
+  color: var(--ink);
+}
+
+.chrome {
+  display: flex;
+  align-items: center;
+  gap: 0.6cqw;
+  flex: none;
+  height: 1.9cqw;
+  padding: 0 0.7cqw;
+  border-bottom: 0.1cqw solid var(--ink);
+}
+
+.dots {
+  display: flex;
+  gap: 0.3cqw;
+}
+
+.dots i {
+  width: 0.42cqw;
+  height: 0.42cqw;
+  border-radius: 50%;
+  border: 0.08cqw solid var(--ink);
+}
+
+.tab {
+  padding: 0.25cqw 0.7cqw;
+  border: 0.08cqw solid var(--ink);
+  border-bottom: 0;
+  border-radius: 0.35cqw 0.35cqw 0 0;
+  align-self: flex-end;
+  white-space: nowrap;
+}
+
+.url {
+  flex: 1;
+  margin-left: 0.4cqw;
+  padding: 0.22cqw 0.7cqw;
+  border-radius: 100px;
+  background: var(--paper-2);
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.7cqw;
+  flex: none;
+  height: 1.8cqw;
+  padding: 0 0.7cqw;
+  border-bottom: 0.08cqw solid var(--line-strong);
+}
+
+.device {
+  display: flex;
+  align-items: center;
+  gap: 0.35cqw;
+  font-family: var(--serif);
+  font-size: 0.85cqw;
+}
+
+.mark {
+  width: 1cqw;
+  height: auto;
+}
+
+.live {
+  display: flex;
+  align-items: center;
+  gap: 0.25cqw;
+}
+
+.live i {
+  width: 0.4cqw;
+  height: 0.4cqw;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 0.08cqw var(--ink);
+}
+
+.tools {
+  display: flex;
+  gap: 0.3cqw;
+  margin-left: auto;
+}
+
+.tools b {
+  padding: 0.2cqw 0.55cqw;
+  border: 0.08cqw solid var(--ink);
+  border-radius: 100px;
+  font-weight: 400;
+}
+
+.tools b:first-child {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.screen {
+  position: relative;
+  flex: 1;
+  padding: 0.5cqw;
+}
+
+.desktop {
+  position: relative;
+  height: 100%;
+  border-radius: 0.35cqw;
+  background: var(--ink);
+  overflow: hidden;
+  opacity: var(--face);
+}
+
+.win {
+  position: absolute;
+  display: grid;
+  align-content: start;
+  gap: 0.45cqw;
+  padding: 1cqw 0.8cqw 0.8cqw;
+  border: 0.08cqw solid var(--paper);
+  border-radius: 0.3cqw;
+  background: var(--ink-2);
+}
+
+.win::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 0.55cqw;
+  border-bottom: 0.08cqw solid var(--paper-line);
+}
+
+.win i {
+  height: 0.22cqw;
+  border-radius: 1cqw;
+  background: var(--paper);
+  opacity: 0.7;
+}
+
+.win i:nth-child(2) {
+  width: 70%;
+}
+
+.win i:nth-child(3) {
+  width: 45%;
+  background: var(--amber);
+  opacity: 1;
+}
+
+.winA {
+  left: 6%;
+  top: 10%;
+  width: 50%;
+  height: 62%;
+}
+
+.winB {
+  left: 46%;
+  top: 34%;
+  width: 46%;
+  height: 52%;
+  border-color: var(--amber);
+}
+
+.cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0.75cqw;
+  height: auto;
+  animation: steer 7s var(--ease-out) infinite;
+}
+
+.ripple {
+  position: absolute;
+  left: 68%;
+  top: 60%;
+  width: 1.4cqw;
+  height: 1.4cqw;
+  margin: -0.7cqw 0 0 -0.7cqw;
+  border: 0.1cqw solid var(--amber);
+  border-radius: 50%;
+  opacity: 0;
+  animation: click 7s ease-out infinite;
+}
+
+@keyframes steer {
+  0%,
+  8% {
+    transform: translate(calc(22cqw * 0.3), calc(22cqw * 0.18));
+  }
+  40%,
+  55% {
+    transform: translate(calc(22cqw * 0.68), calc(22cqw * 0.36));
+  }
+  85%,
+  100% {
+    transform: translate(calc(22cqw * 0.3), calc(22cqw * 0.18));
+  }
+}
+
+@keyframes click {
+  0%,
+  42% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  46% {
+    opacity: 1;
+    transform: scale(0.6);
+  }
+  58% {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The phone */
+.phone {
+  position: absolute;
+  left: 82%;
+  top: 57.95%;
+  width: 6.1%;
+  aspect-ratio: 9 / 19;
+  display: flex;
+  flex-direction: column;
+  padding: 0.35cqw 0.3cqw;
+  border: 0.17cqw solid var(--ink);
+  border-radius: 1.1cqw;
+  background: var(--paper);
+  transform: rotate(8deg);
+  transform-origin: 50% 100%;
+  font-family: var(--font);
+  font-size: 0.42cqw;
+}
+
+.island {
+  align-self: center;
+  flex: none;
+  width: 35%;
+  height: 0.45cqw;
+  border-radius: 100px;
+  background: var(--ink);
+}
+
+.phoneScreen {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3cqw;
+  margin-top: 0.5cqw;
+  opacity: var(--face);
+}
+
+.phoneMini {
+  display: grid;
+  gap: 0.25cqw;
+  height: 2.6cqw;
+  padding: 0.35cqw;
+  border-radius: 0.3cqw;
+  background: var(--ink);
+}
+
+.phoneMini i {
+  height: 0.15cqw;
+  border-radius: 1cqw;
+  background: var(--paper);
+  opacity: 0.7;
+}
+
+.phoneMini i:nth-child(2) {
+  width: 55%;
+  background: var(--amber);
+  opacity: 1;
+}
+
+.phoneBubble {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 0.2cqw 0.3cqw;
+  border-radius: 0.35cqw;
+  background: var(--ink);
+  color: var(--paper);
+  line-height: 1.2;
+}
+
+.phoneReply {
+  align-self: flex-start;
+  background: none;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 0.06cqw var(--ink);
+}
+
+@media (max-width: 1023px) {
+  .scene {
+    --img-w: max(
+      calc(1462 * min(calc(100vw / 415), calc(100svh / 900))),
+      100vw,
+      calc(100svh * 1.049 * 4096 / 2640)
+    );
+    left: calc(50% + 8.5 * var(--u) - var(--img-w) / 2);
+    top: calc(54.43% - var(--img-w) * 2640 / 4096 * 0.5657);
+  }
+  .browser {
+    left: 35.4%;
+    top: 48%;
+    width: 27%;
+  }
+  .phone {
+    left: 57.5%;
+    top: 59%;
+    width: 5.2%;
+  }
+  .wide {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bird,
+  .cursor,
+  .ripple {
+    animation: none;
+  }
+}

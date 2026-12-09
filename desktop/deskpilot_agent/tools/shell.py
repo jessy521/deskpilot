@@ -45,6 +45,7 @@ class RunShell(Tool):
         "required": ["command"],
     }
     risk = "high"
+    bypasses_rules = True
 
     def risk_for(self, args: dict) -> Risk:
         cmd = args.get("command", "").strip()

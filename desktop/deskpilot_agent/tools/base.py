@@ -30,6 +30,9 @@ class Tool(ABC):
     parameters: ClassVar[dict[str, Any]]
     risk: ClassVar[Risk] = "low"
     ui_hidden: ClassVar[bool] = False  # don't show this call as a tool chip on the phone
+    # Can reach any file or app (a shell, AppleScript, MCP servers): folder rules can't be checked inside it,
+    # so it's off for a phone whose permission rules restrict anything (see policy.py).
+    bypasses_rules: ClassVar[bool] = False
 
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -87,7 +90,7 @@ def default_registry(settings: Settings) -> Registry:
     from ..osinfo import IS_MAC
     from .apps import AppControl, FindApp, Media, OpenApp, OpenInTerminal, OpenURL, RunAppleScript
     from .files import EditFile, ListDir, ReadFile, WriteFile
-    from .meta import HandOver, Memory, SuggestReplies, UpdatePlan
+    from .meta import HandOver, Memory, RulesRefusal, SuggestReplies, UpdatePlan
     from .screenshot import Screenshot
     from .search import FindFiles, SearchFiles
     from .shell import RunShell
@@ -98,7 +101,7 @@ def default_registry(settings: Settings) -> Registry:
 
     # work on macOS and Windows
     tools: tuple[type[Tool], ...] = (RunShell, ListDir, ReadFile, WriteFile, EditFile, FindFiles, SearchFiles,
-                                     WebSearch, WebFetch, UpdatePlan, Memory,
+                                     WebSearch, WebFetch, UpdatePlan, Memory, RulesRefusal,
                                      FindApp, OpenApp, OpenURL, ScreenLock,
                                      DisplayBrightness, Media, Screenshot, SuggestReplies, HandOver,
                                      UISnapshot, UIPress, UIType, UIKey,  # Accessibility / UI Automation
