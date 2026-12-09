@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f1e8" />
+    <title>Set up AI keys for Lapwing</title>
+    <meta name="description" content="Get a free Gemini, Groq or OpenRouter key, or your own Claude key, and add it to Lapwing in a minute. Or use a local Ollama model with no key at all." />
+    <link rel="canonical" href="https://lapwing.club/keys/" />
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Set up AI keys for Lapwing" />
+    <meta property="og:description" content="Free keys from Gemini, Groq and OpenRouter, your own Claude key, or a local model." />
+    <meta property="og:image" content="https://lapwing.club/og.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --paper: #f5f1e8;
+        --paper-2: #ece6d8;
+        --ink: #1e2230;
+        --ink-soft: #4b4f5e;
+        --amber: #f2b544;
+        --amber-deep: #b97c17;
+        --amber-text: #8a5a0c;
+        --line: rgba(30, 34, 48, 0.14);
+        --font: 'Geist', system-ui, sans-serif;
+        --serif: 'Instrument Serif', Georgia, serif;
+      }
+      * { box-sizing: border-box; margin: 0; }
+      body {
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 17px/1.5 var(--font);
+        -webkit-font-smoothing: antialiased;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      }
+      main { max-width: 640px; margin: 0 auto; padding: 28px 22px 64px; }
+      .back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink-soft); text-decoration: none; font-size: 15px; }
+      .back:hover { color: var(--ink); }
+      h1 { font: 400 clamp(52px, 13vw, 84px)/0.95 var(--serif); letter-spacing: -0.02em; margin: 28px 0 20px; }
+      h1 em { color: var(--amber-deep); }
+      .lead { color: var(--ink-soft); font-size: 18px; max-width: 34em; }
+      h2 { font: 400 32px/1.1 var(--serif); margin: 48px 0 16px; }
+      ol.steps { list-style: none; padding: 0; counter-reset: step; display: grid; gap: 12px; }
+      ol.steps li {
+        counter-increment: step;
+        display: grid; grid-template-columns: 40px 1fr; gap: 14px; align-items: start;
+        padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: #fbf8f1;
+      }
+      ol.steps li::before {
+        content: counter(step);
+        display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+        background: var(--ink); color: var(--paper); font-weight: 500;
+      }
+      ol.steps b { font-weight: 500; }
+      ol.steps p { color: var(--ink-soft); font-size: 15px; margin-top: 4px; }
+      .icon { display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
+      .cta {
+        display: inline-flex; align-items: center; gap: 10px; min-height: 48px; margin-top: 28px; padding: 0 24px;
+        border-radius: 100px; background: var(--ink); color: var(--paper); text-decoration: none; font-weight: 500;
+      }
+      .cta:focus-visible, .back:focus-visible, a:focus-visible { outline: 2px solid var(--amber-text); outline-offset: 3px; }
+      .note {
+        margin-top: 20px; padding: 14px 16px; border-left: 3px solid var(--amber); background: var(--paper-2);
+        border-radius: 0 12px 12px 0; font-size: 15px; color: var(--ink-soft);
+      }
+      .note[hidden] { display: none; }
+      ul.plain { padding-left: 1.2em; display: grid; gap: 8px; color: var(--ink-soft); }
+      ul.plain b { color: var(--ink); font-weight: 500; }
+      a { color: var(--amber-text); }
+      footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-soft); display: flex; gap: 18px; flex-wrap: wrap; }
+      footer a { color: var(--ink-soft); }
+    
+      .providers { display: grid; gap: 12px; }
+      .provider { padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: #fbf8f1; }
+      .provider header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+      .provider h3 { font: 400 26px/1.1 var(--serif); }
+      .tag { font-size: 13px; padding: 2px 10px; border-radius: 100px; background: var(--paper-2); color: var(--ink-soft); }
+      .tag.free { background: #e4efd9; color: #3d5a22; }
+      .tag.paid { background: #f6e6c4; color: var(--amber-text); }
+      .provider > p { color: var(--ink-soft); font-size: 15px; margin-top: 6px; }
+      .provider ol { padding-left: 1.2em; margin-top: 10px; display: grid; gap: 4px; font-size: 15px; }
+      .provider .go { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 10px; padding: 0 18px;
+        border: 1.5px solid var(--ink); border-radius: 100px; color: var(--ink); text-decoration: none; font-size: 15px; font-weight: 500; }
+      .provider .go:hover { background: var(--ink); color: var(--paper); }
+      code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--paper-2); padding: 1px 6px; border-radius: 6px; }
+      nav.toc { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+      nav.toc a { min-height: 40px; display: inline-flex; align-items: center; padding: 0 14px; border: 1px solid var(--line); border-radius: 100px; color: var(--ink); text-decoration: none; font-size: 15px; }
+      nav.toc a:hover { border-color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="back" href="../">← Lapwing</a>
+
+      <h1>Set up your <em>AI keys.</em></h1>
+      <p class="lead">
+        Lapwing's assistant runs on a model you choose. Free keys from Gemini, Groq or OpenRouter take a minute to
+        get, a Claude key gives you the most capable assistant, and Ollama runs a model on your own computer with no
+        key at all. Add as many as you like: if one fails or hits its limit, the next takes over.
+      </p>
+      <nav class="toc" aria-label="Providers">
+        <a href="#gemini">Gemini</a><a href="#groq">Groq</a><a href="#openrouter">OpenRouter</a><a href="#claude">Claude</a><a href="#ollama">Ollama</a>
+      </nav>
+
+      <h2>Add a key to Lapwing</h2>
+      <ol class="steps">
+        <li>
+          <div>
+            <b>Open the Lapwing panel on your computer.</b>
+            <p>On a Mac, click the Lapwing icon in the menu bar and choose <b>Open Lapwing panel…</b>. On Windows, click
+              the Lapwing icon by the clock (it may be under the ˄ arrow) and choose <b>Open Lapwing panel</b>.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>Go to Models and keys.</b>
+            <p>Each model shows whether it has a key yet. <b>Get a key</b> next to it opens the page where you create one.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>Paste the key and choose Save key, then Test.</b>
+            <p>“Works” means you're ready: ask Lapwing something from your phone or browser.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <b>Pick your main model.</b>
+            <p>Models are tried from the top. Use <b>Make main</b> or the arrows to change the order.</p>
+          </div>
+        </li>
+      </ol>
+      <p class="note">
+        Do this on each computer you use: keys are saved on that computer only, in the Mac Keychain or Windows
+        Credential Manager. The assistant talks to the model from your computer, so your keys are never sent to
+        Lapwing's servers.
+      </p>
+
+      <h2>Get a key</h2>
+      <div class="providers">
+        <section class="provider" id="gemini">
+          <header><h3>Gemini</h3><span class="tag free">Free tier</span><span class="tag">Sees the screen</span></header>
+          <p>Google's Gemini 2.5 Flash: a good free start. Lapwing also uses it to find things to click on screen.</p>
+          <ol>
+            <li>Open Google AI Studio and sign in with a Google account.</li>
+            <li>Choose <b>Create API key</b> and copy it.</li>
+          </ol>
+          <a class="go" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a Gemini key <span aria-hidden="true">↗</span></a>
+        </section>
+
+        <section class="provider" id="groq">
+          <header><h3>Groq</h3><span class="tag free">Free tier</span><span class="tag">Text only</span></header>
+          <p>Llama 3.3 70B on Groq: very fast, a good backup. It can't look at screenshots.</p>
+          <ol>
+            <li>Open the Groq console and sign up or sign in.</li>
+            <li>Under <b>API Keys</b>, choose <b>Create API Key</b> and copy it.</li>
+          </ol>
+          <a class="go" href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a Groq key <span aria-hidden="true">↗</span></a>
+        </section>
+
+        <section class="provider" id="openrouter">
+          <header><h3>OpenRouter</h3><span class="tag free">Free models</span></header>
+          <p>One key for many models. Lapwing uses its free ones, so the quality varies from day to day.</p>
+          <ol>
+            <li>Open OpenRouter and sign in.</li>
+            <li>Under <b>Keys</b>, choose <b>Create API Key</b> and copy it.</li>
+          </ol>
+          <a class="go" href="https://openrouter.ai/keys" target="_blank" rel="noopener">Get an OpenRouter key <span aria-hidden="true">↗</span></a>
+        </section>
+
+        <section class="provider" id="claude">
+          <header><h3>Claude</h3><span class="tag paid">Paid, pay as you go</span><span class="tag">Sees the screen</span></header>
+          <p>Anthropic's Claude: the most capable assistant for long, many-step tasks. You pay Anthropic for what you
+            use; Lapwing adds nothing on top.</p>
+          <ol>
+            <li>Open the Claude Console and sign up or sign in.</li>
+            <li>Add credit under <b>Billing</b>. You can set a monthly spend limit there too.</li>
+            <li>Under <b>API Keys</b>, choose <b>Create Key</b> and copy it.</li>
+          </ol>
+          <a class="go" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Get a Claude key <span aria-hidden="true">↗</span></a>
+        </section>
+
+        <section class="provider" id="ollama">
+          <header><h3>Ollama</h3><span class="tag">No key</span><span class="tag">Stays on your computer</span></header>
+          <p>Runs a model on your own computer: private and free, but slower, and it needs a fairly recent machine.
+            Turn on <b>Private mode</b> in the panel's Settings to use only local models.</p>
+          <ol>
+            <li>Install Ollama from ollama.com and open it.</li>
+            <li>In a terminal, run <code>ollama pull qwen3:8b</code> once to download the model.</li>
+          </ol>
+          <a class="go" href="https://ollama.com/download" target="_blank" rel="noopener">Download Ollama <span aria-hidden="true">↗</span></a>
+        </section>
+      </div>
+
+      <h2>Good to know</h2>
+      <ul class="plain">
+        <li><b>Keep a key like a password.</b> Don't share it or paste it anywhere else. If one leaks, delete it on the
+          provider's site and paste a new one in the panel.</li>
+        <li><b>Free tiers have limits.</b> When one is reached, Lapwing moves on to the next model in your list, so
+          two or three free keys go a long way.</li>
+        <li><b>To remove a key,</b> choose <b>⋯</b> next to the model in the panel, then <b>Delete saved key</b>.</li>
+      </ul>
+
+      <footer>
+        <a href="../">Home</a>
+        <a href="../#download">Download</a>
+        <a href="https://lapwing.club/privacy">Privacy</a>
+      </footer>
+    </main>
+  </body>
+</html>

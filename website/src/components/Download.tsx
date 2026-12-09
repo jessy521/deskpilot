@@ -43,6 +43,9 @@ export function Download() {
           Install it on each computer you want to reach, then open it from your phone or any browser. Start on a local
           model or free keys, and add your Claude key whenever you like.
         </p>
+        <a className={styles.guide} href={LINKS.keysGuide}>
+          How to set up AI keys <span aria-hidden>→</span>
+        </a>
       </div>
       <div className={styles.steps}>
         <div className={styles.step}>

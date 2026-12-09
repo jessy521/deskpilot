@@ -113,3 +113,20 @@ a.option:focus-visible {
   line-height: 1.45;
   color: var(--ink-soft);
 }
+
+.guide {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--amber-text);
+  font-size: var(--body-size);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.guide:focus-visible {
+  outline: 2px solid var(--amber-text);
+  outline-offset: 3px;
+}
