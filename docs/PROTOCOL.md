@@ -68,6 +68,26 @@ resolved first); refusals count toward the automatic pause, and changes go to th
 Uploads into a folder: `file.offer` gains `dir` (needs write there; a clashing name becomes `name (2)`); without
 `dir` files go to `~/Downloads/Lapwing` as before.
 
+## Pairing a browser with the phone
+
+A browser shows a QR; the phone scans it and asks its laptops to add the browser
+(`docs/superpowers/specs/2026-12-09-pair-browser-with-phone-design.md`).
+
+1. Browser (signed in): `POST /api/pairing/requests` → `{id, expires_at}` (a mailbox for 10 minutes; at most 3
+   open per account). Its QR: `lapwing://add-browser?v=1&u=<server>&r=<id>&k=<browser pub>&x=<16-byte
+   secret>&n=<browser name>` (base64url). The secret is never sent to the server.
+2. Phone → each chosen laptop, over its encrypted channel: `browser.add {request, pub, secret, name}`. Answers,
+   to that phone only: `browser.added {request, name, already}` or `browser.refused {request, error}` (sent by
+   a browser or guest, the phone paused here, or bad fields).
+3. The laptop keeps the browser (`kind: browser`, `added_by`) with a copy of the phone's rules, derives
+   `pair_key(X25519, secret, request, laptop pub, browser pub)` as in pairing, and posts
+   `POST /api/pairing/requests/{id}/answer` (device token; the laptop must be on the mailbox's account; once per
+   laptop) `{laptop_pub, name, mac}` with `mac = HMAC(secret, "intro|" + transcript(request, laptop pub,
+   browser pub))`.
+4. Browser: `GET /api/pairing/requests/{id}?after=n` (long-poll, 25 s; 404 once expired) → `{answers:
+   [{device_id, name, laptop_pub, mac}], expires_at}`. It checks each `mac` with its secret, derives the same
+   key and keeps the laptop.
+
 ## Invites (guests)
 
 Someone without an account can watch the computer (and use only the apps the invite names) from a link made at

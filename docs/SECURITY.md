@@ -127,6 +127,17 @@ by that browser's permission rules on the computer, and it can't touch phones or
 app doesn't have this weakness (its code is installed, not fetched). Give a browser only the access you
 need, and remove browsers you no longer use (Devices → Remove).
 
+#### Added by the phone
+
+A browser can also be added from the phone (Pair with a computer → **Use my phone** in the browser; **Add a
+browser** on the phone). The browser's key and a fresh secret go from its screen to the phone's camera, and
+from the phone to each laptop inside the phone's end-to-end encrypted channel, so the server can't swap the
+key. Each laptop answers through the server with its own key and an HMAC made with that secret; the server
+never sees the secret, so it can't forge an answer or slip in a key of its own. The browser gets a copy of the
+phone's rules at that moment, never more; loosening them later still needs the computer. A paused phone, a
+browser or a guest can't add browsers. The computer shows a notification and lists the browser as "added by
+<phone>", so it can be removed there.
+
 ### File browser
 
 The browser's Files panel lists, downloads, uploads, renames, makes folders and moves to the Trash directly,
