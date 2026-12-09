@@ -41,6 +41,7 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import time
 from collections.abc import Callable, Iterable
 from functools import cached_property
@@ -551,7 +552,9 @@ def phone_online() -> bool:
 
 
 def _pid_alive(pid: int) -> bool:
-    if IS_WINDOWS:  # os.kill(pid, 0) would terminate it on Windows
+    # The real system, not IS_WINDOWS (tests switch that to act as a Mac): on Windows os.kill(pid, 0) means
+    # "send Ctrl+C" to the whole console, which interrupts this very program.
+    if sys.platform == "win32":
         import ctypes
 
         k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
