@@ -101,3 +101,15 @@ a.option:focus-visible {
     font-size: calc(80 * var(--u));
   }
 }
+
+.option small {
+  font-size: 0.8em;
+  opacity: 0.6;
+}
+
+.note {
+  max-width: calc(520 * var(--u));
+  font-size: var(--small-size);
+  line-height: 1.45;
+  color: var(--ink-soft);
+}

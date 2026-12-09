@@ -3,16 +3,18 @@ import { LINKS } from '../links';
 
 // The two halves of Lapwing: the app on each computer, and a way in (phone app or any browser).
 const COMPUTER = [
-  { label: 'Mac', href: LINKS.macDownload },
-  { label: 'Windows', href: LINKS.windowsDownload },
+  { label: 'Mac', href: LINKS.macDownload, detail: 'Apple silicon · 238 MB', file: true },
+  { label: 'Windows', href: LINKS.windowsDownload, detail: '64-bit · 254 MB', file: true },
 ];
 const WAYS_IN = [
-  { label: 'iPhone', href: LINKS.appStore },
+  { label: 'iPhone', href: LINKS.appStore || LINKS.iphoneGuide },
   { label: 'Android', href: LINKS.playStore },
   { label: 'Any browser', href: LINKS.webApp },
 ];
 
-function Option({ label, href }: { label: string; href: string }) {
+type OptionProps = { label: string; href: string; detail?: string; file?: boolean };
+
+function Option({ label, href, detail, file }: OptionProps) {
   if (!href) {
     return (
       <span className={`${styles.option} ${styles.soon}`}>
@@ -22,9 +24,10 @@ function Option({ label, href }: { label: string; href: string }) {
     );
   }
   return (
-    <a className={styles.option} href={href}>
+    <a className={styles.option} href={href} download={file || undefined}>
       {label}
-      <span aria-hidden>→</span>
+      {detail && <small>{detail}</small>}
+      <span aria-hidden>{file ? '↓' : '→'}</span>
     </a>
   );
 }
@@ -49,6 +52,11 @@ export function Download() {
               <Option key={o.label} {...o} />
             ))}
           </div>
+          <p className={styles.note}>
+            Needs macOS 13 or later on an M1 or newer Mac, or Windows 10 or 11. The apps aren't signed by Apple or
+            Microsoft yet: on a Mac, open Lapwing once from System Settings › Privacy &amp; Security › Open Anyway; on
+            Windows, choose More info › Run anyway.
+          </p>
         </div>
         <div className={styles.step}>
           <span className={styles.stepTitle}>Then reach it from</span>
