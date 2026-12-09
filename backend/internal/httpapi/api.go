@@ -27,6 +27,7 @@ type API struct {
 	store   *store.Store
 	hub     *hub.Hub
 	pairing *pairing.Service
+	intros  *pairing.Requests // browsers waiting for computers their phone added them to
 	lk      livekit.Minter
 	// brute-force guards: wrong passwords per email and per IP; pairing offers/claims per IP
 	loginFails *ratelimit.Keyed
@@ -36,7 +37,7 @@ type API struct {
 }
 
 func New(cfg config.Config, a *auth.Auth, s *store.Store, h *hub.Hub, p *pairing.Service) *API {
-	return &API{cfg: cfg, auth: a, store: s, hub: h, pairing: p,
+	return &API{cfg: cfg, auth: a, store: s, hub: h, pairing: p, intros: pairing.NewRequests(),
 		lk:         livekit.Minter{URL: cfg.LiveKitURL, APIKey: cfg.LiveKitAPIKey, Secret: cfg.LiveKitSecret},
 		loginFails: &ratelimit.Keyed{Max: 10, Window: 15 * time.Minute},
 		pairFails:  &ratelimit.Keyed{Max: 10, Window: 10 * time.Minute},
@@ -67,6 +68,8 @@ func (api *API) Routes() http.Handler {
 
 	// Phone (user JWT)
 	mux.Handle("POST /api/pairing/claim", user(http.HandlerFunc(api.pairClaim)))
+	mux.Handle("POST /api/pairing/requests", user(http.HandlerFunc(api.createIntro)))
+	mux.Handle("GET /api/pairing/requests/{id}", user(http.HandlerFunc(api.waitIntro)))
 	mux.Handle("GET /api/devices", user(http.HandlerFunc(api.listDevices)))
 	mux.Handle("PATCH /api/devices/{id}", user(http.HandlerFunc(api.renameDevice)))
 	mux.Handle("DELETE /api/devices/{id}", user(http.HandlerFunc(api.revokeDevice)))
@@ -76,6 +79,7 @@ func (api *API) Routes() http.Handler {
 	// Laptop (no account on the laptop: it is bound to the account of the phone that scans its QR)
 	mux.HandleFunc("POST /api/pairing/offer", api.pairOffer)
 	mux.HandleFunc("GET /api/pairing/offer/{id}", api.pairPoll)
+	mux.HandleFunc("POST /api/pairing/requests/{id}/answer", api.answerIntro)
 	mux.HandleFunc("POST /api/device/livekit/token", api.deviceLiveKitToken)
 	mux.HandleFunc("GET /ws/device", api.deviceWS)
 	mux.HandleFunc("POST /api/invites", api.createInvite)
