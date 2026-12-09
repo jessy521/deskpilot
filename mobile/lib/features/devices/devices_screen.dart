@@ -5,6 +5,7 @@ import '../../core/api_client.dart';
 import '../../core/e2ee.dart';
 import '../../models/models.dart';
 import '../chat/session_screen.dart';
+import '../pairing/add_browser_sheet.dart';
 import '../pairing/pair_sheet.dart';
 
 class DevicesScreen extends StatefulWidget {
@@ -186,13 +187,19 @@ class _DevicesScreenState extends State<DevicesScreen> {
       appBar: AppBar(title: const Text('Your laptops'), actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _reload),
         PopupMenuButton<String>(
-          icon: const Icon(Icons.account_circle),
+          icon: const Icon(Icons.more_vert),
           onSelected: (v) {
+            if (v == 'browser') {
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AddBrowserScreen()));
+            }
             if (v == 'logout') api.logout();
             if (v == 'delete') _deleteAccount();
           },
           itemBuilder: (_) => [
             PopupMenuItem(enabled: false, child: Text(api.email ?? 'Signed in')),
+            const PopupMenuItem(
+                value: 'browser',
+                child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.web), title: Text('Add a browser'))),
             const PopupMenuItem(value: 'logout', child: Text('Sign out')),
             const PopupMenuItem(value: 'delete', child: Text('Delete account…')),
           ],
