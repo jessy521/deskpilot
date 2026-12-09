@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 
 log = logging.getLogger(__name__)
@@ -30,6 +31,31 @@ except ImportError:  # pragma: no cover - depends on the platform
 
 AUDIO_RATE = 48000
 AUDIO_CHANNELS = 2
+
+
+LAPWING_BUNDLE_PREFIX = "com.jessy521.deskpilot"  # the menu bar app (com.jessy521.deskpilot.mac)
+APPS_EVERY_S = 2.0
+
+
+def _content(timeout: float):
+    """What can be captured: displays, and every app (also those without a window on screen right now)."""
+    (content, err) = _wait(lambda h: SC.SCShareableContent
+                           .getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(
+                               False, False, h), timeout, "list displays")
+    return None if err is not None else content
+
+
+def _filter(content, display):
+    """The display with every app ScreenCaptureKit lists, except Lapwing's menu bar app.
+
+    That leaves out the privacy curtain. Its panels are marked sharingType = .none, which recent macOS no
+    longer honours in ScreenCaptureKit (the viewer saw only black). Such windows aren't listed either, so
+    they can't be excluded one by one; showing only the listed apps leaves them out, and Lapwing's own app
+    is skipped by name in case it ever is listed. Returns (filter, the apps' process ids)."""
+    apps = [a for a in (content.applications() or [])
+            if not str(a.bundleIdentifier() or "").startswith(LAPWING_BUNDLE_PREFIX)]
+    filt = SC.SCContentFilter.alloc().initWithDisplay_includingApplications_exceptingWindows_(display, apps, [])
+    return filt, frozenset(int(a.processID()) for a in apps)
 
 
 def available() -> bool:
@@ -95,14 +121,13 @@ class ScreenCapture:
 
     # ---- lifecycle ----
     def start(self, timeout: float = 5.0) -> None:
-        (content, err) = _wait(lambda h: SC.SCShareableContent
-                               .getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(
-                                   False, True, h), timeout, "list displays")
-        if err is not None or content is None or not content.displays():
-            raise CaptureError(f"no display to capture ({err})")
+        content = _content(timeout)
+        if content is None or not content.displays():
+            raise CaptureError("no display to capture")
         main = Q.CGMainDisplayID()
         display = next((d for d in content.displays() if d.displayID() == main), content.displays()[0])
-        filt = SC.SCContentFilter.alloc().initWithDisplay_excludingWindows_(display, [])
+        self._display = display
+        filt, self._apps = _filter(content, display)
         try:
             scale = float(SC.SCShareableContent.infoForFilter_(filt).pointPixelScale())  # macOS 14+
         except AttributeError:
@@ -150,6 +175,25 @@ class ScreenCapture:
             raise CaptureError(self.error or f"no frame in {timeout:.0f} s (is Screen Recording allowed?)")
         log.info("screen capture: ScreenCaptureKit %dx%d (display %dx%d pt, scale %.0f)",
                  self.w, self.h, *self.points, scale)
+        threading.Thread(target=self._follow_apps, name="sck-apps", daemon=True).start()
+
+    def _follow_apps(self) -> None:
+        """The filter names the apps it shows, so an app opened after the start needs a new filter: check every
+        2 s and update the running stream when the set of apps changed."""
+        while self._stream is not None:
+            time.sleep(APPS_EVERY_S)
+            stream = self._stream
+            content = _content(5)
+            if stream is None or content is None:
+                continue
+            try:
+                filt, apps = _filter(content, self._display)
+                if apps != self._apps:
+                    self._apps = apps
+                    self._keep_filter = filt  # alive while the stream uses it
+                    stream.updateContentFilter_completionHandler_(filt, None)
+            except Exception as e:
+                log.debug("screen capture: app list (%s)", e)
 
     def _started(self, err) -> None:
         if err is not None:
