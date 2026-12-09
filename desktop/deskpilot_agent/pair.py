@@ -143,6 +143,84 @@ def _finish(settings: Settings, identity, laptop_pub: bytes, secret: bytes, offe
     return phones[pid]
 
 
+# ---- a browser the phone adds (docs/superpowers/specs/2026-12-09-pair-browser-with-phone-design.md) ----
+
+def _intro_fields(p: dict) -> tuple[str, bytes, bytes, str]:
+    request = str(p.get("request") or "")
+    if not (8 <= len(request) <= 64) or not all(c.isalnum() or c in "-_" for c in request):
+        raise PairingError("that browser code isn't valid")
+    try:
+        pub, secret = e2ee.b64ud(str(p.get("pub") or "")), e2ee.b64ud(str(p.get("secret") or ""))
+    except ValueError as e:
+        raise PairingError("that browser code isn't valid") from e
+    if len(pub) != 32 or len(secret) != 16:
+        raise PairingError("that browser code isn't valid")
+    name = " ".join(str(p.get("name") or "").split())[:60] or "Browser"
+    return request, pub, secret, name
+
+
+async def add_browser(settings: Settings, phone_id: str, p: dict, http: httpx.AsyncClient | None = None) -> dict:
+    """The phone `phone_id` vouches for a browser (its key and the secret from the browser's QR, sent over
+    the phone's encrypted channel). Pairs it with a copy of the phone's rules, then answers the browser's
+    mailbox with this computer's key and a proof only the secret can make. Returns {name, already};
+    raises PairingError with the reason the phone is shown."""
+    from . import policy
+    from .approvals import audit
+
+    phones = e2ee.load_phones()
+    phone = phones.get(phone_id)
+    if phone is None or phone.kind != "phone":
+        raise PairingError("only the Lapwing phone app can add a browser")
+    rules = await asyncio.to_thread(policy.for_phone, phone_id)
+    if rules.paused:
+        raise PairingError("this phone is paused here; resume it at the computer first")
+    request, browser_pub, secret, name = _intro_fields(p)
+    identity = e2ee.load_identity()
+    laptop_pub = e2ee.raw_pub(identity)
+    key = e2ee.pair_key(e2ee.x25519_shared(identity, browser_pub), secret, request, laptop_pub, browser_pub)
+    pid = e2ee.phone_id(browser_pub)
+    old = phones.get(pid)
+    if old is not None and old.kind != "browser":
+        raise PairingError("that key belongs to something else paired here")
+    already = old is not None
+    if already:  # the same browser again (it lost its copy, or asked twice): new key, its rules unchanged
+        phones[pid] = e2ee.Phone(**{**old.__dict__, "key": e2ee.b64e(key)})
+    else:
+        # in force before the browser is known here, so it never connects with more than the phone has
+        copy = rules.model_copy(update={"paused": False, "paused_reason": ""})
+        await asyncio.to_thread(policy.change, pid, copy, lambda _why: False)
+        phones[pid] = e2ee.Phone(id=pid, name=name, pub=e2ee.b64e(browser_pub), key=e2ee.b64e(key),
+                                 added=int(time.time()), kind="browser", added_by=phone_id,
+                                 added_by_name=phone.name)
+    e2ee.save_phones(phones)
+
+    body = {"laptop_pub": e2ee.b64ue(laptop_pub), "name": laptop_name(),
+            "mac": e2ee.b64ue(e2ee.intro_mac(secret, request, laptop_pub, browser_pub))}
+    server = settings.server_url.rstrip("/")
+    own = http is None
+    http = http or httpx.AsyncClient(timeout=20)
+    try:
+        r = await http.post(f"{server}/api/pairing/requests/{request}/answer", json=body,
+                            headers={"Authorization": f"Bearer {device_token()}"})
+        ok, why = r.status_code == 200, (r.json().get("error") if r.content else "") or f"HTTP {r.status_code}"
+    except httpx.HTTPError as e:
+        ok, why = False, f"couldn't reach the server ({e.__class__.__name__})"
+    finally:
+        if own:
+            await http.aclose()
+    if not ok:
+        if not already:  # the browser never learnt of it: take it back
+            phones.pop(pid, None)
+            e2ee.save_phones(phones)
+            await asyncio.to_thread(policy.forget, pid)
+        raise PairingError(why)
+
+    audit({"pairing": "browser added by phone", "phone": phone_id, "browser": pid, "name": name,
+           "already": already, "preset": rules.preset})
+    log.info("browser added by %s: %s", phone.name, name)
+    return {"name": name, "already": already}
+
+
 def forget_pairing(settings: Settings) -> None:
     """This laptop is no longer on an account: forget its phones and device token (its own identity key
     stays, so pairing again is just scanning a new code)."""

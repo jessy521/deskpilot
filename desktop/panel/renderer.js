@@ -262,7 +262,7 @@ const pages = {
     const rows = devices.length ? devices.map((p) => row(p.name, btn('Remove', async () => {
       if (!confirm(`Remove ${p.name}? It will no longer be able to reach this computer.`)) return;
       await api('remove_phone', { id: p.id }); changed(`${KIND_NAMES[p.kind] || 'Device'} removed`); show('phones');
-    }, 'danger'), { sub: `${KIND_NAMES[p.kind] || 'Phone'} · paired ${when(p.added)}` }))
+    }, 'danger'), { sub: `${KIND_NAMES[p.kind] || 'Phone'} · ${p.added_by ? `added by ${p.added_by},` : 'paired'} ${when(p.added)}` }))
       : [el('div', { class: 'empty', text: 'Pair your phone, or a web browser on another computer, to reach this computer and see its screen.' })];
     return [
       group('Paired devices', rows, 'Everything between a device and this computer is end-to-end encrypted.'),

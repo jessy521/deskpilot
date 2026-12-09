@@ -144,6 +144,9 @@ class Runtime:
             case t if t.startswith("fs."):
                 if phone:
                     self._bg_task(self.browser.handle(t, p, sid, phone))  # a download takes a while
+            case "browser.add":  # the phone vouches for a browser it scanned (pair.add_browser)
+                if phone:
+                    self._bg_task(self._add_browser(p, sid, phone))
             case "clipboard.set" | "clipboard.get":
                 if phone:
                     await self.clipboard.handle(t, p, sid, phone)
@@ -248,6 +251,23 @@ class Runtime:
 
             policy.mark_phone_online(count > 0)  # loosening rules then needs Touch ID, not a click
             log.info("phone connected: %s" if count else "phone disconnected: %s", name)
+
+    async def _add_browser(self, p: dict, sid: str | None, phone: str) -> None:
+        from .pair import PairingError, add_browser
+
+        try:
+            res = await add_browser(self.settings, phone, p)
+        except PairingError as e:
+            log.info("browser not added for %s: %s", phone[:8], e)
+            await self.link.send("browser.refused", {"request": p.get("request"), "error": str(e)}, sid, to=[phone])
+            return
+        self.link.reload()  # it can connect straight away
+        if not res.get("already"):
+            who = getattr(self.link.phones.get(phone), "name", "Your phone")
+            self._bg_task(asyncio.to_thread(
+                notify_computer, f"{who} added a browser: {res['name']}",
+                "It has the same access as the phone. Remove it any time in Lapwing → Devices."))
+        await self.link.send("browser.added", {"request": p.get("request"), **res}, sid, to=[phone])
 
     def _bg_task(self, coro) -> None:
         t = asyncio.create_task(coro)

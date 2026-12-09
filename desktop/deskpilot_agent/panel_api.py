@@ -75,7 +75,7 @@ def overview(_: dict) -> dict:
         "device_id": s.device_id,
         "server_url": s.server_url,
         "computer": platform.node(),
-        "phones": [{"id": p.id, "name": p.name, "added": p.added, "kind": p.kind}
+        "phones": [{"id": p.id, "name": p.name, "added": p.added, "kind": p.kind, "added_by": p.added_by_name}
                    for p in e2ee.load_phones().values()],
         "primary_model": usable[0] if usable else None,
         "providers": providers,
@@ -173,7 +173,7 @@ def test_model(args: dict) -> dict:
 def phones(_: dict) -> dict:
     from . import e2ee
 
-    return {"phones": [{"id": p.id, "name": p.name, "added": p.added, "kind": p.kind}
+    return {"phones": [{"id": p.id, "name": p.name, "added": p.added, "kind": p.kind, "added_by": p.added_by_name}
                        for p in e2ee.load_phones().values()]}
 
 
