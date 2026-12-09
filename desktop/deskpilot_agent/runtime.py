@@ -252,7 +252,12 @@ class Runtime:
     def _bg_task(self, coro) -> None:
         t = asyncio.create_task(coro)
         self._bg.add(t)
-        t.add_done_callback(self._bg.discard)
+        t.add_done_callback(self._bg_done)
+
+    def _bg_done(self, t: asyncio.Task) -> None:
+        self._bg.discard(t)
+        if not t.cancelled() and (e := t.exception()) is not None:
+            log.error("background task failed: %r", e, exc_info=e)
 
     async def _wake_if_dark(self) -> None:
         """Someone opened the live view: if the display is off or the Mac is locked, turn the display on so

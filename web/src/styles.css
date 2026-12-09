@@ -349,5 +349,5 @@ h1.brand { font-size: 22px; margin: 0 0 6px; }
 .row-more { background: none; box-shadow: none; color: var(--text-2); padding: 2px 8px; opacity: 0; }
 .file-row:hover .row-more, .row-more:focus-visible { opacity: 1; }
 @media (hover: none) { .row-more { opacity: 1; } }
-.row-menu { right: 0; top: 26px; width: 170px; }
+.row-menu { right: 0; top: 26px; width: 170px; max-height: none; overflow: visible; }
 .file-transfers { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-top: .5px solid var(--sep); }
