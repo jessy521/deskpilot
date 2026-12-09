@@ -11,6 +11,8 @@ export const LINKS = {
   deleteAccount: `${SERVER}/delete-account`,
   /** How to add the browser client to an iPhone's Home Screen, until there is an App Store app. */
   iphoneGuide: `${SERVER}/iphone/`,
+  /** Getting a Gemini, Groq, OpenRouter or Claude key, or using Ollama, and adding it in the panel. */
+  keysGuide: `${SERVER}/keys/`,
 
   /** The computer apps, from the public release repo on GitHub (Apple silicon; 64-bit Windows 10 and 11). */
   macDownload: `${RELEASES}/Lapwing-0.1.0.dmg`,

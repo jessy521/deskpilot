@@ -4,7 +4,7 @@ import { LINKS } from '../links';
 
 const COLUMNS: { title: string; links: [string, string][] }[] = [
   { title: 'Product', links: [['Features', '#features'], ['Security', '#access'], ['FAQ', '#faq'], ['Download', '#download']] },
-  { title: 'Use it', links: [['Open in your browser', LINKS.webApp], ['Sign in', LINKS.webApp]] },
+  { title: 'Use it', links: [['Open in your browser', LINKS.webApp], ['Sign in', LINKS.webApp], ['Set up AI keys', LINKS.keysGuide]] },
   { title: 'Legal', links: [['Privacy', LINKS.privacy], ['Delete account', LINKS.deleteAccount]] },
 ];
 
