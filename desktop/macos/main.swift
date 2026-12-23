@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let curtain = PrivacyCurtain()
     private let guestItem = NSMenuItem(title: "", action: #selector(stopGuests), keyEquivalent: "")
     private var shownPairingOnce = false
+    private var shownModelsOnce = false  // a new Mac with no AI key: open the panel's models page once per launch
     private var pairing: PairWindow?
 
     private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -289,6 +290,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                  : "privacy curtain shown, but the keyboard and mouse here are NOT blocked (no Accessibility permission)")
         } else if line.hasSuffix("privacy curtain: off") {
             note(curtain.hide())
+        } else if line.contains("no AI model is set up") {
+            if !shownModelsOnce {
+                shownModelsOnce = true
+                launchPanel(page: "models")
+            }
         } else if line.contains("sleep signals ready") {
             agentHandlesSleep = true
         } else if let r = line.range(of: "paired phones: ") {

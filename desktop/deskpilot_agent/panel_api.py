@@ -35,7 +35,8 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
     {"name": "groq", "label": "Llama 3.3 70B (Groq)", "model": "groq/llama-3.3-70b-versatile",
      "key_page": "https://console.groq.com/keys", "note": "Free tier, fast. Can't see screenshots."},
     {"name": "openrouter", "label": "OpenRouter (free models)", "model": "openrouter/openrouter/free",
-     "key_page": "https://openrouter.ai/keys", "note": "Free models, quality varies."},
+     "key_page": "https://openrouter.ai/keys", "note": ("A different free model each time: weak at controlling "
+                                                        "the computer. Best as a backup.")},
     {"name": "ollama", "label": "Ollama (local)", "model": "ollama_chat/qwen3:8b",
      "api_base": "http://localhost:11434", "needs_key": False, "note": "Runs on this computer. Private, slower."},
 ]

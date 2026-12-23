@@ -42,7 +42,7 @@ class Tool(ABC):
         return self.risk
 
     def approval_scope(self, args: dict[str, Any]) -> str | None:
-        """If set, one approval covers every call with the same scope for the rest of the task
+        """If set, one approval covers every call with the same scope for the rest of the chat
         (e.g. "ui:Spotify"). High-risk calls always ask regardless."""
         return None
 
@@ -90,7 +90,7 @@ def default_registry(settings: Settings) -> Registry:
     from ..osinfo import IS_MAC
     from .apps import AppControl, FindApp, Media, OpenApp, OpenInTerminal, OpenURL, RunAppleScript
     from .files import EditFile, ListDir, ReadFile, WriteFile
-    from .meta import HandOver, Memory, RulesRefusal, SuggestReplies, UpdatePlan
+    from .meta import HandOver, Memory, RulesRefusal, SuggestReplies, UpdatePlan, Wait
     from .screenshot import Screenshot
     from .search import FindFiles, SearchFiles
     from .shell import RunShell
@@ -101,7 +101,7 @@ def default_registry(settings: Settings) -> Registry:
 
     # work on macOS and Windows
     tools: tuple[type[Tool], ...] = (RunShell, ListDir, ReadFile, WriteFile, EditFile, FindFiles, SearchFiles,
-                                     WebSearch, WebFetch, UpdatePlan, Memory, RulesRefusal,
+                                     WebSearch, WebFetch, UpdatePlan, Wait, Memory, RulesRefusal,
                                      FindApp, OpenApp, OpenURL, ScreenLock,
                                      DisplayBrightness, Media, Screenshot, SuggestReplies, HandOver,
                                      UISnapshot, UIPress, UIType, UIKey,  # Accessibility / UI Automation
