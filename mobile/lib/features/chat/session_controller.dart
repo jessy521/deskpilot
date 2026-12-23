@@ -10,6 +10,7 @@ import '../../core/control_socket.dart';
 import '../../core/e2ee.dart';
 import '../../models/envelope.dart';
 import '../../models/models.dart';
+import '../../models/models_state.dart';
 import '../../models/policy_state.dart';
 import 'file_transfer.dart';
 
@@ -213,6 +214,12 @@ class SessionController extends ChangeNotifier {
   bool get curtainAllowed => policy.fullAccess && !policy.paused;
 
   void setCurtain(bool on) => _send('curtain.set', {'on': on});
+
+  /// The AI model the laptop uses (desktop agent/models.py): the main one and what it can switch to.
+  /// Keys are only ever added on the laptop; the phone picks among models that have one there.
+  ModelsState models = ModelsState.unknown;
+
+  void setModel(String model) => _send('models.set', {'model': model});
 
   void _notice(String msg) {
     notice = msg;
@@ -458,6 +465,13 @@ class SessionController extends ChangeNotifier {
         return;
       case 'policy.state':
         policy = PolicyState.fromJson(p);
+      case 'models.state':
+        models = ModelsState.fromJson(p);
+        final msg = p['message'] as String?;
+        if (msg != null && msg.isNotEmpty) {
+          _notice(msg);
+          return;
+        }
       case 'curtain.state':
         final was = curtainOn;
         curtainOn = p['on'] == true;
