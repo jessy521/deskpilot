@@ -35,7 +35,7 @@ def _warm_discovery() -> None:
 # What a paused phone may not do (it may still connect, catch up and see its rules)
 PAUSED_REFUSES = {"chat.user", "stream.start", "clipboard.set", "clipboard.get", "voice.transcribe",
                   "fs.places", "fs.list", "fs.get", "fs.mkdir", "fs.rename", "fs.trash",
-                  "system.lock", "system.wake", "approval.response", "curtain.set"}
+                  "system.lock", "system.wake", "approval.response", "curtain.set", "models.set"}
 PAUSED_MESSAGE = ("This phone is paused by the permission rules on the computer after repeated blocked actions. "
                   "Someone at the computer can resume it in Lapwing → Permissions.")
 
@@ -159,6 +159,7 @@ class Runtime:
                     self._policy_sent.pop(phone, None)
                     await self._send_policy(phone)  # its rules, so it shows only what it may do
                     await send("curtain.state", self.curtain.state(), None, to=[phone])
+                    await self._send_models(phone)
             case "chat.user":
                 text = str(p.get("text", ""))[:4000]
                 if self.agent.busy():
@@ -185,10 +186,49 @@ class Runtime:
                 self._bg_task(self._transcribe(p, sid, phone))  # takes a few seconds; keep handling messages
             case "system.lock" | "system.wake" | "system.status":
                 await self._system(t.split(".")[1], sid)
+            case "models.get":
+                if phone:
+                    await self._send_models(phone)
+            case "models.set":  # the phone picks the main model among those with a key here
+                if phone:
+                    await self._set_model(str(p.get("model", "")), phone)
             case "ping":
                 await send("pong", {}, sid)
             case _:
                 log.debug("ignored %s", t)
+
+    # ---- the AI model (agent/models.py) ----
+    async def _send_models(self, phone: str) -> None:
+        from .agent import models
+
+        view = await asyncio.to_thread(models.state, self.settings)
+        await self.link.send("models.state", view, None, to=[phone])
+
+    async def _set_model(self, model: str, phone: str) -> None:
+        from .agent import models
+        from .agent.llm import build_router
+
+        if self.agent.busy():
+            await self.link.send("models.state", {**(await asyncio.to_thread(models.state, self.settings)),
+                                                  "message": "Wait for the current task to finish, then switch."},
+                                 None, to=[phone])
+            return
+        try:
+            saved = await asyncio.to_thread(models.set_main, model)
+            self.settings.providers = saved.providers
+            self.agent.router = await asyncio.to_thread(build_router, self.settings)
+        except (ValueError, RuntimeError) as e:
+            await self.link.send("models.state", {**(await asyncio.to_thread(models.state, self.settings)),
+                                                  "message": str(e)}, None, to=[phone])
+            return
+        view = await asyncio.to_thread(models.state, self.settings)
+        log.info("main model set from a phone: %s", (view.get("main") or {}).get("label"))
+        from .approvals import audit
+
+        audit({"tool": "models.set", "args": {"model": model}, "approved": True, "ok": True, "phone": phone})
+        for ph in list(self.link.phones):  # every paired phone shows the same main model
+            await self.link.send("models.state", {**view, "message": f"Now using {view['main']['label']}"}
+                                 if ph == phone and view.get("main") else view, None, to=[ph])
 
     # ---- permission rules (policy.py) ----
     async def _send_policy(self, phone: str) -> None:
@@ -329,6 +369,13 @@ class Runtime:
 
     async def run(self) -> None:
         log.info("Lapwing agent running (device %s)", self.settings.device_id)
+        try:
+            from .agent.models import ADD_KEY_HINT, has_cloud_model
+
+            if not has_cloud_model(self.settings):  # the menu bar app opens the panel's models page on this line
+                log.warning("no AI model is set up: chat won't work until a key is added. %s", ADD_KEY_HINT)
+        except Exception:
+            log.debug("couldn't check the AI keys", exc_info=True)
         from .osinfo import IS_WINDOWS
 
         if IS_WINDOWS:

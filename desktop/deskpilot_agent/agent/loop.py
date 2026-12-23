@@ -65,6 +65,15 @@ class Agent:
         self._inbox: list[str] = []  # messages the user sent while a task was running
         self._acted = self._nudged = False
         self._finish = ""
+        self._grants_by_chat: dict[tuple[str | None, str], set[str]] = {}
+
+    def _chat_grants(self, phone: str | None, sid: str | None) -> set[str]:
+        if not sid:  # no chat to remember it for: this task only
+            return set()
+        key = (phone, sid)
+        if key not in self._grants_by_chat and len(self._grants_by_chat) >= 20:
+            self._grants_by_chat.pop(next(iter(self._grants_by_chat)))  # oldest chat
+        return self._grants_by_chat.setdefault(key, set())
 
     # ---- public API used by the runtime ----
     def busy(self) -> bool:
@@ -99,7 +108,9 @@ class Agent:
         context = task_context(policy.current().describe(), _client_kind())
         self.history.append({"role": "user", "content": f"{text}\n\n{context}"})
         self._extras: dict = {}  # reply buttons / hand-over requested by meta tools this turn
-        self._grants: set[str] = set()  # approval scopes the user granted for this task, e.g. "ui:Spotify"
+        # approval scopes the user granted in this chat (this phone's session), e.g. "app:spotify": a follow-up
+        # message in the same chat doesn't ask again for the same app
+        self._grants = self._chat_grants(phone, sid)
         self._failures: dict[str, int] = {}  # identical failing calls this task (to stop retry loops)
         self._repeats: dict[str, int] = {}  # calls per tool's repeat_key this task (to stop click loops)
         self._acted = False  # any tool called this task
@@ -158,9 +169,22 @@ class Agent:
         except Exception as e:
             log.exception("agent failed")
             self._close_dangling_calls()
-            await self.send("error", {"code": "agent_error", "message": str(e)[:300]}, sid)
+            await self.send("error", {"code": "agent_error", "message": self._explain(e)}, sid)
         finally:
             await self.send("agent.status", {"state": "idle"}, sid)
+
+    def _explain(self, e: Exception) -> str:
+        """The error for the phone: with no cloud model set up, say how to add one instead of a connection error
+        from the local Ollama fallback that a new computer doesn't have."""
+        from .models import ADD_KEY_HINT, has_cloud_model
+
+        try:
+            no_model = not has_cloud_model(self.settings)
+        except Exception:  # keychain unavailable: fall back to the raw error
+            no_model = False
+        if no_model:
+            return f"No AI model is set up on this computer yet. {ADD_KEY_HINT} Gemini has a free key."
+        return str(e)[:300]
 
     async def _llm_turn(self, sid: str | None) -> tuple[dict, str]:
         """Run one streamed completion; forward text deltas; assemble tool calls."""
@@ -238,7 +262,7 @@ class Agent:
             reason = tool.approval_reason(args) or f"Agent wants to run {name}"
             approved = await self.approvals.request(call_id, name, args, risk, reason=reason, session_id=sid)
             if approved and scope and risk != "high":
-                self._grants.add(scope)  # e.g. allow ui_*/AppleScript in Spotify for the rest of this task
+                self._grants.add(scope)  # e.g. allow ui_*/AppleScript in Spotify for the rest of this chat
         if not approved:
             audit({"tool": name, "args": args, "risk": risk, "approved": False})
             await self.send("tool.result", {"call_id": call_id, "ok": False, "summary": "denied"}, sid)

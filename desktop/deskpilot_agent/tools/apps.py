@@ -455,7 +455,7 @@ class RunAppleScript(Tool):
     def approval_reason(self, args: dict) -> str:
         targets = script_targets(str(args.get("script", "")))
         if self.risk_for(args) == "medium":
-            return f"Let Lapwing use {targets[0]} for this task (via AppleScript)"
+            return f"Let Lapwing use {targets[0]} for this chat (via AppleScript)"
         where = f" on {', '.join(targets)}" if targets else ""
         return f"Run this AppleScript{where}? It may delete, send, quit apps or run commands — check it below."
 

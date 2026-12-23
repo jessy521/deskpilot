@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../models/models.dart';
 import '../approvals/approval_sheet.dart';
+import '../models/model_sheet.dart';
 import '../pairing/pair_sheet.dart';
 import '../pairing/unlock_scan.dart';
 import '../permissions/permissions_sheet.dart';
@@ -108,6 +109,7 @@ class _SessionBodyState extends State<_SessionBody> {
                 if (v == 'clip_send') s.sendClipboard();
                 if (v == 'clip_get') s.fetchClipboard();
                 if (v == 'rules' && context.mounted) showPermissions(context, s);
+                if (v == 'model' && context.mounted) showModelSheet(context, s);
               },
               itemBuilder: (_) => [
                 // Asleep: the backend passes a wake request on at the laptop's next check-in
@@ -147,6 +149,16 @@ class _SessionBodyState extends State<_SessionBody> {
                       child:
                           ListTile(leading: Icon(Icons.content_copy), title: Text('Copy laptop clipboard to phone'))),
                 ],
+                PopupMenuItem(
+                    value: 'model',
+                    child: ListTile(
+                        leading: const Icon(Icons.auto_awesome),
+                        title: const Text('AI model'),
+                        subtitle: Text(!s.models.known
+                            ? 'Set on the laptop'
+                            : s.models.cloud
+                                ? s.models.mainLabel
+                                : 'None set up yet'))),
                 PopupMenuItem(
                     value: 'rules',
                     child: ListTile(
@@ -191,6 +203,7 @@ class _SessionBodyState extends State<_SessionBody> {
                 ),
               if (!s.deviceOnline && (s.sleep.asleep || s.wakeError != null)) _SleepBanner(s),
               if (s.policy.paused) _PausedBanner(s),
+              if (s.models.known && !s.models.cloud) _NoModelBanner(s),
               if (s.busy) const LinearProgressIndicator(minHeight: 2),
               const Expanded(child: ChatView()),
             ]),
@@ -344,6 +357,28 @@ class _SleepBanner extends StatelessWidget {
           Expanded(child: Text(text, style: TextStyle(color: scheme.onSecondaryContainer))),
           if (action != null) ...[const SizedBox(width: 12), action],
         ]),
+      ),
+    );
+  }
+}
+
+
+/// No AI model with a key on the laptop: chat can't work until one is added there.
+class _NoModelBanner extends StatelessWidget {
+  final SessionController s;
+  const _NoModelBanner(this.s);
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.errorContainer,
+      child: ListTile(
+        dense: true,
+        leading: Icon(Icons.key_off, color: cs.onErrorContainer),
+        title: Text('No AI model is set up on the laptop', style: TextStyle(color: cs.onErrorContainer)),
+        subtitle: Text(s.models.hint, style: TextStyle(color: cs.onErrorContainer)),
+        onTap: () => showModelSheet(context, s),
       ),
     );
   }

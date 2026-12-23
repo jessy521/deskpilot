@@ -66,6 +66,7 @@ class Status:
         self.controlled = False
         self.needs_pairing = False
         self.needs_keys = False
+        self.keys_fatal = False
         self.removed = False
         self.guests: list[str] = []  # invites (guests.py): who is watching now
 
@@ -103,8 +104,9 @@ class Status:
             self.phone, self.phone_open, self.needs_pairing = None, False, True
             self.removed = "removed from your account" in line
             self.state = "Removed on your phone: pair again" if self.removed else "Not paired: pair a phone"
-        elif "No usable LLM provider" in line:
+        elif "No usable LLM provider" in line or "no AI model is set up" in line:
             self.needs_keys = True
+            self.keys_fatal = "No usable LLM provider" in line  # the agent stopped (vs runs, chat just can't work)
             self.state = "Needs AI keys: choose Set up AI keys"
         return vars(self) != before
 
@@ -176,7 +178,7 @@ class AgentProcess:
             return
         if self.paused:
             self.status.state = "Paused"
-        elif self.status.needs_keys or self.status.needs_pairing:
+        elif self.status.keys_fatal or self.status.needs_pairing:
             pass  # waiting for the user; restarting wouldn't help
         else:
             self.status.state = f"Stopped (exit {code}): restarting…"

@@ -30,6 +30,10 @@ SAFE_PREFIXES_WIN = ("dir", "ls", "pwd", "whoami", "hostname", "echo", "type ", 
                      "where.exe", "get-command")
 
 
+# Only waiting: `sleep 3`, `sleep 3; echo done`, `sleep 3 && echo ok` (models use it to let a page load).
+JUST_WAIT = re.compile(r"sleep\s+\d{1,2}(\.\d+)?\s*((;|&&)\s*echo\s+[\w .'\"-]{0,40})?\s*;?")
+
+
 class RunShell(Tool):
     name = "run_shell"
     description = (f"Run a shell command ({'PowerShell' if IS_WINDOWS else 'zsh'}) on the user's {COMPUTER} and "
@@ -49,6 +53,8 @@ class RunShell(Tool):
 
     def risk_for(self, args: dict) -> Risk:
         cmd = args.get("command", "").strip()
+        if not IS_WINDOWS and JUST_WAIT.fullmatch(cmd):
+            return "low"
         has_chain = any(op in cmd for op in (";", "&&", "||", "|", ">", "`", "$("))
         safe = SAFE_PREFIXES_WIN if IS_WINDOWS else SAFE_PREFIXES
         if not has_chain and cmd.lower().startswith(safe):

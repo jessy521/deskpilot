@@ -97,7 +97,7 @@ class MCPTool(Tool):
     def approval_reason(self, args: dict) -> str | None:
         if self.risk_for(args) == "high":
             return f"Use {self.remote_name} in {self.server}?"
-        return f"Let Lapwing use {self.server} for this task (first: {self.remote_name})"
+        return f"Let Lapwing use {self.server} for this chat (first: {self.remote_name})"
 
     async def run(self, **kwargs: Any) -> ToolResult:
         try:

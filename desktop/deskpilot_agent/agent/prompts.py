@@ -100,6 +100,7 @@ WINDOWS_HOW_TO = """How to get things done on this Windows PC — use the most r
 
 WORKING = """Working like an expert:
 - Tasks with 3+ steps: call update_plan first with every step, and update it as steps finish.
+- To let a page load or a program finish, call wait (a few seconds), never `sleep` in run_shell.
 - Files: find_files finds files by name, search_files finds text inside them, read_file with start_line
   reads part of a long file, edit_file changes part of a file, write_file creates new files.
 - Facts you don't know (docs, how-tos, errors, prices, a site's address): web_search, then web_fetch the

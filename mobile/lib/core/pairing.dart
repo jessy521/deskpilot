@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:device_info_plus/device_info_plus.dart';
 
+import 'add_browser.dart' show canonicalServer;
 import 'api_client.dart';
 import 'config.dart';
 import 'e2ee.dart';
@@ -10,8 +11,8 @@ import 'e2ee.dart';
 /// Pairs this phone with the laptop whose QR code (pairing link) was scanned. Returns the device id.
 /// The pairing secret and the laptop's key come straight from the QR, never via the backend.
 Future<String> pairWithLink(ApiClient api, PairingLink link) async {
-  String norm(String u) => u.replaceAll(RegExp(r'/+$'), '').toLowerCase();
-  if (link.server.isNotEmpty && norm(link.server) != norm(AppConfig.apiBase)) {
+  // the server's old and new addresses (deskpilot.duckdns.org, lapwing.club) reach the same accounts
+  if (link.server.isNotEmpty && canonicalServer(link.server) != canonicalServer(AppConfig.apiBase)) {
     throw Exception('That laptop uses a different Lapwing server (${link.server}).');
   }
   final me = await PhoneIdentity.load();

@@ -413,7 +413,7 @@ class ScreenClick(_ScreenInput):
         target = str(args.get("target", "something"))[:60]
         if self.risk_for(args) == "high":
             return f'Click "{target}" on the screen? This may send, delete or pay for something.'
-        return f'Let Lapwing click on the screen for this task (first: "{target}")'
+        return f'Let Lapwing click on the screen for this chat (first: "{target}")'
 
     async def run(self, target: str, button: str = "left", double: bool = False, type_text: str = "",
                   submit: bool = False, **_ignored: Any) -> ToolResult:
@@ -466,7 +466,7 @@ class ScreenScroll(_ScreenInput):
                   "required": ["direction"]}
 
     def approval_reason(self, args: dict) -> str:
-        return "Let Lapwing click and scroll on the screen for this task"
+        return "Let Lapwing click and scroll on the screen for this chat"
 
     async def run(self, direction: str, target: str = "", amount: float = 0.5, **_ignored: Any) -> ToolResult:
         b = await asyncio.to_thread(self._backend)

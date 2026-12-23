@@ -133,6 +133,31 @@ async def test_one_approval_per_app_per_task_but_send_always_asks():
     assert approvals.asked == ["Play", "Send", "Play"]
 
 
+async def test_an_app_approval_lasts_for_the_chat_not_beyond():
+    async def send(t, p=None, s=None):
+        pass
+
+    approvals = CountingApprovals()
+    agent = Agent(Settings(), router=None, tools=Registry([FakeUI(Settings())]), send=send, approvals=approvals)
+    script: list = []
+
+    async def fake_turn(_sid):
+        labels = script.pop(0)
+        calls = [{"id": f"c{i}{lab}", "type": "function",
+                  "function": {"name": "fake_ui", "arguments": f'{{"label": "{lab}"}}'}}
+                 for i, lab in enumerate(labels)]
+        return ({"role": "assistant", "content": None if calls else "done", **({"tool_calls": calls} if calls else {})},
+                "fake")
+
+    agent._llm_turn = fake_turn
+    for sid, phone in (("chat-1", "phone-a"), ("chat-1", "phone-a"), ("chat-2", "phone-a"), ("chat-1", "phone-b")):
+        script[:] = [["Play"], []]
+        agent.start("play", sid, phone)
+        await agent._task
+    # the follow-up in chat-1 rode on its grant; a new chat, or another phone, asks again
+    assert approvals.asked == ["Play", "Play", "Play"]
+
+
 async def test_identical_failing_call_is_not_run_a_third_time():
     runs = []
 

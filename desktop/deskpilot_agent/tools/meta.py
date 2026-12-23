@@ -1,6 +1,7 @@
 """Tools that talk to the phone UI rather than the computer: reply buttons and hand-over."""
 from __future__ import annotations
 
+import asyncio
 from typing import ClassVar
 
 from .base import Tool, ToolResult
@@ -117,3 +118,21 @@ class RulesRefusal(Tool):
         paused = policy.note_denial(phone, f"asked: {what}")
         return ToolResult(True, "noted on the computer" + (
             "; the phone is now paused after repeated blocked requests: tell the user" if paused else ""), "")
+
+
+class Wait(Tool):
+    name = "wait"
+    description = ("Pause for a few seconds (1-30) while a page loads, a program runs or an app opens, then look "
+                   "again. Use this instead of `sleep` in run_shell: it needs no approval.")
+    parameters = {"type": "object",
+                  "properties": {"seconds": {"type": "number", "description": "1 to 30"}},
+                  "required": ["seconds"]}
+    risk = "low"
+
+    async def run(self, seconds: float = 2) -> ToolResult:
+        try:
+            s = min(max(float(seconds), 0.5), 30.0)
+        except (TypeError, ValueError):
+            s = 2.0
+        await asyncio.sleep(s)
+        return ToolResult(True, f"waited {s:g} s", f"{s:g} s")

@@ -33,7 +33,24 @@ class ChatView extends StatefulWidget {
   State<ChatView> createState() => _ChatViewState();
 }
 
-class _ChatViewState extends State<ChatView> {
+class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// Leaving the app ends voice input: the microphone must not stay on in the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused && state != AppLifecycleState.hidden) return;
+    if (_recording) _stopRecording(context.read<SessionController>()); // keeps what was said so far
+    if (_listening) {
+      _wantDictation = false;
+      _speech.stop();
+    }
+  }
+
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _inputScroll = ScrollController(); // the message box's own scrolling (it shows up to 4 lines)
@@ -89,6 +106,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _wantDictation = false;
     _speech.cancel();
     _discardRecording();
@@ -340,7 +358,7 @@ class _ChatViewState extends State<ChatView> {
 
   void _useOnline() {
     _onDevice = false;
-    _toast('On-device speech isn\'t available for your language, so Apple\'s online recognition is used.');
+    _toast('On-device speech isn\'t available for your language, so online recognition is used.');
   }
 
   Future<void> _listen() {
