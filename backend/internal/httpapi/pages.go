@@ -25,7 +25,7 @@ func (api *API) page(name string) http.HandlerFunc {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy",
 			"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'")
-		if err := pageTmpl.ExecuteTemplate(w, name, pageData{Contact: api.cfg.ContactEmail, Updated: "24 November 2026"}); err != nil {
+		if err := pageTmpl.ExecuteTemplate(w, name, pageData{Contact: api.cfg.ContactEmail, Updated: "23 December 2026"}); err != nil {
 			slog.Error("page", "name", name, "err", err)
 		}
 	}

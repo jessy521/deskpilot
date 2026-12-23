@@ -161,7 +161,13 @@ func (api *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email, ip := store.NormalizeEmail(req.Email), clientIP(r)
+	// Failed and blocked sign-ins are logged with where they came from (never the password), so the
+	// owner of an account can tell their own mistakes from someone else guessing.
+	logFail := func(outcome string) {
+		slog.Warn("sign-in failed", "outcome", outcome, "email", email, "ip", ip, "user_agent", r.UserAgent())
+	}
 	if api.loginFails.Blocked("email:"+email) || api.loginFails.Blocked("ip:"+ip) {
+		logFail("blocked")
 		writeErr(w, http.StatusTooManyRequests, "too many failed sign-ins, try again in a few minutes")
 		return
 	}
@@ -169,6 +175,11 @@ func (api *API) login(w http.ResponseWriter, r *http.Request) {
 	if !auth.CheckPasswordOrDummy(u.PassHash(), req.Password) || err != nil {
 		api.loginFails.Fail("email:" + email)
 		api.loginFails.Fail("ip:" + ip)
+		if err != nil {
+			logFail("no such account")
+		} else {
+			logFail("wrong password")
+		}
 		writeErr(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
