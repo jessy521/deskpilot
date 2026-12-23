@@ -3,6 +3,7 @@ import pytest
 
 from deskpilot_agent.agent import models
 from deskpilot_agent.config import Settings
+from deskpilot_agent.tools import shell
 from deskpilot_agent.tools.meta import Wait
 from deskpilot_agent.tools.shell import RunShell
 
@@ -11,8 +12,15 @@ from deskpilot_agent.tools.shell import RunShell
     ("sleep 3; echo done", "low"), ("sleep 4 && echo ok", "low"), ("sleep 2", "low"),
     ("sleep 3; rm -rf x", "high"), ("sleep 100", "high"), ("sleep 2; echo $(whoami)", "high"),
 ])
-def test_a_plain_wait_in_the_shell_needs_no_approval(cmd, risk):
+def test_a_plain_wait_in_the_shell_needs_no_approval(cmd, risk, monkeypatch):
+    monkeypatch.setattr(shell, "IS_WINDOWS", False)  # the rule is for zsh; CI also runs on Windows
     assert RunShell(Settings()).risk_for({"command": cmd}) == risk
+
+
+@pytest.mark.parametrize("cmd", ["sleep 2", "sleep 3; echo done", "sleep 4 && echo ok"])
+def test_on_windows_a_wait_in_the_shell_still_asks(cmd, monkeypatch):
+    monkeypatch.setattr(shell, "IS_WINDOWS", True)  # PowerShell: the wait tool is the way to wait there
+    assert RunShell(Settings()).risk_for({"command": cmd}) == "high"
 
 
 async def test_wait_tool_is_low_risk_and_capped(monkeypatch):
