@@ -43,3 +43,10 @@ make web-dev
 ```
 
 Read in this order: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Contributing and license
+
+Changes to `main` go through a reviewed pull request: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security
+problems privately, as described in [the security policy](.github/SECURITY.md).
+
+Lapwing is licensed under the [GNU AGPL v3.0](LICENSE).
