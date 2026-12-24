@@ -5,7 +5,8 @@
 //
 // Set SITE_URL to the site's public address when deploying, for example:
 //   SITE_URL=https://lapwing.club npm run build
-import { readFile, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -36,7 +37,17 @@ const app = {
     'End-to-end encryption',
     'Works with local Ollama models, free Gemini and Groq keys, or your own Claude key',
   ],
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
   ...(site && { url: `${site}/`, image: `${site}/og.png` }),
+};
+// Tells search engines the site's name, and that this Lapwing is software (not the bird).
+const website = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  name: 'Lapwing',
+  alternateName: ['Lapwing Remote Desktop', 'lapwing.club'],
+  url: `${site}/`,
+  publisher: { '@type': 'Organization', name: 'Lapwing', url: `${site}/`, logo: `${site}/apple-touch-icon.png` },
 };
 const faqPage = {
   '@context': 'https://schema.org',
@@ -45,7 +56,7 @@ const faqPage = {
 };
 // Escape "<" so text can never close the script tag.
 const ld = (data) => `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
-let head = `    ${ld(app)}\n    ${ld(faqPage)}\n`;
+let head = `    ${ld(app)}\n    ${ld(faqPage)}\n${site && `    ${ld(website)}\n`}`;
 
 if (site) {
   head += `    <link rel="canonical" href="${site}/" />\n    <meta property="og:url" content="${site}/" />\n`;
@@ -57,9 +68,15 @@ await writeFile(`${dist}index.html`, html);
 await writeFile(`${dist}robots.txt`, `User-agent: *\nAllow: /\n${site ? `\nSitemap: ${site}/sitemap.xml\n` : ''}`);
 if (site) {
   const today = new Date().toISOString().slice(0, 10);
+  // Every folder in public/ with an index.html is a page of its own.
+  const pages = [''];
+  for (const entry of await readdir(`${root}public`, { withFileTypes: true })) {
+    if (entry.isDirectory() && existsSync(`${root}public/${entry.name}/index.html`)) pages.push(`${entry.name}/`);
+  }
+  const urls = pages.map((page) => `  <url><loc>${site}/${page}</loc><lastmod>${today}</lastmod></url>\n`).join('');
   await writeFile(
     `${dist}sitemap.xml`,
-    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${site}/</loc><lastmod>${today}</lastmod></url>\n  <url><loc>${site}/iphone/</loc><lastmod>${today}</lastmod></url>\n  <url><loc>${site}/keys/</loc><lastmod>${today}</lastmod></url>\n</urlset>\n`,
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}</urlset>\n`,
   );
 }
 
