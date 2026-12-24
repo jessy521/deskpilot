@@ -310,7 +310,7 @@ export function BrowserView({ reduced }: { reduced: boolean }) {
       <p className={styles.caption}>{view.text}</p>
       <p className={styles.note} data-reveal>
         Real screenshots of a Windows laptop controlled from a browser on another computer. Personal details and the
-        news feed are blurred, and so is the music video; the sunrise video is an illustration.
+        news feed are blurred, and so is the music video; the wallpaper and the sunrise video are our own illustrations.
       </p>
     </section>
   );

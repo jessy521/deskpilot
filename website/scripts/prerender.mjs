@@ -54,9 +54,22 @@ const faqPage = {
   '@type': 'FAQPage',
   mainEntity: faq.map(({ q, a }) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
 };
+// Lets search engines show the demo video. Its file names are hashed, so they are read from the page.
+const clip = html.match(/<video[^>]*?\ssrc="([^"]+\.mp4)"[^>]*?\sposter="([^"]+)"/);
+if (!clip) throw new Error('The page has no demo video');
+const demo = {
+  '@context': 'https://schema.org',
+  '@type': 'VideoObject',
+  name: 'Lapwing demo: control your computer from your phone',
+  description: 'Ask your phone for a file on your computer, approve the step, and it is done.',
+  uploadDate: '2026-12-24T12:00:00+05:30',
+  duration: 'PT35S',
+  contentUrl: site + clip[1],
+  thumbnailUrl: site + clip[2],
+};
 // Escape "<" so text can never close the script tag.
 const ld = (data) => `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
-let head = `    ${ld(app)}\n    ${ld(faqPage)}\n${site && `    ${ld(website)}\n`}`;
+let head = `    ${ld(app)}\n    ${ld(faqPage)}\n${site && `    ${ld(website)}\n    ${ld(demo)}\n`}`;
 
 if (site) {
   head += `    <link rel="canonical" href="${site}/" />\n    <meta property="og:url" content="${site}/" />\n`;

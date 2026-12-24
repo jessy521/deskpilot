@@ -6,6 +6,7 @@ import { Nav, type NavTheme } from './Nav';
 import { Scene } from './Scene';
 import { HeroCopy } from './HeroCopy';
 import { Ready } from './Ready';
+import { Demo } from './Demo';
 import { Agent } from './Agent';
 import { Access } from './Access';
 import { Reach } from './Reach';
@@ -225,10 +226,11 @@ export function Page() {
           </div>
           <HeroCopy />
         </section>
-        {/* Each nav item covers one unbroken stretch: Product (hero, live screen, browser, assistant, use cases),
+        {/* Each nav item covers one unbroken stretch: Product (hero, live screen, demo video, browser, assistant, use cases),
             Security (access control, from anywhere privately), Features (everything else, comparison,
             what's new), then FAQ and Download. */}
         <Ready ref={ready} />
+        <Demo />
         <BrowserView reduced={reduced} />
         <Agent ready={scrollReady} reduced={reduced} />
         <UseCases />
