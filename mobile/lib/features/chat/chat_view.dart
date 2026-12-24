@@ -14,6 +14,7 @@ import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../models/models.dart';
+import '../screen/screen_controller.dart';
 import 'file_transfer.dart';
 import 'session_controller.dart';
 
@@ -43,6 +44,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   /// Leaving the app ends voice input: the microphone must not stay on in the background.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _voiceEnded(); // a call or another app may have taken the sound
     if (state != AppLifecycleState.paused && state != AppLifecycleState.hidden) return;
     if (_recording) _stopRecording(context.read<SessionController>()); // keeps what was said so far
     if (_listening) {
@@ -262,6 +264,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     _pcmSub = null;
     _sendPhrase(s, id); // the last phrase
     if (!mounted) return;
+    _voiceEnded();
     setState(() {
       _recording = false;
       _transcribing = _pending > 0;
@@ -281,6 +284,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     try {
       await _recorder.stop();
     } catch (_) {}
+    _voiceEnded();
   }
 
   /// 16-bit mono PCM → WAV file bytes (44-byte header), the simplest format Whisper/Gemini accept.
@@ -403,7 +407,16 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     _setVoiceText(text);
   }
 
+  /// The microphone is off again: bring back the computer's sound. A moment later, because the recogniser
+  /// reports that it stopped around the time it switches the phone's audio session off.
+  void _voiceEnded() {
+    Future.delayed(const Duration(milliseconds: 400), () {
+      if (!_wantDictation && !_recording) ScreenController.restoreSound();
+    });
+  }
+
   void _onSpeechStatus(String status) {
+    if (status == 'done' || status == 'notListening') _voiceEnded();
     if ((status == 'done' || status == 'notListening') && mounted && _listening) {
       setState(() => _listening = false);
       _resumeDictation();
@@ -438,6 +451,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       return;
     }
     _wantDictation = false;
+    _voiceEnded();
     _toast('Voice input stopped (${e.errorMsg}).');
   }
 
