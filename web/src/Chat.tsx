@@ -6,6 +6,8 @@ import { Icon } from './icons'
 import { canAsk } from './notify'
 import { base64, MAX_SECONDS, Recording } from './voice'
 import { prefs } from './prefs'
+import { isTouch } from './device'
+import { toolLabel } from './toolLabel'
 
 /** The chat with the agent beside the screen: messages, tool steps, files, and the box to write in. */
 export function ChatPanel({
@@ -13,11 +15,17 @@ export function ChatPanel({
   files,
   onTakeControl,
   onClose,
+  phone = false,
+  ready = true,
 }: {
   state: SessionState
   files: FileTransfers
   onTakeControl: () => void
   onClose: () => void
+  /** under the screen, as in the phone app: no header (the page's own bar shows the status), round buttons */
+  phone?: boolean
+  /** the computer can be reached (phone layout: the box is off while it can't) */
+  ready?: boolean
 }) {
   const snap = useSyncExternalStore(state.subscribe, state.snapshot)
   const [text, setText] = useState('')
@@ -111,7 +119,7 @@ export function ChatPanel({
       onDragLeave={() => setDragging(false)}
       onDrop={drop}
     >
-      <header className="chat-head">
+      {!phone && <header className="chat-head">
         <strong>Agent</strong>
         <span className="muted small">{statusText(snap.agentState, snap.agentDetail)}</span>
         <div className="spacer" />
@@ -123,8 +131,14 @@ export function ChatPanel({
         <button onClick={onClose} title="Hide the chat">
           ✕
         </button>
-      </header>
-      <div className="timeline" ref={list}>
+      </header>}
+      <div
+        className="timeline"
+        ref={list}
+        // tap or swipe the messages to hide the keyboard (an iPhone keyboard has no hide key)
+        onClick={phone ? hideKeyboard : undefined}
+        onTouchMove={phone ? hideKeyboard : undefined}
+      >
         {snap.timeline.length === 0 && (
           <p className="muted small empty-chat">
             Ask the agent to do something on this computer, e.g. “find the largest files in Downloads”. It shows each
@@ -132,7 +146,7 @@ export function ChatPanel({
           </p>
         )}
         {snap.timeline.map((item) => (
-          <Item key={item.id} item={item} state={state} files={files} canTakeOver={allows(snap.policy, 'take_over')} onTakeControl={onTakeControl} />
+          <Item key={item.id} item={item} state={state} files={files} phone={phone} canTakeOver={allows(snap.policy, 'take_over')} onTakeControl={onTakeControl} />
         ))}
       </div>
       {snap.policy.paused ? (
@@ -146,11 +160,12 @@ export function ChatPanel({
           <button
             type="button"
             className="attach"
-            disabled={!canSend}
+            disabled={!canSend || !ready}
+            aria-label="Send a file to the computer"
             title={canSend ? 'Send a file to the computer (or drop it here)' : 'This browser may not send files'}
             onClick={() => fileInput.current?.click()}
           >
-            ＋
+            {phone ? <Icon name="attach" size={22} /> : '＋'}
           </button>
           <input
             ref={fileInput}
@@ -164,7 +179,9 @@ export function ChatPanel({
           />
           <textarea
             rows={1}
-            placeholder={voice.phase === 'recording' ? `Listening… ${voice.seconds}s (click the mic to stop)` : voice.phase === 'working' ? 'Turning it into text…' : 'Message the agent'}
+            placeholder={voice.phase === 'recording' ? `Listening… ${voice.seconds}s (${phone ? 'tap' : 'click'} the mic to stop)` : voice.phase === 'working' ? 'Turning it into text…' : !phone ? 'Message the agent' : snap.agentState !== 'idle' ? 'Working… add to the task' : 'Ask your computer…'}
+            enterKeyHint="send"
+            disabled={!ready}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
@@ -174,16 +191,29 @@ export function ChatPanel({
             onStart={startVoice}
             onStop={stopVoice}
           />
-          <button className="primary" disabled={!text.trim()}>
-            Send
-          </button>
+          {!phone ? (
+            <button className="primary" disabled={!text.trim()}>
+              Send
+            </button>
+          ) : snap.agentState !== 'idle' && !text.trim() ? (
+            // while the computer works an empty box shows Stop; typing turns it back into Send
+            <button key="stop" type="button" className="danger round-send" aria-label="Stop" onClick={() => state.cancel()}>
+              <Icon name="stop" size={22} />
+            </button>
+          ) : (
+            <button key="send" className="primary round-send" aria-label="Send" disabled={!text.trim() || !ready}>
+              <Icon name="send" size={22} />
+            </button>
+          )}
         </form>
       )}
     </aside>
   )
 }
 
-function statusText(state: string, detail: string): string {
+const hideKeyboard = () => (document.activeElement as HTMLElement | null)?.blur?.()
+
+export function statusText(state: string, detail: string): string {
   switch (state) {
     case 'thinking':
       return 'Thinking…'
@@ -204,13 +234,26 @@ function Item({
   files,
   canTakeOver,
   onTakeControl,
+  phone,
 }: {
+  phone: boolean
   item: TimelineItem
   state: SessionState
   files: FileTransfers
   canTakeOver: boolean
   onTakeControl: () => void
 }) {
+  if (item.kind === 'tool' && phone) {
+    const label = toolLabel(item)
+    return (
+      <div className={`tool step ${item.ok === undefined ? 'running' : item.ok ? 'ok' : 'bad'}`}>
+        <span className="mark" aria-label={item.ok === undefined ? 'Running' : item.ok ? 'Done' : 'Failed'}>
+          {item.ok !== undefined && <Icon name={item.ok ? 'check' : 'close'} size={12} />}
+        </span>
+        <span className={item.name === 'run_shell' ? 'mono' : ''}>{item.ok === false && item.summary ? `${label} · ${item.summary}` : label}</span>
+      </div>
+    )
+  }
   if (item.kind === 'tool') {
     const mark = item.ok === undefined ? '…' : item.ok ? '✓' : '✗'
     return (
@@ -268,6 +311,10 @@ export function FileCard({ f, onCancel }: { f: FileItem; onCancel?: () => void }
         <div className="error small">{f.error}</div>
       ) : f.toComputer ? (
         <div className="muted small">Saved on the computer{f.where ? `: ${f.where}` : ''}</div>
+      ) : f.blob && canShare() ? (
+        <button className="button primary" onClick={() => void share(f)}>
+          Save / Share
+        </button>
       ) : (
         <a className="button primary" href={f.where} download={f.name}>
           Save
@@ -278,12 +325,25 @@ export function FileCard({ f, onCancel }: { f: FileItem; onCancel?: () => void }
   )
 }
 
+/** Phones: the system's share sheet saves to Files or Photos (a Home Screen app on iOS can't download links). */
+const canShare = () => isTouch() && !!navigator.canShare?.({ files: [new File([''], 'a.txt', { type: 'text/plain' })] })
+
+/** Pictures and videos need their type for the share sheet to offer Photos. */
+const TYPES: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', heic: 'image/heic',
+  webp: 'image/webp', mp4: 'video/mp4', mov: 'video/quicktime', pdf: 'application/pdf', txt: 'text/plain' }
+
+async function share(f: FileItem) {
+  const type = TYPES[f.name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
+  const file = new File([f.blob!], f.name, { type })
+  await navigator.share({ files: [file] }).catch(() => {}) // closed without choosing
+}
+
 /** The agent wants to do something risky: the person at the browser decides. */
 export function ApprovalDialog({ a, state }: { a: Approval; state: SessionState }) {
   const [remember, setRemember] = useState(false)
   // the first time an approval shows while you're looking: offer to be notified when the tab is in the background
   const [offer, setOffer] = useState(() =>
-    canAsk({ enabled: prefs.get().notifications, permission: typeof Notification === 'undefined' ? 'denied' : Notification.permission }),
+    !isTouch() && canAsk({ enabled: prefs.get().notifications, permission: typeof Notification === 'undefined' ? 'denied' : Notification.permission }),
   )
   const args = Object.entries(a.args)
     .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
@@ -309,7 +369,7 @@ export function ApprovalDialog({ a, state }: { a: Approval; state: SessionState 
               void Notification.requestPermission()
             }}
           >
-            Notify me when this tab is in the background, so the agent doesn\u2019t wait unseen
+            Notify me when this tab is in the background, so the agent doesn’t wait unseen
           </button>
         )}
         <div className="actions">

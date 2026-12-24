@@ -2,7 +2,7 @@ import type { RemoteAudioTrack, RemoteVideoTrack } from 'livekit-client'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { devices, liveKitToken, socketUrl } from './api'
 import { go } from './App'
-import { ApprovalDialog, ChatPanel, PermissionsDialog, Toast } from './Chat'
+import { ApprovalDialog, ChatPanel, PermissionsDialog, statusText, Toast } from './Chat'
 import { BrowseClient } from './browse'
 import { FileTransfers } from './files'
 import { FilesPanel } from './FilesPanel'
@@ -17,7 +17,11 @@ import { type ControlState, ScreenLink } from './screen'
 import { allows, SessionState } from './chatState'
 import { ControlSocket, type Message } from './socket'
 import { computers, thumbChanged } from './computers'
-import { Dialog } from './Dialog'
+import { isTouch, usePhone } from './device'
+import { Confirm, Dialog } from './Dialog'
+import { ModelsDialog } from './ModelsDialog'
+import { PairDialog } from './PairDialog'
+import { TouchView } from './TouchView'
 import { computerKeys, forgetComputer, identity, saveThumb } from './store'
 
 const SOUND = 'lapwing.sound'
@@ -25,6 +29,7 @@ const CHAT = 'lapwing.chatOpen'
 const FILES = 'lapwing.filesOpen'
 const ZOOM = 'lapwing.zoomActual'
 const EXACT = 'lapwing.exactKeys'
+const SHOW_SCREEN = 'lapwing.showScreen'
 const HIDDEN_STOP_MS = 60_000
 
 const pref = (k: string, d: boolean) => {
@@ -86,8 +91,20 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
   const menuBox = useRef<HTMLDivElement>(null)
   const [isFull, setIsFull] = useState(false)
   const [chatOpen, setChatOpen] = useState(() => pref(CHAT, true) && !pref(FILES, false))
-  const [filesOpen, setFilesOpen] = useState(() => pref(FILES, false)) // shares the chat's place: one at a time
+  const [filesOpen, setFilesOpen] = useState(() => pref(FILES, false) && !isTouch()) // shares the chat's place: one at a time
   const [showRules, setShowRules] = useState(false)
+  // phones: the screen on top and the chat under it, and the touch view over everything (TouchView.tsx)
+  const phone = usePhone()
+  const [touch] = useState(isTouch)
+  const [touchView, setTouchView] = useState(false)
+  const [showScreen, setShowScreen] = useState(() => pref(SHOW_SCREEN, true))
+  const [showModels, setShowModels] = useState(false)
+  const [confirmLock, setConfirmLock] = useState(false)
+  const [pairing, setPairing] = useState(false)
+  const [copyText, setCopyText] = useState('') // the computer's clipboard, waiting for a tap to be copied here
+  // control wanted in the touch view: taken as soon as the screen is up, and again after a reconnect
+  const wantControl = useRef(false)
+  const askedOn = useRef<ScreenLink | null>(null)
 
   const videoEl = useRef<HTMLVideoElement>(null)
   const audioEl = useRef<HTMLAudioElement>(null)
@@ -121,7 +138,11 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
       const auto = Date.now() < state.quietClipboardUntil // after Ctrl+C / ⌘C during take-over
       navigator.clipboard.writeText(text).then(
         () => state.notice(auto ? `Copied: “${preview(text)}”` : `The computer's clipboard is on this computer's clipboard: “${preview(text)}”`),
-        () => state.notice('This browser blocked its clipboard. Click the clipboard icon in the address bar and choose Allow, or click the page and try again.'),
+        () => {
+          // iOS only copies during a tap: show the text with a Copy button
+          if (isTouch()) setCopyText(text)
+          else state.notice('This browser blocked its clipboard. Click the clipboard icon in the address bar and choose Allow, or click the page and try again.')
+        },
       )
     }
   }, [state, files])
@@ -187,7 +208,13 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
             audioEl.current.play().then(() => setSoundBlocked(false), () => setSoundBlocked(true))
           }
         },
-        onState: (s) => setControl(s),
+        onState: (s) => {
+          setControl(s)
+          if (wantControl.current && !s.on && s.allowed && askedOn.current !== link) {
+            askedOn.current = link
+            link.setControl(true)
+          }
+        },
         onReconnecting: setReconnecting,
         onLost: () => {
           if (screen.current !== link) return
@@ -426,10 +453,10 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
       if (!menuBox.current?.contains(e.target as Node)) setMenu(false)
     }
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false)
-    addEventListener('mousedown', onDown)
+    addEventListener('pointerdown', onDown) // (iOS sends no mouse events for taps on plain areas)
     addEventListener('keydown', onKey)
     return () => {
-      removeEventListener('mousedown', onDown)
+      removeEventListener('pointerdown', onDown)
       removeEventListener('keydown', onKey)
     }
   }, [menu])
@@ -439,14 +466,39 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
 
   const toggleControl = useCallback(() => {
     const on = !controlRef.current.on
+    wantControl.current = on && isTouch()
+    askedOn.current = screen.current
     screen.current?.setControl(on)
-    if (on) stage.current?.focus()
+    if (on && !isTouch()) stage.current?.focus()
   }, [])
+
+  // The touch view has its own history entry, so swiping back closes it and not the whole session
+  const openTouchView = useCallback((takeControl = false) => {
+    if (!history.state?.touchView) history.pushState({ touchView: true }, '', location.pathname)
+    setTouchView(true)
+    if (takeControl && !controlRef.current.on) {
+      wantControl.current = true
+      if (screen.current) {
+        askedOn.current = screen.current
+        screen.current.setControl(true)
+      }
+    }
+  }, [])
+  useEffect(() => {
+    if (!touchView) return
+    const closed = () => setTouchView(false)
+    addEventListener('popstate', closed)
+    return () => {
+      removeEventListener('popstate', closed)
+      wantControl.current = false
+      if (controlRef.current.on) screen.current?.setControl(false)
+    }
+  }, [touchView])
 
   useEffect(() => {
     const el = stage.current
     const video = videoEl.current
-    if (!el || !video || !control.on) return
+    if (!el || !video || !control.on || touchView) return // touches: TouchView.tsx
     let raf = 0
     let pendingMove: { x: number; y: number } | null = null
     let text = ''
@@ -573,7 +625,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
       el.removeEventListener('wheel', onWheel)
       el.removeEventListener('keydown', onKey)
     }
-  }, [control.on, targetIsMac, exact, send, state])
+  }, [control.on, targetIsMac, exact, send, state, touchView])
 
   // page shortcuts: Ctrl+Alt+Shift+ C control, F full screen, M sound, Z zoom, K chat; ? lists them
   const shortcuts = useRef<Record<string, () => void>>({})
@@ -609,6 +661,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
   }, [])
 
   async function fullScreen() {
+    if (touch) return openTouchView() // iPhones have no full screen for pages
     const kb = (navigator as { keyboard?: { lock?: (keys?: string[]) => Promise<void>; unlock?: () => void } }).keyboard
     if (document.fullscreenElement) {
       kb?.unlock?.()
@@ -653,11 +706,11 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
     try {
       text = await navigator.clipboard.readText()
     } catch {
-      state.notice('This browser blocked its clipboard. Click the clipboard icon in the address bar and choose Allow, then try again. (While controlling, Ctrl+V / ⌘V works without it.)')
+      state.notice(touch ? 'Your phone didn’t give its clipboard. Try again and tap Paste when it asks.' : 'This browser blocked its clipboard. Click the clipboard icon in the address bar and choose Allow, then try again. (While controlling, Ctrl+V / ⌘V works without it.)')
       return
     }
     if (!text) {
-      state.notice('This computer\u2019s clipboard has no text to send.')
+      state.notice(touch ? 'Your clipboard has no text to send.' : 'This computer\u2019s clipboard has no text to send.')
       return
     }
     await socket.current?.send('clipboard.set', { text, paste })
@@ -695,6 +748,19 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
     setActualSize(!actualSize)
     setPref(ZOOM, !actualSize)
   }
+  const curtainUsable = snap.policy.fullAccess && !snap.policy.paused && (snap.curtain.available || snap.curtain.on)
+  const toggleCurtain = () => void socket.current?.send('curtain.set', { on: !snap.curtain.on })
+  const lockedHint = 'This PC is locked. Unlock it at the PC, or with the Lapwing app on an Android phone (⋯ → Unlock from phone).'
+  const statusLine =
+    phase === 'offline'
+      ? waking ? 'Waking…' : sleep.asleep ? 'Asleep' : 'Computer offline'
+      : phase === 'unpaired'
+        ? 'Not paired with this phone'
+        : phase === 'waiting' || phase === 'ended' || phase === 'error'
+          ? ''
+          : phase !== 'live'
+            ? 'Connecting…'
+            : statusText(snap.agentState, snap.agentDetail) || '🔒 Online · end-to-end encrypted'
   const item = (label: string, onClick: () => void, disabled = false) => (
     <button
       role="menuitem"
@@ -709,7 +775,7 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
   )
 
   return (
-    <div className="session" ref={root}>
+    <div className={`session ${phone ? 'phone' : ''} ${touchView ? 'touch-view' : ''}`} ref={root}>
       <header className="toolbar">
         {guest ? (
           <button onClick={guest.onLeave} title="Stop watching">
@@ -718,37 +784,44 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
         ) : (
           <IconButton name="back" label="Back to your computers" onClick={() => go('/')} className="back-btn" />
         )}
-        <strong className="name">{name}</strong>
+        {phone ? (
+          <div className="bar-title">
+            <strong>{name}</strong>
+            {statusLine && <span>{statusLine}</span>}
+          </div>
+        ) : (
+          <strong className="name">{name}</strong>
+        )}
         {guest && guestUntil > 0 && phase !== 'ended' && (
           <span className="muted small guest-left">
             {Math.max(0, Math.ceil((guestUntil - Date.now() / 1000) / 60))} min left
           </span>
         )}
-        {phase === 'live' && (
+        {phase === 'live' && !phone && (
           <span className="quality" title={`${QUALITY_TEXT[quality]}${sample ? ` (${describeQuality(sample)})` : ''}`}>
             <span className={`dot ${quality}`} />
             <span className="sr-only">{QUALITY_TEXT[quality]}</span>
           </span>
         )}
         <div className="spacer" />
-        {phase === 'live' && (
+        {phase === 'live' && !phone && (
           <>
             {watchOnly ? null : <button
               className={`control-btn ${control.on ? 'on' : ''}`}
               disabled={!canControl}
-              onClick={toggleControl}
+              onClick={() => (touch && !control.on ? openTouchView(true) : toggleControl())}
               title={canControl ? 'Click and type on the computer (Ctrl+Alt+Shift+C)' : 'This browser may not control this computer'}
             >
               <Icon name="cursor" />
               {control.on ? 'Stop control' : 'Take control'}
             </button>}
-            {snap.policy.fullAccess && !snap.policy.paused && (snap.curtain.available || snap.curtain.on) && (
+            {curtainUsable && (
               <IconButton
                 name="curtain"
                 label={snap.curtain.on
                   ? 'Curtain on: the computer\u2019s own screen is black and its keyboard and mouse are blocked. Click to show it again'
                   : 'Privacy curtain: black out the computer\u2019s own screen and block its keyboard and mouse'}
-                onClick={() => void socket.current?.send('curtain.set', { on: !snap.curtain.on })}
+                onClick={toggleCurtain}
                 on={snap.curtain.on}
               />
             )}
@@ -759,19 +832,34 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
         )}
         {paired && (
           <>
-            <span className="chat-btn">
-              <IconButton name="chat" label="Chat with the agent" onClick={toggleChat} on={chatOpen} />
-              {snap.approval && <span className="badge" aria-label="Waiting for your OK" />}
-            </span>
-            <IconButton name="folder" label="Files on the computer" onClick={toggleFiles} on={filesOpen} />
+            {phone ? (
+              <IconButton
+                name={showScreen ? 'video' : 'videoOff'}
+                label={showScreen ? 'Hide the screen' : 'Show the screen'}
+                onClick={() => {
+                  setShowScreen(!showScreen)
+                  setPref(SHOW_SCREEN, !showScreen)
+                }}
+              />
+            ) : (
+              <>
+                <span className="chat-btn">
+                  <IconButton name="chat" label="Chat with the agent" onClick={toggleChat} on={chatOpen} />
+                  {snap.approval && <span className="badge" aria-label="Waiting for your OK" />}
+                </span>
+                <IconButton name="folder" label="Files on the computer" onClick={toggleFiles} on={filesOpen} />
+              </>
+            )}
             <div className="menu-wrap" ref={menuBox}>
               <IconButton name="more" label="More" onClick={() => setMenu(!menu)} on={menu} />
               {menu && (
                 <div className="menu" role="menu">
+                  {phone && item('Files on the computer', toggleFiles)}
                   <div className="menu-title">Clipboard</div>
                   {item('Paste my clipboard on the computer', () => void sendClipboard(true), snap.policy.paused)}
                   {item('Copy my clipboard to the computer', () => void sendClipboard(false), snap.policy.paused)}
                   {item('Get the computer\u2019s clipboard', () => void socket.current?.send('clipboard.get', {}), snap.policy.paused)}
+                  {!phone && <>
                   <div className="menu-title">Keyboard</div>
                   <label className="check">
                     <input
@@ -788,9 +876,11 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
                     <span key={k.label}>{item(k.label, () => send({ t: 'key', k: k.k, mods: k.mods }), !control.on)}</span>
                   ))}
                   {item('Keyboard shortcuts…', () => setHelp(true))}
+                  </>}
                   <div className="menu-title">This computer</div>
                   {item('Wake the display', () => void socket.current?.send('system.wake', {}), phase === 'offline' || snap.policy.paused)}
-                  {item('Lock it', () => void socket.current?.send('system.lock', {}), phase === 'offline' || snap.policy.paused)}
+                  {item('Lock it', () => (phone ? setConfirmLock(true) : void socket.current?.send('system.lock', {})), phase === 'offline' || snap.policy.paused)}
+                  {item(snap.models.known && snap.models.cloud ? `AI model: ${snap.models.label}…` : 'AI model…', () => setShowModels(true), phase === 'offline')}
                   {item('Permissions…', () => setShowRules(true))}
                   {phase === 'live' && sample && <div className="menu-note">{QUALITY_TEXT[quality]}: {describeQuality(sample)}</div>}
                 </div>
@@ -802,14 +892,41 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
       <div className="body">
         <div
           ref={stage}
-          className={`stage ${control.on ? 'controlling' : ''} ${actualSize ? 'actual' : ''}`}
-          tabIndex={0}
+          className={`stage ${control.on ? 'controlling' : ''} ${actualSize && !touch ? 'actual' : ''} ${phone && !showScreen && !touchView && paired ? 'hidden' : ''}`}
+          tabIndex={touchView ? undefined : 0}
+          onClick={phone && phase === 'live' && !touchView ? () => openTouchView() : undefined}
           onDoubleClick={(e) => control.on && e.preventDefault()}
         >
           <video ref={videoEl} autoPlay playsInline muted />
           <audio ref={audioEl} autoPlay />
+          {phone && phase === 'live' && !touchView && (
+            <>
+              <button
+                className="round corner-left"
+                aria-label={sound ? 'Mute the computer’s sound' : 'Play the computer’s sound'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggleSound()
+                }}
+              >
+                <Icon name={sound ? 'sound' : 'soundOff'} size={22} />
+              </button>
+              <button className="round corner-right" aria-label="Full screen and control">
+                <Icon name="expand" size={22} />
+              </button>
+            </>
+          )}
           {phase !== 'live' && lastPicture && <img className="connecting-pic" src={lastPicture} alt="" />}
-          {status && <div className="overlay">{status}</div>}
+          {status && !(phone && phase === 'unpaired') && <div className="overlay">{status}</div>}
+          {phone && phase === 'unpaired' && (
+            <div className="away">
+              <h2>Not paired</h2>
+              <p>{note || 'On the computer, open Lapwing → Devices → Pair a browser…, then scan the code it shows.'}</p>
+              <button className="primary" onClick={() => setPairing(true)}>
+                Scan pairing code
+              </button>
+            </div>
+          )}
           {phase === 'offline' && (
             <div className="away">
               <Icon name="power" size={28} />
@@ -818,13 +935,13 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
                 <p className="muted">{sleep.error}</p>
               ) : waking ? (
                 <p className="muted">
-                  Waking it… A sleeping computer checks in every few minutes, so this can take a little while. If it doesn\u2019t wake
-                  within half an hour, it\u2019s in deep sleep: open its lid or press a key there.
+                  Waking it… A sleeping computer checks in every few minutes, so this can take a little while. If it doesn’t wake
+                  within half an hour, it’s in deep sleep: open its lid or press a key there.
                 </p>
               ) : sleep.asleep ? (
                 <p className="muted">It went to sleep. Lapwing can wake it the next time it checks in.</p>
               ) : (
-                <p className="muted">It isn\u2019t connected. It may be switched off, have no internet, or Lapwing isn\u2019t running there.</p>
+                <p className="muted">It isn’t connected. It may be switched off, have no internet, or Lapwing isn’t running there.</p>
               )}
               {sleep.asleep && !waking && (
                 <button className="primary" onClick={wake}>
@@ -833,37 +950,122 @@ export default function Session({ deviceId, guest }: { deviceId: string; guest?:
               )}
             </div>
           )}
-          {phase === 'live' && control.locked && (
-            <div className="banner">This PC is locked. Unlock it from your phone (Lapwing app → ⋯ → Unlock), or at the PC.</div>
+          {phase === 'live' && control.locked && !touchView && (
+            <div className="banner">{touch ? lockedHint : 'This PC is locked. Unlock it from your phone (Lapwing app → ⋯ → Unlock), or at the PC.'}</div>
           )}
           {reconnecting && <div className="overlay small">Reconnecting…</div>}
           {phase === 'live' && soundBlocked && sound && (
-            <button className="chip" onClick={() => audioEl.current?.play().then(() => setSoundBlocked(false), () => {})}>
-              Click to turn on sound
+            <button
+              className="chip"
+              onClick={(e) => {
+                e.stopPropagation()
+                void audioEl.current?.play().then(() => setSoundBlocked(false), () => {})
+              }}
+            >
+              {touch ? 'Tap' : 'Click'} to turn on sound
             </button>
           )}
-          {phase === 'live' && control.on && !control.trusted && (
+          {phase === 'live' && control.on && !control.trusted && !touchView && (
             <div className="banner">Allow Lapwing under Privacy &amp; Security → Accessibility on the Mac, or clicks won't arrive.</div>
           )}
-          {phase === 'live' && !watchOnly && !canControl && !control.locked && (
+          {phase === 'live' && !watchOnly && !canControl && !control.locked && !touchView && (
             <div className="banner">This browser can't control this computer (its permission rules).</div>
           )}
         </div>
         {paired && filesOpen && (
           <FilesPanel deviceId={deviceId} browse={browse} files={files} state={state} onClose={toggleFiles} />
         )}
-        {paired && chatOpen && (
+        {phone && paired && snap.models.known && !snap.models.cloud && !touchView && (
+          <button className="no-model" onClick={() => setShowModels(true)}>
+            <strong>No AI model is set up on the computer</strong>
+            <span>{snap.models.hint}</span>
+          </button>
+        )}
+        {paired && (phone || chatOpen) && (
           <ChatPanel
+            phone={phone}
+            ready={phase !== 'offline'}
             state={state}
             files={files}
             onClose={toggleChat}
             onTakeControl={() => {
-              if (!controlRef.current.on && canControl) toggleControl()
+              if (touch) openTouchView(canControl)
+              else if (!controlRef.current.on && canControl) toggleControl()
             }}
           />
         )}
       </div>
-      {snap.approval && <ApprovalDialog a={snap.approval} state={state} />}
+      {touchView && (
+        <TouchView
+          stage={stage}
+          video={videoEl}
+          control={control}
+          canControl={canControl && phase === 'live'}
+          watchOnly={watchOnly}
+          targetIsMac={targetIsMac}
+          send={send}
+          onToggleControl={toggleControl}
+          onClose={() => history.back()}
+          sound={sound}
+          onToggleSound={toggleSound}
+          curtain={curtainUsable ? { on: snap.curtain.on, toggle: toggleCurtain } : null}
+          onClipboard={
+            guest || snap.policy.paused
+              ? null
+              : (what) => (what === 'get' ? void socket.current?.send('clipboard.get', {}) : void sendClipboard(what === 'paste'))
+          }
+          warning={
+            phase !== 'live'
+              ? ''
+              : control.locked
+                ? lockedHint
+                : control.on && !control.trusted
+                  ? 'Clicks and typing are blocked until you allow Lapwing on the Mac: System Settings → Privacy & Security → Accessibility.'
+                  : !watchOnly && !canControl
+                    ? 'This phone can’t control this computer (its permission rules).'
+                    : ''
+          }
+          stats={sample ? describeQuality(sample) : ''}
+          approval={snap.approval}
+          state={state}
+        />
+      )}
+      {snap.approval && !touchView && <ApprovalDialog a={snap.approval} state={state} />}
+      {showModels && <ModelsDialog m={snap.models} state={state} onClose={() => setShowModels(false)} />}
+      {pairing && <PairDialog onClose={() => setPairing(false)} />}
+      {confirmLock && (
+        <Confirm
+          title={`Lock ${name}?`}
+          body={
+            targetIsMac
+              ? 'To unlock it from here you’ll type its password yourself in Take control. Lapwing never stores it.'
+              : 'A locked PC can’t be unlocked from this phone’s browser: you’ll need to be at the PC, or use the Android app.'
+          }
+          action="Lock"
+          onConfirm={() => void socket.current?.send('system.lock', {})}
+          onClose={() => setConfirmLock(false)}
+        />
+      )}
+      {copyText && (
+        <Dialog title="The computer’s clipboard" onClose={() => setCopyText('')}>
+          <pre className="args selectable">{copyText}</pre>
+          <div className="actions">
+            <button onClick={() => setCopyText('')}>Close</button>
+            <button
+              className="primary"
+              onClick={() => {
+                navigator.clipboard.writeText(copyText).then(
+                  () => state.notice('Copied to your phone'),
+                  () => state.notice('Your phone didn’t allow copying.'),
+                )
+                setCopyText('')
+              }}
+            >
+              Copy
+            </button>
+          </div>
+        </Dialog>
+      )}
       {showRules && <PermissionsDialog p={snap.policy} onClose={() => setShowRules(false)} />}
       <Toast state={state} />
       {help && (

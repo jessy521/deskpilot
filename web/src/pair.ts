@@ -68,24 +68,29 @@ export function scannedPairing(raw: string, origin: string): string | null {
 export function browserName(ua: string = navigator.userAgent): string {
   const browser = /Edg\//.test(ua)
     ? 'Edge'
-    : /Firefox\//.test(ua)
+    : /Firefox\/|FxiOS\//.test(ua)
       ? 'Firefox'
-      : /Chrome\//.test(ua)
+      : /Chrome\/|CriOS\//.test(ua)
         ? 'Chrome'
         : /Safari\//.test(ua)
           ? 'Safari'
-          : 'Browser'
-  const os = /Windows/.test(ua)
-    ? 'Windows'
-    : /Mac OS X|Macintosh/.test(ua)
-      ? 'Mac'
-      : /Android/.test(ua)
-        ? 'Android'
-        : /iPhone|iPad/.test(ua)
-          ? 'iOS'
-          : /Linux/.test(ua)
-            ? 'Linux'
-            : ''
+          : /iPhone|iPad/.test(ua)
+            ? 'Lapwing' // from the Home Screen: its own window, not named as Safari
+            : 'Browser'
+  // iPhones first: their name says "like Mac OS X"
+  const os = /iPhone/.test(ua)
+    ? 'iPhone'
+    : /iPad/.test(ua)
+      ? 'iPad'
+      : /Windows/.test(ua)
+        ? 'Windows'
+        : /Mac OS X|Macintosh/.test(ua)
+          ? 'Mac'
+          : /Android/.test(ua)
+            ? 'Android'
+            : /Linux/.test(ua)
+              ? 'Linux'
+              : ''
   return os ? `${browser} on ${os}` : browser
 }
 

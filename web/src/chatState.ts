@@ -106,6 +106,38 @@ export function policyFrom(p: Record<string, unknown>): Policy {
   }
 }
 
+/** The AI model the computer uses (desktop agent/models.py): the main one and what it can switch to. */
+export interface Models {
+  known: boolean
+  main: string | null
+  label: string
+  /** a model with a key is set up (otherwise the agent can't answer) */
+  cloud: boolean
+  hint: string
+  options: { model: string; label: string; note: string; vision: boolean; ready: boolean }[]
+}
+export const UNKNOWN_MODELS: Models = { known: false, main: null, label: '', cloud: true, hint: '', options: [] }
+
+export function modelsFrom(p: Record<string, unknown>): Models {
+  const main = (p.main && typeof p.main === 'object' ? p.main : {}) as Record<string, unknown>
+  return {
+    known: true,
+    main: typeof main.model === 'string' ? main.model : null,
+    label: String(main.label ?? 'None'),
+    cloud: p.cloud !== false,
+    hint: String(p.hint ?? ''),
+    options: (Array.isArray(p.options) ? p.options : [])
+      .filter((o) => o && typeof o === 'object')
+      .map((o: Record<string, unknown>) => ({
+        model: String(o.model ?? ''),
+        label: String(o.label ?? ''),
+        note: String(o.note ?? ''),
+        vision: o.vision === true,
+        ready: o.ready === true,
+      })),
+  }
+}
+
 export interface Snapshot {
   timeline: TimelineItem[]
   agentState: string
@@ -115,6 +147,7 @@ export interface Snapshot {
   notice: { text: string; n: number } | null
   /** Privacy curtain (desktop curtain.py): the computer's own monitor black and its keyboard/mouse blocked. */
   curtain: { on: boolean; available: boolean }
+  models: Models
   version: number
 }
 
@@ -140,7 +173,7 @@ export class SessionState {
   constructor(send: Send) {
     this.send = send
     this.snap = { timeline: [], agentState: 'idle', agentDetail: '', approval: null, policy: UNKNOWN_POLICY, notice: null,
-      curtain: { on: false, available: true }, version: 0 }
+      curtain: { on: false, available: true }, models: UNKNOWN_MODELS, version: 0 }
   }
 
   subscribe = (l: () => void) => {
@@ -174,6 +207,10 @@ export class SessionState {
 
   cancel() {
     this.send('agent.cancel', {})
+  }
+
+  setModel(model: string) {
+    this.send('models.set', { model })
   }
 
   respond(approved: boolean, remember = false) {
@@ -328,6 +365,10 @@ export class SessionState {
       }
       case 'policy.state':
         this.changed({ policy: policyFrom(p) })
+        return
+      case 'models.state':
+        this.changed({ models: modelsFrom(p) })
+        if (typeof p.message === 'string' && p.message) this.notice(p.message)
         return
       case 'curtain.state': {
         const was = this.snap.curtain.on

@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { auth, signOut } from './api'
 import { computers, osName } from './computers'
+import { isIOS, isTouch } from './device'
 import { install } from './install'
 import { Confirm } from './Dialog'
 import { browserName } from './pair'
@@ -84,10 +85,14 @@ export default function Settings() {
             Install Lapwing
             <div className="sub">
               {inst.installed
-                ? 'Installed: Lapwing opens in its own window from your Dock, taskbar or Start menu.'
+                ? isTouch()
+                  ? 'Installed: open Lapwing from its icon on your Home Screen.'
+                  : 'Installed: Lapwing opens in its own window from your Dock, taskbar or Start menu.'
                 : inst.available
                   ? 'Its own window and icon, like an app. Nothing else is installed.'
-                  : /Safari/.test(navigator.userAgent) && !/Chrome|Edg/.test(navigator.userAgent)
+                  : isIOS()
+                    ? 'In Safari: ⋯ → Share → View More → Add to Home Screen. The Home Screen app is paired separately from Safari.'
+                    : /Safari/.test(navigator.userAgent) && !/Chrome|Edg/.test(navigator.userAgent)
                     ? 'In Safari: File → Add to Dock.'
                     : 'Your browser offers it in its address bar or menu once Lapwing is ready to install.'}
             </div>
@@ -114,6 +119,8 @@ export default function Settings() {
         </div>
       </div>
 
+      {/* phones stop pages that aren't on screen, so there is nothing to notify from */}
+      {!isTouch() && <>
       <h2 className="group-title">Notifications</h2>
       <div className="group">
         <div className="row">
@@ -139,6 +146,7 @@ export default function Settings() {
           </div>
         )}
       </div>
+      </>}
 
       <h2 className="group-title">Sign out</h2>
       <div className="group">

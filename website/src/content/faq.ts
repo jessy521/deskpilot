@@ -14,7 +14,7 @@ export const QUESTIONS = [
   },
   {
     q: 'Which computers and phones does it work with?',
-    a: 'Lapwing runs on Mac and Windows computers. You can reach them from the iPhone or Android app, or from a current version of Chrome, Edge, Firefox or Safari 17 and later. Linux computers aren’t supported yet.',
+    a: 'Lapwing runs on Mac and Windows computers. You can reach them from an iPhone (in Safari, or added to your Home Screen), from the Android app, or from a current version of Chrome, Edge, Firefox or Safari 17 and later. Linux computers aren’t supported yet.',
   },
   {
     q: 'Does it work when I’m away from home?',
