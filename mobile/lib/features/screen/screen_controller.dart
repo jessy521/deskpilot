@@ -39,8 +39,23 @@ class ScreenController extends ChangeNotifier {
     _set(() {});
   }
 
+  /// The live connection whose sound is playing, for [restoreSound].
+  static ScreenController? _playing;
+
+  /// Turn the phone's audio session back on for the computer's sound. Voice input switches the shared session
+  /// off when it ends, and we manage it ourselves (setAudioSessionOptions), so nothing else would: the sound
+  /// stayed silent until the next connection. Does nothing while no sound is streaming.
+  static Future<void> restoreSound() async {
+    if (_playing == null) return;
+    try {
+      // ignore: experimental_member_use
+      await AudioManager.instance.setAudioSessionOptions(const AudioSessionOptions.mediaPlayback());
+    } catch (_) {}
+  }
+
   void _gotAudio(RemoteTrackPublication pub) {
     _audio = pub;
+    _playing = this;
     if (!soundOn) pub.disable();
     _set(() {});
   }
@@ -289,6 +304,7 @@ class ScreenController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (identical(_playing, this)) _playing = null;
     _disposed = true;
     _trustPoll?.cancel();
     _noVideo?.cancel();
