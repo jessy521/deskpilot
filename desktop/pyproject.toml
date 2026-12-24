@@ -1,6 +1,6 @@
 [project]
 name = "deskpilot-agent"
-version = "0.1.0"
+version = "0.1.2"
 description = "Lapwing desktop agent: runs tasks from your phone and streams your screen"
 requires-python = ">=3.11"
 dependencies = [

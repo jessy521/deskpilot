@@ -2,7 +2,7 @@
 ; Installs per user (no admin prompt) to %LOCALAPPDATA%\Programs\Lapwing.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.1.2"
 #endif
 
 [Setup]

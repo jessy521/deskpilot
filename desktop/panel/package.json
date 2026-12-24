@@ -1,7 +1,7 @@
 {
   "name": "lapwing-panel",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Lapwing desktop control panel: models and keys, phones, activity, settings",
   "main": "main.js",
   "scripts": {
