@@ -224,7 +224,7 @@ const pages = {
 
     const presets = el('select', {});
     const fill = () => presets.replaceChildren(el('option', { value: '', text: 'Choose a model…' }),
-      m.presets.map((x) => el('option', { value: x.model, text: `${x.label}  ·  ${x.note}` })));
+      ...m.presets.map((x) => el('option', { value: x.model, text: `${x.label}  ·  ${x.note}` })));
     fill();
     presets.addEventListener('change', async () => {
       const x = m.presets.find((y) => y.model === presets.value);
