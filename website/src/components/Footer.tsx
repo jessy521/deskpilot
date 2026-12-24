@@ -5,6 +5,15 @@ import { LINKS } from '../links';
 const COLUMNS: { title: string; links: [string, string][] }[] = [
   { title: 'Product', links: [['Features', '#features'], ['Security', '#access'], ['FAQ', '#faq'], ['Download', '#download']] },
   { title: 'Use it', links: [['Open in your browser', LINKS.webApp], ['Sign in', LINKS.webApp], ['Set up AI keys', LINKS.keysGuide]] },
+  {
+    title: 'Guides',
+    links: [
+      ['Control a laptop from your phone', LINKS.laptopGuide],
+      ['AI computer control', LINKS.aiGuide],
+      ['Compare remote desktops', LINKS.compareGuide],
+      ['Lapwing on iPhone', LINKS.iphoneGuide],
+    ],
+  },
   { title: 'Legal', links: [['Privacy', LINKS.privacy], ['Delete account', LINKS.deleteAccount]] },
 ];
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { renderSVG } from 'uqr'
 import { ApiError, createIntro, waitIntro } from './api'
+import { usePhone } from './device'
 import { Dialog } from './Dialog'
 import { identity } from './store'
 import { acceptIntro, browserName, introLink, parsePairing, scannedPairing } from './pair'
@@ -10,16 +11,17 @@ type Detector = new (o: object) => { detect(v: HTMLVideoElement): Promise<{ rawV
 /** Pair this browser with a computer: at the computer (its link or code), or by having the phone add it. */
 export function PairDialog({ onClose }: { onClose: () => void }) {
   const [way, setWay] = useState<'computer' | 'phone'>('computer')
+  const phone = usePhone() // this is the phone: nothing to scan its own screen with
   return (
     <Dialog title="Pair with a computer" onClose={onClose}>
-      <div className="segmented pair-way" role="tablist">
+      {!phone && <div className="segmented pair-way" role="tablist">
         <button role="tab" aria-selected={way === 'computer'} className={way === 'computer' ? 'on' : ''} onClick={() => setWay('computer')}>
           At the computer
         </button>
         <button role="tab" aria-selected={way === 'phone'} className={way === 'phone' ? 'on' : ''} onClick={() => setWay('phone')}>
           Use my phone
         </button>
-      </div>
+      </div>}
       {way === 'computer' ? <AtTheComputer onClose={onClose} /> : <WithPhone onClose={onClose} />}
     </Dialog>
   )
@@ -125,6 +127,7 @@ function AtTheComputer({ onClose }: { onClose: () => void }) {
   const [pasted, setPasted] = useState('')
   const [error, setError] = useState('')
   const [camera, setCamera] = useState(false)
+  const phone = usePhone()
   const canScan = !!navigator.mediaDevices?.getUserMedia
 
   function submit() {
@@ -145,8 +148,14 @@ function AtTheComputer({ onClose }: { onClose: () => void }) {
           On the computer, open <strong>Lapwing</strong> → <strong>Devices</strong> → <strong>Pair a browser…</strong> and choose
           what this browser may do.
         </li>
-        <li>Paste the link it shows, or scan its code with this computer's camera.</li>
+        <li>{phone ? 'Scan the code it shows, or paste its link.' : "Paste the link it shows, or scan its code with this computer's camera."}</li>
       </ol>
+      {phone && canScan && !camera && (
+        <button className="primary" onClick={() => setCamera(true)}>
+          Scan the code
+        </button>
+      )}
+      {phone && camera && <Scanner />}
       <form
         className="paste"
         onSubmit={(e) => {
@@ -164,12 +173,12 @@ function AtTheComputer({ onClose }: { onClose: () => void }) {
             setError('')
           }}
         />
-        <button className="primary" disabled={!pasted.trim()}>
+        <button className={phone ? '' : 'primary'} disabled={!pasted.trim()}>
           Pair
         </button>
       </form>
       {error && <p className="error small">{error}</p>}
-      {camera ? (
+      {phone ? null : camera ? (
         <Scanner />
       ) : (
         canScan && (

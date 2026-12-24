@@ -20,6 +20,8 @@ export interface FileItem {
   state: FileState
   /** to the computer: where it was saved there; from it: a blob: URL to save from */
   where?: string
+  /** from the computer: the file itself, for the phone's share sheet */
+  blob?: Blob
   error?: string
 }
 
@@ -309,6 +311,7 @@ export class FileTransfers {
     }
     d.item.state = 'done'
     d.item.progress = 1
+    d.item.blob = blob
     d.item.where = URL.createObjectURL(blob)
     this.send('file.saved', { id, name: d.item.name, size: d.item.size })
     this.changed()

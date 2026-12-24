@@ -17,6 +17,10 @@ The build also adds structured data (the app, and the FAQ from `src/content/faq.
 `SITE_URL` set it adds a canonical link, `sitemap.xml` and absolute `og:image` / `og:url`. Code that touches
 `window` or `document` must stay inside effects (or behind a check), or the build's render step fails.
 
+Guide pages for what people search for live in `public/<name>/index.html` and share `public/guide.css`; the build
+puts every such folder in the sitemap. `public/b8ff95e3d074906a0779e50c04d60a46.txt` is the IndexNow key (it is meant to be public): after a
+deploy it lets us tell Bing and other IndexNow search engines which pages changed.
+
 ## Design: paper and ink
 Warm paper (`--paper`), navy ink (`--ink`) and amber (`--amber`) from the app icon. Headlines in Instrument Serif
 with one italic amber word; everything else in Geist. The hero is an ink drawing made in code (no photos): a

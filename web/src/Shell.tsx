@@ -3,6 +3,8 @@ import { go } from './App'
 import { type ComputerRow, computers, forget, osName, rename, statusOf } from './computers'
 import { Confirm, Prompt } from './Dialog'
 import { Icon, IconButton } from './icons'
+import { usePhone } from './device'
+import { InstallHint } from './InstallHint'
 import { PairDialog } from './PairDialog'
 
 const COLLAPSED = 'lapwing.sideCollapsed'
@@ -39,6 +41,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
   const [pairing, setPairing] = useState(false)
   const home = path === '/'
   const openId = path.match(/^\/c\/([\w-]+)$/)?.[1]
+  const phone = usePhone()
 
   const toggle = () => {
     setCollapsed(!collapsed)
@@ -47,6 +50,29 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
     } catch {
       /* fine */
     }
+  }
+
+  if (phone) {
+    return (
+      <div className="app">
+        <main className="main">
+          {!online && (
+            <div className="offline-bar" role="status">
+              You’re offline. Lapwing reconnects as soon as the internet is back.
+            </div>
+          )}
+          {path === '/settings' && (
+            <header className="toolbar">
+              <IconButton name="back" label="Back to your computers" onClick={() => go('/')} />
+              <div className="bar-title">
+                <strong>Settings</strong>
+              </div>
+            </header>
+          )}
+          {home ? <PhoneHome /> : children}
+        </main>
+      </div>
+    )
   }
 
   return (
@@ -95,6 +121,57 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
   )
 }
 
+/** The start page on phones, as in the phone app (devices_screen.dart): a list, and a button to pair. */
+function PhoneHome() {
+  const { rows, error } = useComputers()
+  const [pairing, setPairing] = useState(false)
+  return (
+    <>
+      <header className="toolbar">
+        <div className="bar-title big">
+          <strong>Your computers</strong>
+        </div>
+        <div className="spacer" />
+        <IconButton name="settings" label="Settings" onClick={() => go('/settings')} />
+      </header>
+      <div className="phone-list">
+        <InstallHint />
+        {error && <p className="error">{error}</p>}
+        {rows === null && !error && [0, 1].map((i) => <div key={i} className="phone-row skeleton" />)}
+        {rows?.map((c) => {
+          const s = statusOf(c)
+          return (
+            <div className="phone-row" key={c.id}>
+              <button className="phone-open" onClick={() => (c.paired ? go(`/c/${c.id}`) : setPairing(true))}>
+                <Thumb c={c} />
+                <span className="nav-text">
+                  <span className="nav-name">{c.name}</span>
+                  <span className={`nav-sub ${c.paired ? '' : 'error'}`}>
+                    {c.paired && <span className={`dot ${s}`} />}
+                    {c.paired ? STATUS_TEXT[s] : 'Not paired with this phone · tap to pair'}
+                  </span>
+                </span>
+              </button>
+              <ComputerMenu c={c} />
+            </div>
+          )
+        })}
+        {rows?.length === 0 && (
+          <p className="phone-empty">
+            No computers yet. Install Lapwing on your computer from lapwing.club and sign in there. Then choose Devices →
+            Pair a browser…, tap Pair computer here and scan the code.
+          </p>
+        )}
+      </div>
+      <button className="primary fab" onClick={() => setPairing(true)}>
+        <Icon name="qr" size={20} />
+        Pair computer
+      </button>
+      {pairing && <PairDialog onClose={() => setPairing(false)} />}
+    </>
+  )
+}
+
 /** One computer in the sidebar: picture, name, status, and its ⋯ menu. */
 function ComputerNav({ c, active }: { c: ComputerRow; active: boolean }) {
   const s = statusOf(c)
@@ -138,8 +215,8 @@ export function ComputerMenu({ c }: { c: ComputerRow }) {
     const close = (e: MouseEvent) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false)
     }
-    addEventListener('mousedown', close)
-    return () => removeEventListener('mousedown', close)
+    addEventListener('pointerdown', close)
+    return () => removeEventListener('pointerdown', close)
   }, [open])
   return (
     <div className="menu-wrap" ref={box}>

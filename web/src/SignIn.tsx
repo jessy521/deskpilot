@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react'
+import { InstallHint } from './InstallHint'
 import { login, register } from './api'
 
 export default function SignIn({ pairing }: { pairing: boolean }) {
@@ -29,6 +30,7 @@ export default function SignIn({ pairing }: { pairing: boolean }) {
           ? 'Sign in to the Lapwing account your computer is on, to pair this browser with it.'
           : 'Reach your computers from this browser, end-to-end encrypted.'}
       </p>
+      {!pairing && <InstallHint />}
       <form className="card" onSubmit={submit}>
         <label>
           Email

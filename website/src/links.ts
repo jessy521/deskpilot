@@ -14,6 +14,11 @@ export const LINKS = {
   /** Getting a Gemini, Groq, OpenRouter or Claude key, or using Ollama, and adding it in the panel. */
   keysGuide: `${SERVER}/keys/`,
 
+  /** Guide pages (public/<name>/index.html), written for what people search for. */
+  laptopGuide: `${SERVER}/control-laptop-from-phone/`,
+  aiGuide: `${SERVER}/ai-computer-control/`,
+  compareGuide: `${SERVER}/remote-desktop-alternatives/`,
+
   /** The computer apps, from the public release repo on GitHub (Apple silicon; 64-bit Windows 10 and 11). */
   macDownload: `${RELEASES}/Lapwing-0.1.0.dmg`,
   windowsDownload: `${RELEASES}/LapwingSetup-0.1.0.exe`,

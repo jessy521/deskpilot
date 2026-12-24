@@ -83,8 +83,8 @@ export function HeroCopy() {
       </div>
 
       <p className={`${styles.lead} trim`} data-intro="lead">
-        Remote desktop with an AI assistant built in. Reach your Macs and PCs from the phone app or any web
-        browser, with nothing to install.
+        Remote desktop with an AI assistant built in. Control your laptop or PC from your phone or any web
+        browser.
       </p>
     </div>
   );
