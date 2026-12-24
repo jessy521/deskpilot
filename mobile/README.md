@@ -1,7 +1,7 @@
 # Lapwing mobile (Flutter)
 
 ```bash
-flutter create . --project-name deskpilot --org com.cusmat --platforms ios,android   # generates ios/ android/ (keeps lib/)
+flutter create . --project-name deskpilot --org com.jessy521 --platforms ios,android   # generates ios/ android/ (keeps lib/)
 flutter pub get
 flutter run --dart-define=API_BASE=http://<mac-lan-ip>:8080
 ```

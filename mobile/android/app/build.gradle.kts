@@ -7,7 +7,7 @@ plugins {
 }
 
 android {
-    namespace = "com.cusmat.deskpilot"
+    namespace = "com.jessy521.deskpilot"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 

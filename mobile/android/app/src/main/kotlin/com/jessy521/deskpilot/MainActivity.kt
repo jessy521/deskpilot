@@ -1,4 +1,4 @@
-package com.cusmat.deskpilot
+package com.jessy521.deskpilot
 
 import io.flutter.embedding.android.FlutterActivity
 
